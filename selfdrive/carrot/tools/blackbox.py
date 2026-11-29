@@ -40,8 +40,8 @@ SECRET = re.compile(r"(key|token|ssh|serial|imei|dongle|passw|secret|account|ema
                     r"athena|username|userid|login|vin$)", re.I)
 
 SERVICES = ("carState", "controlsState", "carControl", "lateralPlan", "longitudinalPlan", "modelV2", "radarState",
-            "liveParameters", "liveTorqueParameters", "liveCalibration", "gpsLocationExternal", "roadLimitSpeed",
-            "deviceState", "carEvents")
+            "liveParameters", "liveTorqueParameters", "liveCalibration", "liveLocationKalman", "gpsLocationExternal",
+            "roadLimitSpeed", "deviceState", "carEvents")
 
 # model indexes: lane lines / road edges at X_IDXS 0, 8, 15 = 0, 12, 42 m; path at T_IDXS 10, 15 = 1.0, 2.2 s
 X_I = (0, 8, 15)
@@ -73,6 +73,9 @@ COLS = (
   "tF", "tFr", "tO", "tV", "tU", "tPts",
   # liveCalibration
   "cal", "calP", "calR", "calPi", "calY",
+  # liveLocationKalman: how fast the car really turns (rad/s, + left) and its side acceleration, from the device sensors
+  # (every car: CAN FD Hyundai carState has no yaw rate)
+  "kYaw", "kAy", "kOk",
   # GPS
   "gf", "lat_", "lon_", "gs", "gb", "ga",
   # navigation link (road_speed_limiter)
@@ -369,6 +372,13 @@ class BlackBox:
       out += [str(lc.calStatus), str(lc.calPerc)] + [fo(x, 2) for x in rpy]
     else:
       out += blanks(5)
+
+    k = L.get("liveLocationKalman")
+    if k is not None and len(k.angularVelocityCalibrated.value) == 3:
+      out += [f(k.angularVelocityCalibrated.value[2], 4),
+              fo(at(list(k.accelerationCalibrated.value), 1), 2), b(k.angularVelocityCalibrated.valid)]
+    else:
+      out += blanks(3)
 
     g = L.get("gpsLocationExternal")
     if g is not None and g.flags & 1:
