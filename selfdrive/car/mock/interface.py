@@ -13,7 +13,9 @@ class CarInterface(CarInterfaceBase):
 
     cloudlog.debug("Using Mock Car Interface")
 
-    self.sm = messaging.SubMaster(['gpsLocation', 'gpsLocationExternal'])
+    # optech 2026-11-29: this cereal has no 'gpsLocation' service (SubMaster KeyError -> controlsd died at every start
+    # with an unrecognized car, 윤진상 Niro Hybrid)
+    self.sm = messaging.SubMaster(['gpsLocationExternal'])
 
     self.speed = 0.
     self.prev_speed = 0.
@@ -34,7 +36,7 @@ class CarInterface(CarInterfaceBase):
   # returns a car.CarState
   def _update(self, c):
     self.sm.update(0)
-    gps_sock = 'gpsLocationExternal' if self.sm.rcv_frame['gpsLocationExternal'] > 1 else 'gpsLocation'
+    gps_sock = 'gpsLocationExternal'
     if self.sm.updated[gps_sock]:
       self.prev_speed = self.speed
       self.speed = self.sm[gps_sock].speed

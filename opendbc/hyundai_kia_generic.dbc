@@ -438,6 +438,9 @@ BO_ 129 EMS_DCT12: 8 EMS
  SG_ CF_Ems_Alive2 : 56|4@1+ (1.0,0.0) [0.0|15.0] ""  TCU
  SG_ CF_Ems_ChkSum2 : 60|4@1+ (1.0,0.0) [0.0|15.0] ""  TCU
 
+BO_ 145 FCEV_ACCELERATOR: 8 XXX
+ SG_ ACCELERATOR_PEDAL : 48|8@1+ (1,0) [0|255] "" XXX
+
 BO_ 897 MDPS11: 8 MDPS
  SG_ CF_Mdps_WLmp : 0|2@1+ (1.0,0.0) [0.0|3.0] ""  CLU,CUBIS,EMS,IBOX,SPAS
  SG_ CF_Mdps_Flex : 2|3@1+ (1.0,0.0) [0.0|3.0] ""  CLU,LDWS_LKAS
@@ -1444,8 +1447,7 @@ BO_ 909 FCA11: 8 FCA
  SG_ CR_FCA_Alive : 35|4@1+ (1,0) [0|15] "" ESC
  SG_ FCA_RelativeVelocity : 39|9@1+ (0.1,-25.5) [-25.5|25.5] "m/s" iBAU
  SG_ FCA_TimetoCollision : 48|8@1+ (10,0) [0|2540] "ms" iBAU
- SG_ CR_FCA_Alive : 56|4@1+ (1,0) [0|15] "" ESC
- SG_ CR_FCA_ChkSum : 60|4@1+ (1,0) [0|15] "" ESC
+ SG_ CR_FCA_ChkSum : 56|8@1+ (1,0) [0|255] "" ESC
  SG_ Supplemental_Counter : 35|4@1+ (1,0) [0|15] "" XXX
  SG_ PAINT1_Status : 16|2@1+ (1,0) [0|1] "" XXX
 

@@ -204,6 +204,8 @@ class Panda(object):
   FLAG_HYUNDAI_NON_SCC = 1024
   FLAG_HYUNDAI_NON_SCC_PEDAL = 2048
   FLAG_HYUNDAI_NON_SCC_PEDAL_STRONG = 4096  # Ray EV, carrot's strong pedal scaling: larger raw command range
+  FLAG_HYUNDAI_MDPS_BUS1 = 8192  # MDPS 저속개조: the MDPS on the panda bus 1 only (safety_hyundai.h joins it to the car)
+  FLAG_HYUNDAI_MDPS_OBD = 16384  # ... wired to the OBD-II lines: bus 1 stays in OBD mode in the car mode (main.c)
 
   FLAG_TESLA_POWERTRAIN = 1
   FLAG_TESLA_LONG_CONTROL = 2
@@ -292,7 +294,7 @@ class Panda(object):
 
 
   @staticmethod
-  def flash_static(handle, code):
+  def flash_static(handle, code, last_sector=3):
     # confirm flasher is present
     fr = handle.controlRead(Panda.REQUEST_IN, 0xb0, 0, 0, 0xc)
     assert fr[4:8] == b"\xde\xad\xd0\x0d"
@@ -301,9 +303,9 @@ class Panda(object):
     print("flash: unlocking")
     handle.controlWrite(Panda.REQUEST_IN, 0xb1, 0, 0, b'')
 
-    # erase sectors 1 through 3
+    # erase sectors 1 through last_sector (3, or 4 for a bigger F2 / F4 app: see flash)
     print("flash: erasing")
-    for i in range(1, 4):
+    for i in range(1, last_sector + 1):
       handle.controlWrite(Panda.REQUEST_IN, 0xb2, i, 0, b'')
 
     # flash over EP2
@@ -334,8 +336,17 @@ class Panda(object):
     # get version
     print("flash: bootstub version is " + self.get_version())
 
+    # optech 2026-11-29: on the F2 / F4 the app starts in sector 1 and sectors 1-3 are 16 KB each (48 KB); sector 4 is
+    # 64 KB. Built on a comma two / EON (arm-none-eabi-gcc 4.7.1) the app passed 48 KB (49,924 bytes): its end went to an
+    # unerased sector 4, the bootstub refused the app and the panda stayed in the bootloader (pandad AssertionError, no
+    # boardd). Erase sector 4 too when needed, like comma's later panda (flash_static last_sector from the code size).
+    last_sector = 3
+    if self._mcu_type != MCU_TYPE_H7 and len(code) > 3 * 0x4000:
+      assert len(code) <= 3 * 0x4000 + 0x10000, "panda app too large (more than sectors 1-4)"
+      last_sector = 4
+
     # do flash
-    Panda.flash_static(self._handle, code)
+    Panda.flash_static(self._handle, code, last_sector)
 
     # reconnect
     if reconnect:

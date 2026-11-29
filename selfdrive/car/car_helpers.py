@@ -1,4 +1,5 @@
 import os
+import time
 from typing import Any, Dict, List
 
 from common.params import Params
@@ -86,6 +87,48 @@ interfaces = load_interfaces(interface_names)
 
 
 # **** for use live only ****
+# optech 2026-11-29: fingerprint key for "bus 1 while the panda had bus 1 on the OBD-II lines" (bus1_on_obd_lines)
+OBD_BUS1_KEY = 7
+
+
+def bus1_on_obd_lines(logcan, seconds=0.5):
+  """What talks on bus 1 for a moment while boardd still keeps the panda in ELM327 param 0, i.e. before CarVin is
+  written: on a uno / black panda bus 1 is then on the OBD-II lines of the harness (CAN_MODE_OBD_CAN2); afterwards it
+  goes back to the harness's own lines for the CAN fingerprint. A Hyundai MDPS 저속개조 wired to those pins only shows
+  here (윤진상 Niro Hybrid 2018, 2026-11-29: no MDPS12 on bus 1 in normal mode; neokii / OPKR 'MDPS on OBD2 CAN')."""
+  return bus1_messages(logcan, seconds)
+
+
+def address_ranges(msgs):
+  """{address: length} -> '832,902-905,1056' (consecutive addresses as ranges), for the diag line"""
+  out, run = [], []
+  for a in sorted(msgs):
+    if run and a == run[-1] + 1:
+      run.append(a)
+    else:
+      if run:
+        out.append(f"{run[0]}-{run[-1]}" if len(run) > 1 else str(run[0]))
+      run = [a]
+  if run:
+    out.append(f"{run[0]}-{run[-1]}" if len(run) > 1 else str(run[0]))
+  return ",".join(out)
+
+
+def bus1_messages(logcan, seconds, until=None):
+  """{address: length} of what comes in on bus 1 within `seconds` (stops early once `until` shows)."""
+  out = {}
+  end = time.monotonic() + seconds
+  while time.monotonic() < end:
+    for msg in messaging.drain_sock(logcan):
+      for can in msg.can:
+        if can.src == 1:
+          out[can.address] = len(can.dat)
+    if until is not None and until in out:
+      break
+    time.sleep(0.01)
+  return out
+
+
 def fingerprint(logcan, sendcan):
   fixed_fingerprint = os.environ.get('FINGERPRINT', "")
   skip_fw_query = os.environ.get('SKIP_FW_QUERY', False)
@@ -114,10 +157,13 @@ def fingerprint(logcan, sendcan):
     vin = VIN_UNKNOWN
     exact_fw_match, fw_candidates, car_fw = True, set(), []
 
+  obd_bus1 = bus1_on_obd_lines(logcan)  # before CarVin: boardd switches bus 1 back to the harness lines then
+
   cloudlog.warning("VIN %s", vin)
   Params().put("CarVin", vin)
 
   finger = gen_empty_fingerprint()
+  finger[OBD_BUS1_KEY] = obd_bus1
   candidate_cars = {i: all_legacy_fingerprint_cars() for i in [0, 1]}  # attempt fingerprint on both bus 0 and 1
   frame = 0
   frame_fingerprint = 10  # 0.1s
@@ -154,6 +200,29 @@ def fingerprint(logcan, sendcan):
 
     frame += 1
 
+  # optech 2026-11-29: a Hyundai / Kia CAN car with no MDPS12 on bus 0 (CLU11 and WHL_SPD11 there) may be an MDPS
+  # 저속개조 whose MDPS talks on bus 1: the CAN fingerprint above can end 0.1 s after CarVin, before boardd has moved bus 1
+  # from the OBD lines back to the harness (윤진상 Niro Hybrid: not seen here, while OPKR sees it on bus 1). Look at
+  # bus 1 a little longer, from 0.3 s on, until MDPS12 shows or 1.5 s pass.
+  bus0 = finger.get(0, {})
+  late = {}
+  if 593 not in bus0 and 1265 in bus0 and 902 in bus0:
+    bus1_on_obd_lines(logcan, 0.3)  # thrown away: bus 1 may still be on the OBD lines
+    late = bus1_messages(logcan, 1.5, until=593)
+    for addr, size in late.items():
+      finger.setdefault(1, {})[addr] = size
+  if 1265 in bus0 and 902 in bus0:  # Hyundai / Kia CAN: what the MDPS 저속개조 detection saw, for the next log
+    try:
+      from selfdrive.carrot.tools.drivelog import diag_write
+      diag_write(f"fingerprint: bus0 MDPS12 {593 in bus0} SAS11 {688 in bus0} | bus1 {sorted(finger.get(1, {}))[:16]} | "
+                 f"bus1 late {sorted(late)[:16]} | bus1 on OBD lines {sorted(obd_bus1)[:16]}")
+      # every bus (2026-11-29: the Niro's MDPS was on none of bus 0 / 1 / OBD lines; is it on bus 2, the camera side?)
+      where = {name: [b for b in sorted(finger) if a in finger[b]] for name, a in
+               (("MDPS12", 593), ("MDPS11", 897), ("SAS11", 688), ("LKAS11", 832), ("CLU11", 1265), ("SCC11", 1056))}
+      diag_write("fingerprint buses: " + " | ".join(f"bus{b} {address_ranges(finger[b])}" for b in sorted(finger)
+                                                    if finger[b]) + f" | found on buses {where}")
+    except Exception:  # noqa: BLE001
+      pass
 
   exact_match = True
   source = car.CarParams.FingerprintSource.can

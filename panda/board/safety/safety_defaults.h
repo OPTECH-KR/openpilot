@@ -3,8 +3,14 @@ const addr_checks default_rx_checks = {
   .len = 0,
 };
 
+// optech 2026-11-29: MDPS 저속개조 the panda finds itself right after power-on (safety/safety_mdps_probe.h, included in
+// safety.h after the safety globals): used here in the idle modes and by the Hyundai modes
+bool mdps_probe_found(void);
+bool mdps_probe_loop(void);
+void mdps_probe_rx(const CANPacket_t *to_push);
+
 int default_rx_hook(CANPacket_t *to_push) {
-  UNUSED(to_push);
+  mdps_probe_rx(to_push);
   return true;
 }
 
@@ -34,13 +40,16 @@ static int default_fwd_hook(int bus_num, CANPacket_t *to_fwd) {
   UNUSED(to_fwd);
   int bus_fwd = -1;
 
-  if (true) {
-      if (bus_num == 0) {
-          bus_fwd = 2;
-      }
-      if (bus_num == 2) {
-          bus_fwd = 0;
-      }
+  // MDPS 저속개조 found by the panda: car + camera <-> MDPS from power-on, while openpilot boots or is off (OPKR way)
+  bool mdps = mdps_probe_found() && !mdps_probe_loop();
+  if (bus_num == 0) {
+    bus_fwd = mdps ? 12 : 2;  // 12: to bus 1 and 2
+  }
+  if ((bus_num == 1) && mdps) {
+    bus_fwd = 20;  // to bus 2 and 0
+  }
+  if (bus_num == 2) {
+    bus_fwd = mdps ? 10 : 0;  // 10: to bus 1 and 0
   }
 
   return bus_fwd;

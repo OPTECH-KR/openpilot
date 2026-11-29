@@ -10,6 +10,16 @@ from selfdrive.car.hyundai.values import HyundaiFlags, DBC, FEATURES, CAMERA_SCC
 from selfdrive.car.interfaces import CarStateBase
 from common.realtime import DT_CTRL
 
+
+def mdps_bus1_msgs(CP):
+  """MDPS 저속개조: the messages that come in on bus 1 instead of bus 0 (HyundaiFlags.MDPS_BUS1 / SAS_BUS1)"""
+  out = set()
+  if CP.flags & HyundaiFlags.MDPS_BUS1:
+    out.add("MDPS12")
+  if CP.flags & HyundaiFlags.SAS_BUS1:
+    out.add("SAS11")
+  return out
+
 PREV_BUTTON_SAMPLES = 8
 CLUSTER_SAMPLE_RATE = 20  # frames
 GearShifter = car.CarState.GearShifter
@@ -94,6 +104,10 @@ class CarState(CarStateBase):
 
     ret = car.CarState.new_message()
     cp_cruise = cp_cam if self.CP.sccBus == 2 or self.CP.carFingerprint in CAMERA_SCC_CAR else cp
+    # MDPS 저속개조: MDPS12 (and SAS11 when it sits on the MDPS line) from the bus 1 parser
+    cp_bus1 = getattr(self, "cp_mdps", None)
+    cp_mdps = cp_bus1 if cp_bus1 is not None and self.CP.flags & HyundaiFlags.MDPS_BUS1 else cp
+    cp_sas = cp_bus1 if cp_bus1 is not None and self.CP.flags & HyundaiFlags.SAS_BUS1 else cp
     self.is_metric = cp.vl["CLU11"]["CF_Clu_SPEED_UNIT"] == 0
     speed_conv = CV.KPH_TO_MS if self.is_metric else CV.MPH_TO_MS
 
@@ -123,16 +137,16 @@ class CarState(CarStateBase):
 
     ret.vEgoCluster = self.cluster_speed * speed_conv
 
-    ret.steeringAngleDeg = cp.vl["SAS11"]["SAS_Angle"]
-    ret.steeringRateDeg = cp.vl["SAS11"]["SAS_Speed"]
+    ret.steeringAngleDeg = cp_sas.vl["SAS11"]["SAS_Angle"]
+    ret.steeringRateDeg = cp_sas.vl["SAS11"]["SAS_Speed"]
     ret.yawRate = cp.vl["ESP12"]["YAW_RATE"]
     ret.leftBlinker, ret.rightBlinker = self.update_blinker_from_lamp(
       50, cp.vl["CGW1"]["CF_Gway_TurnSigLh"], cp.vl["CGW1"]["CF_Gway_TurnSigRh"])
-    ret.steeringTorque = cp.vl["MDPS12"]["CR_Mdps_StrColTq"]
-    ret.steeringTorqueEps = cp.vl["MDPS12"]["CR_Mdps_OutTq"]
+    ret.steeringTorque = cp_mdps.vl["MDPS12"]["CR_Mdps_StrColTq"]
+    ret.steeringTorqueEps = cp_mdps.vl["MDPS12"]["CR_Mdps_OutTq"]
     ret.steeringPressed = self.update_steering_pressed(abs(ret.steeringTorque) > self.params.STEER_THRESHOLD, 5)
     #ret.steerFaultTemporary = cp.vl["MDPS12"]["CF_Mdps_ToiUnavail"] != 0 or cp.vl["MDPS12"]["CF_Mdps_ToiFlt"] != 0
-    if not ret.standstill and cp.vl["MDPS12"]["CF_Mdps_ToiUnavail"] != 0:
+    if not ret.standstill and cp_mdps.vl["MDPS12"]["CF_Mdps_ToiUnavail"] != 0:
       self.mdps_error_cnt += 1
     else:
       self.mdps_error_cnt = 0
@@ -202,6 +216,8 @@ class CarState(CarStateBase):
       ret.brakePressed = cp.vl["E_EMS11"]["Brake_Pedal_Pos"] > 0  # no TCS13 on this car (Porter II EV, carrot)
     ret.brakeHoldActive = cp.vl["TCS15"]["AVH_LAMP"] == 2 # 0 OFF, 1 ERROR, 2 ACTIVE, 3 READY
     ret.parkingBrake = cp.vl["TCS13"]["PBRAKE_ACT"] == 1
+    # optech 2026-11-29: ESC switched off -> espDisabled (no entry), like carrot / StarPilot / sunnypilot; it was never read
+    ret.espDisabled = cp.vl["TCS11"]["TCS_PAS"] == 1
     ret.accFaulted = acc_disabled  # TCS13 ACCEnable: 0 ACC CONTROL ENABLED, 1-3 ACC CONTROL DISABLED
     if self.CP.flags & HyundaiFlags.NON_SCC:
       ret.accFaulted = False  # TCS13 ACCEnable means nothing without SCC
@@ -214,7 +230,9 @@ class CarState(CarStateBase):
         ret.engineRpm = cp.vl["E_EMS11"]["N"] # opkr
         ret.motorRpm = cp.vl["ELECT_GEAR"]["Elect_Motor_Speed"] * 30
       else:
-        ret.gas = cp.vl["E_EMS11"]["Accel_Pedal_Pos"] / 254.
+        # optech 2026-11-29: the Nexo (fuel cell) has its pedal in FCEV_ACCELERATOR (carrot / StarPilot / sunnypilot FCEV)
+        ret.gas = (cp.vl["FCEV_ACCELERATOR"]["ACCELERATOR_PEDAL"] if self.CP.carFingerprint == CAR.NEXO
+                   else cp.vl["E_EMS11"]["Accel_Pedal_Pos"]) / 254.
         ret.engineRpm = 0.0
         ret.motorRpm = cp.vl["ELECT_GEAR"]["Elect_Motor_Speed"] * 30 # opkr, may multiply deceleration ratio in line with engine rpm
       ret.chargeMeter = cp.vl["EV_Info"]["OPKR_EV_Charge_Level"] # opkr
@@ -294,11 +312,11 @@ class CarState(CarStateBase):
     # the stock camera's forward collision warning state and radar fusion state (LKAS11), for the drive record
     self.cam_fcw_diag = (int(self.lkas11.get("CF_Lkas_FcwSysState", -1)), int(self.lkas11.get("CF_Lkas_FusionState", -1)))
     self.clu11 = copy.copy(cp.vl["CLU11"])
-    self.steer_state = cp.vl["MDPS12"]["CF_Mdps_ToiActive"]  # 0 NOT ACTIVE, 1 ACTIVE
+    self.steer_state = cp_mdps.vl["MDPS12"]["CF_Mdps_ToiActive"]  # 0 NOT ACTIVE, 1 ACTIVE
     self.prev_cruise_buttons = self.cruise_buttons[-1]
     self.cruise_buttons.extend(cp.vl_all["CLU11"]["CF_Clu_CruiseSwState"])
     self.main_buttons.extend(cp.vl_all["CLU11"]["CF_Clu_CruiseSwMain"])
-    self.mdps12 = copy.copy(cp.vl["MDPS12"])
+    self.mdps12 = copy.copy(cp_mdps.vl["MDPS12"])
     tpms_unit = cp.vl["TPMS11"]["UNIT"] * 0.725 if int(cp.vl["TPMS11"]["UNIT"]) > 0 else 1.
     ret.tpms.fl = tpms_unit * cp.vl["TPMS11"]["PRESSURE_FL"]
     ret.tpms.fr = tpms_unit * cp.vl["TPMS11"]["PRESSURE_FR"]
@@ -461,6 +479,7 @@ class CarState(CarStateBase):
       ("DriverOverride", "TCS13"), # scc smoother
       ("StandStill", "TCS13"),
       ("PBRAKE_ACT", "TCS13"),
+      ("TCS_PAS", "TCS11"),  # ESC off (espDisabled)
 
       ("ESC_Off_Step", "TCS15"),
       ("AVH_LAMP", "TCS15"),
@@ -493,6 +512,7 @@ class CarState(CarStateBase):
       # address, frequency
       ("MDPS12", 50),
       ("TCS13", 50),
+      ("TCS11", 0),  # 0: a car without it (Porter II EV has no TCS13 either) keeps the parser valid, ESC reads on
       ("TCS15", 10),
       ("CLU11", 50),
       ("CLU15", 5),
@@ -561,6 +581,9 @@ class CarState(CarStateBase):
         signals.append(("N", "E_EMS11"))
       else:
         signals.append(("Accel_Pedal_Pos", "E_EMS11"))
+        if CP.carFingerprint == CAR.NEXO:
+          signals.append(("ACCELERATOR_PEDAL", "FCEV_ACCELERATOR"))
+          checks.append(("FCEV_ACCELERATOR", 0))
       checks.append(("E_EMS11", 50))
     else:
       signals += [
@@ -592,7 +615,32 @@ class CarState(CarStateBase):
       ]
       checks.append(("Navi_HU", 5))
 
+    # MDPS 저속개조: these come in on bus 1 (get_adas_can_parser), not on bus 0
+    on_bus1 = mdps_bus1_msgs(CP)
+    if on_bus1:
+      signals = [s for s in signals if s[1] not in on_bus1]
+      checks = [c for c in checks if c[0] not in on_bus1]
+
     return CANParser(DBC[CP.carFingerprint]["pt"], signals, checks, 0, enforce_checks=False)
+
+  @staticmethod
+  def get_adas_can_parser(CP):
+    """MDPS 저속개조: the MDPS wired to the panda bus 1 (MDPS12, and SAS11 when the angle sensor is on that line)"""
+    if CP.carFingerprint in CANFD_CAR:
+      return None
+    on_bus1 = mdps_bus1_msgs(CP)
+    if not on_bus1:
+      return None
+    signals, checks = [], []
+    if "MDPS12" in on_bus1:
+      signals += [(s, "MDPS12") for s in ("CR_Mdps_StrColTq", "CF_Mdps_Def", "CF_Mdps_ToiActive", "CF_Mdps_ToiUnavail",
+                                         "CF_Mdps_ToiFlt", "CF_Mdps_MsgCount2", "CF_Mdps_Chksum2", "CF_Mdps_SErr",
+                                         "CR_Mdps_StrTq", "CF_Mdps_FailStat", "CR_Mdps_OutTq")]
+      checks.append(("MDPS12", 50))
+    if "SAS11" in on_bus1:
+      signals += [("SAS_Angle", "SAS11"), ("SAS_Speed", "SAS11")]
+      checks.append(("SAS11", 100))
+    return CANParser(DBC[CP.carFingerprint]["pt"], signals, checks, 1, enforce_checks=False)
 
   @staticmethod
   def get_body_can_parser(CP):
@@ -631,7 +679,11 @@ class CarState(CarStateBase):
     checks = [
       ("LKAS11", 100)
     ]
-    if CP.sccBus == 2:
+    # optech 2026-11-29 (all-car check on the phone): the camera-SCC cars (Kona / Kona EV 2022, Casper / Casper EV) have
+    # their SCC on the camera side (bus 2) like a long-modded car, and update() reads it from here (cp_cruise = cp_cam).
+    # These messages were added only with '롱컨' (sccBus 2) on, so without the switch every update stopped on
+    # SCC11 'TauGapSet' (KeyError) and openpilot could not run. comma adds SCC11 / SCC12 here for CAMERA_SCC too.
+    if CP.sccBus == 2 or CP.carFingerprint in CAMERA_SCC_CAR:
       signals += [
         ("MainMode_ACC", "SCC11"),
         ("SCCInfoDisplay", "SCC11"),
