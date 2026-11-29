@@ -170,6 +170,9 @@ class CarState(CarStateBase):
     ret.brakePressed = cp.vl["TCS13"]["DriverOverride"] == 2  # 2 includes regen braking by user on HEV/EV
     ret.brakeHoldActive = cp.vl["TCS15"]["AVH_LAMP"] == 2  # 0 OFF, 1 ERROR, 2 ACTIVE, 3 READY
     ret.parkingBrake = cp.vl["TCS13"]["PBRAKE_ACT"] == 1
+    # optech (optech-hkg 2026-11-29, like carrot / StarPilot / sunnypilot): ESC switched off -> espDisabled (no entry);
+    # it was never read here. A car without TCS11 keeps 0 (not checked, get_can_parser)
+    ret.espDisabled = cp.vl["TCS11"]["TCS_PAS"] == 1
     ret.accFaulted = cp.vl["TCS13"]["ACCEnable"] != 0  # 0 ACC CONTROL ENABLED, 1-3 ACC CONTROL DISABLED
     if self.CP.flags & HyundaiFlags.NON_SCC:
       ret.accFaulted = False  # ACCEnable means nothing without SCC
@@ -180,6 +183,10 @@ class CarState(CarStateBase):
     if self.CP.carFingerprint in (HYBRID_CAR | EV_CAR):
       if self.CP.carFingerprint in HYBRID_CAR:
         ret.gas = cp.vl["E_EMS11"]["CR_Vcu_AccPedDep_Pos"] / 254.
+      elif self.CP.carFingerprint == CAR.NEXO:
+        # optech (optech-hkg 2026-11-29): the Nexo (fuel cell) has its pedal in FCEV_ACCELERATOR (0x91), like carrot /
+        # StarPilot / sunnypilot
+        ret.gas = cp.vl["FCEV_ACCELERATOR"]["ACCELERATOR_PEDAL"] / 254.
       else:
         ret.gas = cp.vl["E_EMS11"]["Accel_Pedal_Pos"] / 254.
       ret.gasPressed = ret.gas > 0
@@ -332,6 +339,7 @@ class CarState(CarStateBase):
       # address, frequency
       ("MDPS12", 50),
       ("TCS13", 50),
+      ("TCS11", 0),  # optech: ESC off (espDisabled); 0 = not checked, a car without it (Porter II EV) stays valid
       ("TCS15", 10),
       ("CLU11", 50),
       ("CLU15", 5),
@@ -363,6 +371,8 @@ class CarState(CarStateBase):
 
     if CP.carFingerprint in (HYBRID_CAR | EV_CAR):
       messages.append(("E_EMS11", 50))
+      if CP.carFingerprint == CAR.NEXO:
+        messages.append(("FCEV_ACCELERATOR", 0))  # optech: the Nexo's pedal (not checked: read when it comes)
     else:
       messages += [
         ("EMS12", 100),
