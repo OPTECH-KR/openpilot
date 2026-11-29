@@ -1530,7 +1530,9 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   auto drivelog_get_btn = new ButtonControl("주행 기록 내려받기", "QR 보기",
     "주행 기록을 폰으로 받아 카카오톡 등으로 보낼 수 있습니다. 누르면 QR 코드가 뜨고, 폰으로 찍으면 기록 목록이 열립니다. "
     "기록에는 켜짐·꺼짐, 경고, 오류와 함께 순정 SCC 상태, 계기판 SCC 안내 신호, 차선 인식, 브레이크등, "
-    "openpilot이 보낸 크루즈 버튼(RES 등)이 1초마다 들어 있고, 위치(좌표)는 들어 있지 않습니다. "
+    "openpilot이 보낸 크루즈 버튼(RES 등)이 1초마다 들어 있습니다. "
+    "함께 받는 상세 기록에는 0.1초마다 핸들·조향 명령·차선 위치·앞차·학습값과 GPS 위치(좌표), 그리고 그때의 OPTECH 설정 값이 들어 있어 "
+    "어디서 어떤 설정으로 무슨 일이 있었는지 분석할 수 있습니다. "
     "폰이 이 기기와 같은 와이파이나 핫스팟에 연결돼 있어야 합니다.");
   QObject::connect(drivelog_get_btn, &ButtonControl::clicked, [=]() {
     const QStringList urls = log_page_urls();

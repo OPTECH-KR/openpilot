@@ -176,7 +176,8 @@ def list_dir(d, ext):
 
 @app.route('/api/files')
 def api_files():
-  return jsonify(drivelog=list_dir(DRIVELOG_DIR, '.txt'), videos=list_dir(VIDEO_DIR, '.mp4'))
+  return jsonify(drivelog=list_dir(DRIVELOG_DIR, '.txt'), detail=list_dir(DRIVELOG_DIR, '.bb.gz'),
+                 videos=list_dir(VIDEO_DIR, '.mp4'))
 
 
 def safe_path(d, name):
@@ -205,6 +206,21 @@ def file_drivelog_zip():
         t = time.localtime(os.path.getmtime(p))
         info = zipfile.ZipInfo(f['name'], date_time=tuple(t[:6]) if t.tm_year >= 1980 else (1980, 1, 1, 0, 0, 0))
         info.compress_type = zipfile.ZIP_DEFLATED
+        with open(p, 'rb') as fh:
+          z.writestr(info, fh.read())
+      except (OSError, ValueError):
+        pass
+    # optech 2026-11-29: the detail records (blackbox.py, already gzip: stored), newest first up to 80 MB
+    total = 0
+    for f in list_dir(DRIVELOG_DIR, '.bb.gz'):
+      total += f['size']
+      if total > 80_000_000:
+        break
+      p = os.path.join(DRIVELOG_DIR, f['name'])
+      try:
+        t = time.localtime(os.path.getmtime(p))
+        info = zipfile.ZipInfo(f['name'], date_time=tuple(t[:6]) if t.tm_year >= 1980 else (1980, 1, 1, 0, 0, 0))
+        info.compress_type = zipfile.ZIP_STORED
         with open(p, 'rb') as fh:
           z.writestr(info, fh.read())
       except (OSError, ValueError):

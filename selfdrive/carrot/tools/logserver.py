@@ -20,6 +20,8 @@ LOG_DIR = "/data/drivelog"
 PORT = 8088
 SERVE_S = 15 * 60
 PARAM = "OptechLogServer"
+DETAIL_SUFFIX = ".bb.gz"  # blackbox.py: the 10-rows-a-second detail record of each drive
+ZIP_DETAIL_MAX = 80_000_000  # detail records in all.zip, newest first (the zip is built in memory)
 
 
 def log_files():
@@ -33,6 +35,15 @@ def log_files():
                   reverse=True)
   others = sorted([f for f in names if not f[:1].isdigit()], reverse=True)
   return drives, others
+
+
+def detail_files():
+  """Detail records (blackbox.py), newest first."""
+  try:
+    names = [f for f in os.listdir(LOG_DIR) if f.endswith(DETAIL_SUFFIX) and os.path.isfile(os.path.join(LOG_DIR, f))]
+  except OSError:
+    return []
+  return sorted(names, key=lambda f: os.path.getmtime(os.path.join(LOG_DIR, f)), reverse=True)
 
 
 def drive_label(name, mtime):
@@ -59,7 +70,7 @@ def page():
     rows.append(f'<a class="b" href="/f/{html.escape(f)}">{html.escape(drive_label(f, os.path.getmtime(p)))}'
                 f'<small>{size_text(p)}</small></a>')
   extra = "".join(f'<a class="s" href="/f/{html.escape(f)}">{html.escape(f)} ({size_text(os.path.join(LOG_DIR, f))})</a>'
-                  for f in others)
+                  for f in others + detail_files())
   body = "".join(rows) if rows else "<p>아직 주행 기록이 없어요.</p>"
   return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>OPTECH 주행 기록</title>
@@ -73,10 +84,11 @@ text-decoration:none;font-size:18px}}
 a.b small{{color:#aaa}} a.s{{display:block;color:#9ad;margin:6px 0;font-size:14px}}
 </style></head><body>
 <h1>OPTECH 주행 기록</h1>
-<p>파일을 받은 뒤 카카오톡 등으로 보내 주세요. 기록에는 위치(좌표)가 들어 있지 않아요.</p>
+<p>파일을 받은 뒤 카카오톡 등으로 보내 주세요. 전체 기록에는 최근 주행의 상세 기록(.bb.gz)도 들어 있고,
+상세 기록에는 GPS 위치(좌표)와 그때의 설정 값이 들어 있어요. 문제가 난 곳과 원인을 찾는 데만 씁니다.</p>
 <a class="all" href="/all.zip">전체 기록 한 번에 받기 (zip)</a>
 {body}
-<p style="margin-top:24px">기타 기록</p>{extra or '<p>없음</p>'}
+<p style="margin-top:24px">기타 기록 · 상세 기록(.bb.gz)</p>{extra or '<p>없음</p>'}
 </body></html>"""
 
 
@@ -92,6 +104,20 @@ def zip_all():
         t = time.localtime(os.path.getmtime(p))
         info = zipfile.ZipInfo(f, date_time=tuple(t[:6]) if t.tm_year >= 1980 else (1980, 1, 1, 0, 0, 0))
         info.compress_type = zipfile.ZIP_DEFLATED
+        with open(p, "rb") as fh:
+          z.writestr(info, fh.read())
+      except (OSError, ValueError):
+        pass
+    total = 0
+    for f in detail_files():  # already gzip: stored as is
+      p = os.path.join(LOG_DIR, f)
+      try:
+        total += os.path.getsize(p)
+        if total > ZIP_DETAIL_MAX:
+          break
+        t = time.localtime(os.path.getmtime(p))
+        info = zipfile.ZipInfo(f, date_time=tuple(t[:6]) if t.tm_year >= 1980 else (1980, 1, 1, 0, 0, 0))
+        info.compress_type = zipfile.ZIP_STORED
         with open(p, "rb") as fh:
           z.writestr(info, fh.read())
       except (OSError, ValueError):
@@ -131,6 +157,9 @@ class Handler(BaseHTTPRequestHandler):
       if name in drives or name in others:  # only names listed in the folder: no other paths
         with open(os.path.join(LOG_DIR, name), "rb") as f:
           self.send(200, "text/plain; charset=utf-8", f.read(), "optech_" + name)
+      elif name in detail_files():
+        with open(os.path.join(LOG_DIR, name), "rb") as f:
+          self.send(200, "application/gzip", f.read(), "optech_" + name)
       else:
         self.send(404, "text/plain; charset=utf-8", "없는 파일이에요.".encode())
     else:
