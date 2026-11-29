@@ -408,7 +408,10 @@ class CarController:
       #CC.debugTextCC = "230206"
 
       # K7 2020 also needs MDPS12 feedback toward the camera, or LKAS/FCA faults appear while openpilot steers (carrot-wip fix)
-      if self.CP.carFingerprint in (CAR.GENESIS_G90_2019, CAR.GENESIS_G90, CAR.K7, CAR.K7_PE):
+      # MDPS 저속개조 too (OPKR carcontroller "send mdps12 to LKAS to prevent LKAS error"): the MDPS now takes torque at low
+      # speed, which the stock camera never sees; it gets this copy (CF_Mdps_ToiActive 0 / ToiUnavail 1) instead of the real
+      # MDPS12 from bus 1 (panda hyundai_fwd_hook: bus 1 MDPS12 to the car only while openpilot sends its own)
+      if self.mdps_bus1 or self.CP.carFingerprint in (CAR.GENESIS_G90_2019, CAR.GENESIS_G90, CAR.K7, CAR.K7_PE):
         can_sends.append(hyundaican.create_mdps12(self.packer, self.frame, CS.mdps12))
 
       # comma pedal: openpilot long through the accelerator; the car's own cruise control is cancelled while engaged
