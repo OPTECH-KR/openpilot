@@ -469,9 +469,12 @@ class CarInterface(CarInterfaceBase):
     # Also when those pins are the panda's OBD-II lines: then MDPS12 shows on bus 1 only in the OBD-mode moment at start
     # (fingerprint key 7, car_helpers.bus1_on_obd_lines) and the panda keeps bus 1 on them. Never when MDPS12 is on
     # bus 0 too (an OBD line that carries the car's own C-CAN would make the panda forward the bus onto itself)
+    # Since the panda finds an MDPS on the OBD-II lines itself at power-on and then keeps bus 1 there (panda
+    # safety_mdps_probe.h), the CAN fingerprint shows it on bus 1 as well: still flag the OBD-II lines, so the panda keeps
+    # them in the car mode even if it was restarted meanwhile
     obd1 = fingerprint.get(7, {})
     mdps_harness = 593 in fingerprint[1] and 1296 not in fingerprint[1]
-    mdps_obd = not mdps_harness and 593 in obd1 and 1296 not in obd1
+    mdps_obd = 593 in obd1 and 1296 not in obd1
     if candidate not in CANFD_CAR and (mdps_harness or mdps_obd) and 593 not in fingerprint[0]:
       ret.flags |= HyundaiFlags.MDPS_BUS1.value
       if 688 in (fingerprint[1] if mdps_harness else obd1):

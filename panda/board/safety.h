@@ -49,6 +49,9 @@ int16_t current_safety_param = 0;
 const safety_hooks *current_hooks = &nooutput_hooks;
 const addr_checks *current_rx_checks = &default_rx_checks;
 
+// optech 2026-11-29: MDPS 저속개조 found by the panda itself (needs current_safety_mode and the Hyundai flags above)
+#include "safety/safety_mdps_probe.h"
+
 int safety_rx_hook(CANPacket_t *to_push) {
   return current_hooks->rx(to_push);
 }

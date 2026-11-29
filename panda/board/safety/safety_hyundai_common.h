@@ -61,8 +61,9 @@ void hyundai_common_init(uint16_t param) {
   hyundai_non_scc = GET_FLAG(param, HYUNDAI_PARAM_NON_SCC);
   hyundai_non_scc_pedal = hyundai_non_scc && GET_FLAG(param, HYUNDAI_PARAM_NON_SCC_PEDAL);
   hyundai_non_scc_pedal_strong = hyundai_non_scc_pedal && GET_FLAG(param, HYUNDAI_PARAM_NON_SCC_PEDAL_STRONG);
-  hyundai_mdps_bus1 = GET_FLAG(param, HYUNDAI_PARAM_MDPS_BUS1);
-  hyundai_mdps_obd = hyundai_mdps_bus1 && GET_FLAG(param, HYUNDAI_PARAM_MDPS_OBD);
+  // openpilot's flag, or the panda found the MDPS itself at power-on (safety_mdps_probe.h): keep it joined to the car
+  hyundai_mdps_bus1 = GET_FLAG(param, HYUNDAI_PARAM_MDPS_BUS1) || mdps_probe_found();
+  hyundai_mdps_obd = GET_FLAG(param, HYUNDAI_PARAM_MDPS_BUS1) && GET_FLAG(param, HYUNDAI_PARAM_MDPS_OBD);
 }
 
 void hyundai_common_cruise_state_check(const int cruise_engaged) {

@@ -68,6 +68,23 @@ void debug_ring_callback(uart_ring *ring) {
 
 // ****************************** safety mode ******************************
 
+// optech 2026-11-29: MDPS 저속개조 found by the panda itself (safety/safety_mdps_probe.h)
+bool mdps_probe_has_obd(void) {
+  return current_board->has_obd;
+}
+
+bool mdps_probe_allowed(void) {
+  return !idle_passthrough;  // openpilot keeps other brands in relay passthrough: no Hyundai MDPS to look for
+}
+
+// bus 1 on the harness lines or on the OBD-II lines, for the current safety mode and what the panda found
+void mdps_probe_apply_can_mode(void) {
+  if (current_board->has_obd) {
+    mdps_probe_obd_lines = mdps_probe_wants_obd();
+    current_board->set_can_mode(mdps_probe_obd_lines ? CAN_MODE_OBD_CAN2 : CAN_MODE_NORMAL);
+  }
+}
+
 // this is the only way to leave silent mode
 void set_safety_mode(uint16_t mode, int16_t param) {
   uint16_t mode_copy = mode;
@@ -88,40 +105,30 @@ void set_safety_mode(uint16_t mode, int16_t param) {
   switch (mode_copy) {
     case SAFETY_SILENT:
       set_intercept_relay(!idle_passthrough);  // optech: off for non Hyundai / Kia (comma / d2)
-      if (current_board->has_obd) {
-        current_board->set_can_mode(CAN_MODE_NORMAL);
-      }
+      mdps_probe_apply_can_mode();  // harness lines, or the OBD-II lines for an MDPS 저속개조 found there
       can_silent = ALL_CAN_SILENT;
       break;
     case SAFETY_NOOUTPUT:
       set_intercept_relay(!idle_passthrough);  // optech: off for non Hyundai / Kia (comma / d2)
-      if (current_board->has_obd) {
-        current_board->set_can_mode(CAN_MODE_NORMAL);
-      }
+      mdps_probe_apply_can_mode();  // harness lines, or the OBD-II lines for an MDPS 저속개조 found there
       can_silent = ALL_CAN_LIVE;
       break;
     case SAFETY_ELM327:
       set_intercept_relay(!idle_passthrough);  // optech: off for non Hyundai / Kia (comma / d2)
       heartbeat_counter = 0U;
       heartbeat_lost = false;
-      if (current_board->has_obd) {
-        if (param == 0) {
-          current_board->set_can_mode(CAN_MODE_OBD_CAN2);
-        } else {
-          current_board->set_can_mode(CAN_MODE_NORMAL);
-        }
-      }
+      // param 0: the OBD-II lines for openpilot's VIN / FW query; param 1: the harness lines, or the OBD-II lines for an
+      // MDPS 저속개조 found there (openpilot's CAN fingerprint then sees the MDPS on bus 1)
+      mdps_probe_apply_can_mode();
       can_silent = ALL_CAN_LIVE;
       break;
     default:
       set_intercept_relay(true);
       heartbeat_counter = 0U;
       heartbeat_lost = false;
-      if (current_board->has_obd) {
-        // optech 2026-11-29: a Hyundai MDPS 저속개조 wired to the OBD-II lines keeps bus 1 there (safety_hyundai_common.h)
-        bool mdps_obd = hyundai_mdps_obd && ((mode_copy == SAFETY_HYUNDAI) || (mode_copy == SAFETY_HYUNDAI_LEGACY));
-        current_board->set_can_mode(mdps_obd ? CAN_MODE_OBD_CAN2 : CAN_MODE_NORMAL);
-      }
+      // optech 2026-11-29: a Hyundai MDPS 저속개조 on the OBD-II lines (openpilot's flag or found by the panda) keeps bus 1
+      // there in the Hyundai modes; every other car mode: the harness lines (safety_mdps_probe.h mdps_probe_wants_obd)
+      mdps_probe_apply_can_mode();
       can_silent = ALL_CAN_LIVE;
       break;
   }

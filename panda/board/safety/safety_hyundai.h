@@ -219,6 +219,8 @@ static uint8_t hyundai_compute_checksum(CANPacket_t *to_push) {
 
 static int hyundai_rx_hook(CANPacket_t *to_push) {
 
+  mdps_probe_rx(to_push);  // optech: MDPS12 on the car's own bus / car messages on bus 1 -> stop joining (safety_mdps_probe.h)
+
   bool valid = addr_safety_check(to_push, &hyundai_rx_checks,
                                  hyundai_get_checksum, hyundai_compute_checksum,
                                  hyundai_get_counter);
@@ -521,7 +523,7 @@ static int hyundai_fwd_hook(int bus_num, CANPacket_t *to_fwd) {
   // MDPS 저속개조: the MDPS (bus 1) is cut from the car, so what the car and the camera send goes to it too, and what it
   // sends goes to the car and the camera. The car's CLU11 is held back from it while openpilot sends its own (speed shown
   // as 60 km/h at low speed); if openpilot stops sending, the car's goes through again.
-  if (hyundai_mdps_bus1) {
+  if (hyundai_mdps_bus1 && !mdps_probe_loop()) {
     if (bus_num == 0) {
       bool op_clu11 = (addr == 1265) && (now - last_ts_clu11_mdps_from_op < 100000);
       if (!op_clu11) {
