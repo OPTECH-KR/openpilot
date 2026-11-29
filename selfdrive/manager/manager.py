@@ -24,7 +24,29 @@ from openpilot.system.version import is_dirty, get_commit, get_version, get_orig
                            get_normalized_origin, terms_version, training_version, \
                            is_tested_branch, is_release_branch
 import json
-from openpilot.selfdrive.car.fingerprints import all_known_cars, all_legacy_fingerprint_cars
+
+# optech 빠른 부팅 (optech-hkg 2026-11-17): True when this start came right after a build (new code), set by main()
+OPTECH_JUST_BUILT = True
+
+
+def optech_mark_built() -> bool:
+  """optech 빠른 부팅: the manager runs only after build.py succeeded (launch_chffrplus.sh), so a start without the
+  'prebuilt' mark has just built this commit: mark it. launch_chffrplus.sh skips the build check while HEAD is still
+  .prebuilt_commit and drops the mark when the code changed. Returns True when this start came right after a build."""
+  mark = os.path.join(BASEDIR, "prebuilt")
+  if os.path.isfile(mark):
+    return False
+  try:
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=BASEDIR, encoding="utf8",
+                                     stderr=subprocess.DEVNULL).strip()
+    if commit:
+      with open(os.path.join(BASEDIR, ".prebuilt_commit"), "w") as f:
+        f.write(commit + "\n")
+      with open(mark, "w"):
+        pass
+  except Exception:
+    cloudlog.exception("optech: could not mark the build (빠른 부팅)")
+  return True
 
 
 def optech_navi_link_migrate(params) -> None:
@@ -179,7 +201,10 @@ def manager_init() -> None:
   params.put_bool("OptechHud", True)  # the OPTECH 주행 화면 is always on, as on optech-hkg (no menu item)
   optech_navi_link_migrate(params)  # before the defaults: a new install has no old 내비 연동 방식 to move
 
-  params.put("dp_car_list", get_support_car_list())
+  # optech 빠른 부팅 (optech-hkg): the car list imports every car brand's code - seconds on the phone, and the screen
+  # waits for it - so it is made again only after a build (new code) or when it is missing
+  if OPTECH_JUST_BUILT or not params.get("dp_car_list"):
+    params.put("dp_car_list", get_support_car_list())
 
   if params.get_bool("RecordFrontLock"):
     params.put_bool("RecordFront", True)
@@ -336,8 +361,11 @@ def manager_thread() -> None:
 
 
 def main() -> None:
+  global OPTECH_JUST_BUILT
   prepare_only = os.getenv("PREPAREONLY") is not None
 
+  if not PC:
+    OPTECH_JUST_BUILT = optech_mark_built()
   manager_init()
 
   # Start UI early so prepare can happen in the background
@@ -373,6 +401,8 @@ def main() -> None:
 
 
 def get_support_car_list():
+  # imported here, not at the top: every car brand's code, only needed when the list is made (optech 빠른 부팅)
+  from openpilot.selfdrive.car.fingerprints import all_known_cars, all_legacy_fingerprint_cars
   cars = dict({"cars": []})
   list = []
   for car in all_known_cars():
