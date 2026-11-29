@@ -99,6 +99,21 @@ def bus1_on_obd_lines(logcan, seconds=0.5):
   return bus1_messages(logcan, seconds)
 
 
+def address_ranges(msgs):
+  """{address: length} -> '832,902-905,1056' (consecutive addresses as ranges), for the diag line"""
+  out, run = [], []
+  for a in sorted(msgs):
+    if run and a == run[-1] + 1:
+      run.append(a)
+    else:
+      if run:
+        out.append(f"{run[0]}-{run[-1]}" if len(run) > 1 else str(run[0]))
+      run = [a]
+  if run:
+    out.append(f"{run[0]}-{run[-1]}" if len(run) > 1 else str(run[0]))
+  return ",".join(out)
+
+
 def bus1_messages(logcan, seconds, until=None):
   """{address: length} of what comes in on bus 1 within `seconds` (stops early once `until` shows)."""
   out = {}
@@ -201,6 +216,11 @@ def fingerprint(logcan, sendcan):
       from selfdrive.carrot.tools.drivelog import diag_write
       diag_write(f"fingerprint: bus0 MDPS12 {593 in bus0} SAS11 {688 in bus0} | bus1 {sorted(finger.get(1, {}))[:16]} | "
                  f"bus1 late {sorted(late)[:16]} | bus1 on OBD lines {sorted(obd_bus1)[:16]}")
+      # every bus (2026-11-29: the Niro's MDPS was on none of bus 0 / 1 / OBD lines; is it on bus 2, the camera side?)
+      where = {name: [b for b in sorted(finger) if a in finger[b]] for name, a in
+               (("MDPS12", 593), ("MDPS11", 897), ("SAS11", 688), ("LKAS11", 832), ("CLU11", 1265), ("SCC11", 1056))}
+      diag_write("fingerprint buses: " + " | ".join(f"bus{b} {address_ranges(finger[b])}" for b in sorted(finger)
+                                                    if finger[b]) + f" | found on buses {where}")
     except Exception:  # noqa: BLE001
       pass
 
