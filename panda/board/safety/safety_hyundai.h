@@ -316,6 +316,7 @@ uint32_t last_ts_scc12_from_op = 0;
 uint32_t last_ts_mdps12_from_op = 0;
 uint32_t last_ts_fca11_from_op = 0;
 uint32_t last_ts_clu11_mdps_from_op = 0;  // CLU11 openpilot sends to the MDPS on bus 1 (MDPS 저속개조)
+uint32_t last_ts_lfahda_from_op = 0;      // LFAHDA_MFC openpilot sends (cars without SCC: fwd hook)
 
 static int hyundai_tx_hook(CANPacket_t *to_send, bool longitudinal_allowed) {
 
@@ -454,6 +455,9 @@ static int hyundai_tx_hook(CANPacket_t *to_send, bool longitudinal_allowed) {
   if ((addr == 1265) && (bus == 1)) {
     last_ts_clu11_mdps_from_op = (tx == 0 ? 0 : microsecond_timer_get());
   }
+  if (addr == 1157) {
+    last_ts_lfahda_from_op = (tx == 0 ? 0 : microsecond_timer_get());
+  }
 
   return tx;
 }
@@ -488,7 +492,12 @@ static int hyundai_fwd_hook(int bus_num, CANPacket_t *to_fwd) {
     }
     else {
       if(is_lkas_msg || is_lfahda_msg) {
-        if(now - last_ts_lkas11_from_op >= 200000) {
+        // cars without SCC only (Ray EV, Porter II EV, NON-SCC trims; optech 2026-11-29): the camera's LFAHDA_MFC is held
+        // back only while openpilot sends its own, carrot's rule. The Ray's is 8 bytes and openpilot sends none, so the
+        // old rule (held back while openpilot sends LKAS11, i.e. always) left the cluster without it: '차로 유지 보조
+        // 시스템을 점검하십시오' even parked. Every other car keeps the LKAS11 rule.
+        uint32_t last_ts = (is_lfahda_msg && hyundai_non_scc) ? last_ts_lfahda_from_op : last_ts_lkas11_from_op;
+        if(now - last_ts >= 200000) {
           bus_fwd = 0;
         }
       }
