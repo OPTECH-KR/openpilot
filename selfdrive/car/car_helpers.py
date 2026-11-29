@@ -1,4 +1,5 @@
 import os
+import time
 from typing import Any, Dict, List
 
 from common.params import Params
@@ -86,6 +87,26 @@ interfaces = load_interfaces(interface_names)
 
 
 # **** for use live only ****
+# optech 2026-11-29: fingerprint key for "bus 1 while the panda had bus 1 on the OBD-II lines" (bus1_on_obd_lines)
+OBD_BUS1_KEY = 7
+
+
+def bus1_on_obd_lines(logcan, seconds=0.5):
+  """What talks on bus 1 for a moment while boardd still keeps the panda in ELM327 param 0, i.e. before CarVin is
+  written: on a uno / black panda bus 1 is then on the OBD-II lines of the harness (CAN_MODE_OBD_CAN2); afterwards it
+  goes back to the harness's own lines for the CAN fingerprint. A Hyundai MDPS 저속개조 wired to those pins only shows
+  here (윤진상 Niro Hybrid 2018, 2026-11-29: no MDPS12 on bus 1 in normal mode; neokii / OPKR 'MDPS on OBD2 CAN')."""
+  out = {}
+  end = time.monotonic() + seconds
+  while time.monotonic() < end:
+    for msg in messaging.drain_sock(logcan):
+      for can in msg.can:
+        if can.src == 1:
+          out[can.address] = len(can.dat)
+    time.sleep(0.01)
+  return out
+
+
 def fingerprint(logcan, sendcan):
   fixed_fingerprint = os.environ.get('FINGERPRINT', "")
   skip_fw_query = os.environ.get('SKIP_FW_QUERY', False)
@@ -114,10 +135,13 @@ def fingerprint(logcan, sendcan):
     vin = VIN_UNKNOWN
     exact_fw_match, fw_candidates, car_fw = True, set(), []
 
+  obd_bus1 = bus1_on_obd_lines(logcan)  # before CarVin: boardd switches bus 1 back to the harness lines then
+
   cloudlog.warning("VIN %s", vin)
   Params().put("CarVin", vin)
 
   finger = gen_empty_fingerprint()
+  finger[OBD_BUS1_KEY] = obd_bus1
   candidate_cars = {i: all_legacy_fingerprint_cars() for i in [0, 1]}  # attempt fingerprint on both bus 0 and 1
   frame = 0
   frame_fingerprint = 10  # 0.1s

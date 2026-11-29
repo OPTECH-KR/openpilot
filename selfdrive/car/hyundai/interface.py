@@ -466,12 +466,21 @@ class CarInterface(CarInterfaceBase):
     # optech 2026-11-29: MDPS 저속개조 (윤진상, Niro Hybrid 2018; the user's wiring: MDPS connector M26 pins 7/8 C-CAN to the
     # harness RJ45 pins 2/4, 120 ohm across): MDPS12 shows up on bus 1, and no radar tracks there (OPKR rule). The MDPS
     # then steers at any speed (CLU11 speed shown as 60 km/h), so no minimum steering speed
-    if candidate not in CANFD_CAR and 593 in fingerprint[1] and 1296 not in fingerprint[1]:
+    # Also when those pins are the panda's OBD-II lines: then MDPS12 shows on bus 1 only in the OBD-mode moment at start
+    # (fingerprint key 7, car_helpers.bus1_on_obd_lines) and the panda keeps bus 1 on them. Never when MDPS12 is on
+    # bus 0 too (an OBD line that carries the car's own C-CAN would make the panda forward the bus onto itself)
+    obd1 = fingerprint.get(7, {})
+    mdps_harness = 593 in fingerprint[1] and 1296 not in fingerprint[1]
+    mdps_obd = not mdps_harness and 593 in obd1 and 1296 not in obd1
+    if candidate not in CANFD_CAR and (mdps_harness or mdps_obd) and 593 not in fingerprint[0]:
       ret.flags |= HyundaiFlags.MDPS_BUS1.value
-      if 688 in fingerprint[1]:
+      if 688 in (fingerprint[1] if mdps_harness else obd1):
         ret.flags |= HyundaiFlags.SAS_BUS1.value
       ret.minSteerSpeed = 0.
       ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_MDPS_BUS1
+      if mdps_obd:
+        ret.flags |= HyundaiFlags.MDPS_OBD.value
+        ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_MDPS_OBD
     if candidate in HYBRID_CAR:
       ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_HYBRID_GAS
     elif candidate in EV_CAR:

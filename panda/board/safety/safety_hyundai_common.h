@@ -17,6 +17,8 @@ const int HYUNDAI_PARAM_NON_SCC_PEDAL_STRONG = 4096;
 // The panda joins the two (car + camera <-> MDPS), takes the driver torque from bus 1, and openpilot sends LKAS11 and
 // CLU11 (speed shown as 60 km/h below 60 while steering, so the MDPS steers at low speed) to bus 1
 const int HYUNDAI_PARAM_MDPS_BUS1 = 8192;
+// ... wired to the harness pins of the OBD-II lines: main.c keeps bus 1 in CAN_MODE_OBD_CAN2 in the Hyundai car modes
+const int HYUNDAI_PARAM_MDPS_OBD = 16384;
 
 const uint8_t HYUNDAI_PREV_BUTTON_SAMPLES = 8;  // roughly 160 ms
 const uint32_t HYUNDAI_STANDSTILL_THRSLD = 12;  // 0.375 kph
@@ -39,6 +41,7 @@ bool hyundai_non_scc = false;
 bool hyundai_non_scc_pedal = false;
 bool hyundai_non_scc_pedal_strong = false;
 bool hyundai_mdps_bus1 = false;
+bool hyundai_mdps_obd = false;
 uint8_t hyundai_last_button_interaction;  // button messages since the user pressed an enable button
 
 void hyundai_common_init(uint16_t param) {
@@ -59,6 +62,7 @@ void hyundai_common_init(uint16_t param) {
   hyundai_non_scc_pedal = hyundai_non_scc && GET_FLAG(param, HYUNDAI_PARAM_NON_SCC_PEDAL);
   hyundai_non_scc_pedal_strong = hyundai_non_scc_pedal && GET_FLAG(param, HYUNDAI_PARAM_NON_SCC_PEDAL_STRONG);
   hyundai_mdps_bus1 = GET_FLAG(param, HYUNDAI_PARAM_MDPS_BUS1);
+  hyundai_mdps_obd = hyundai_mdps_bus1 && GET_FLAG(param, HYUNDAI_PARAM_MDPS_OBD);
 }
 
 void hyundai_common_cruise_state_check(const int cruise_engaged) {

@@ -118,7 +118,9 @@ void set_safety_mode(uint16_t mode, int16_t param) {
       heartbeat_counter = 0U;
       heartbeat_lost = false;
       if (current_board->has_obd) {
-        current_board->set_can_mode(CAN_MODE_NORMAL);
+        // optech 2026-11-29: a Hyundai MDPS 저속개조 wired to the OBD-II lines keeps bus 1 there (safety_hyundai_common.h)
+        bool mdps_obd = hyundai_mdps_obd && ((mode_copy == SAFETY_HYUNDAI) || (mode_copy == SAFETY_HYUNDAI_LEGACY));
+        current_board->set_can_mode(mdps_obd ? CAN_MODE_OBD_CAN2 : CAN_MODE_NORMAL);
       }
       can_silent = ALL_CAN_LIVE;
       break;

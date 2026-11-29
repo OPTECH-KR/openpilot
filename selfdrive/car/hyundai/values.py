@@ -86,6 +86,9 @@ class HyundaiFlags(IntFlag):
   # carrot, openpilot sends its own 8-byte one (LFA icon) and sets the cluster's LKA icon in LKAS11 (1 ready / 2 on)
   # instead of passing the camera's (4 = orange car while openpilot steers)
   SEND_LFA_8BYTE = 4194304
+  # MDPS 저속개조 wired to the harness pins the panda uses for the OBD-II lines (seen on bus 1 only while the panda is in
+  # OBD mode at start, car_helpers.bus1_on_obd_lines): the panda keeps bus 1 there in the car mode (main.c)
+  MDPS_OBD = 8388608
 
 
 class CAR:
