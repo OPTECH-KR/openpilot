@@ -81,6 +81,8 @@ class CarController:
     self.ldws_car = Params().get_bool("OptechLdwsCar")  # 토글 > LDWS 차량 (read at start: reboot to apply)
     # MDPS 저속개조: LKAS11 and CLU11 also to the MDPS on bus 1 (HyundaiFlags.MDPS_BUS1, set from the fingerprint)
     self.mdps_bus1 = bool(CP.flags & HyundaiFlags.MDPS_BUS1)
+    # Kia Ray EV: own 8-byte LFAHDA_MFC and the LKA icon in LKAS11, like carrot (HyundaiFlags.SEND_LFA_8BYTE)
+    self.lfa_8byte = bool(CP.flags & HyundaiFlags.SEND_LFA_8BYTE)
     self.clu11_mdps_cnt = 0
     self.packer = CANPacker(dbc_name)
     self.angle_limit_counter = 0
@@ -332,7 +334,8 @@ class CarController:
                                         hud_control.leftLaneVisible or CC.enabled, hud_control.rightLaneVisible or CC.enabled,
                                         left_lane_warning, right_lane_warning, ldws_car=self.ldws_car,
                                         noact_warning=self.lkas_noact_frames >= SK3_NOACT_WARN_FRAMES,
-                                        stock_display=stock_display)
+                                        stock_display=stock_display,
+                                        lka_icon=(2 if CC.enabled else 1) if self.lfa_8byte else None)
       can_sends.append(lkas11)
       if self.mdps_bus1:
         # MDPS 저속개조: the same LKAS11 to the MDPS on bus 1, and the car's CLU11 (50 Hz) with the speed it needs
@@ -457,6 +460,8 @@ class CarController:
         # at a red light 41 m before a 70 camera the cluster kept blinking 80 at 0 km/h), steady green then
         blink = self.blinking_signal and CS.out.vEgo > OPTECH_STOPPED_MS
         can_sends.append(hyundaican.create_lfahda_mfc(self.packer, CC, blink))
+      elif self.frame % 5 == 0 and self.lfa_8byte:
+        can_sends.append(hyundaican.create_lfahda_mfc_8byte(CC.latActive))
 
       # 5 Hz ACC options
       if self.frame % 20 == 0 and self.CP.openpilotLongitudinalControl and not self.CP.flags & HyundaiFlags.NON_SCC:

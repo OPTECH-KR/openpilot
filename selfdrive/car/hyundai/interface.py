@@ -60,6 +60,8 @@ class CarInterface(CarInterfaceBase):
         # separate Ray DBC for it)
         if fingerprint[2].get(0x485) != 4:
           ret.flags &= ~HyundaiFlags.SEND_LFA.value
+          if fingerprint[2].get(0x485) == 8:
+            ret.flags |= HyundaiFlags.SEND_LFA_8BYTE.value
 
       # These cars use the FCA11 message for the AEB and FCW signals, all others use SCC12
       if 0x38d in fingerprint[0] or 0x38d in fingerprint[2]:

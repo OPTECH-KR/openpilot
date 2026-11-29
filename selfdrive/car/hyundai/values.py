@@ -82,6 +82,10 @@ class HyundaiFlags(IntFlag):
   # it LKAS11 and CLU11 with the speed shown as 60 km/h below 60 while steering (OPKR mdpsBus / enabled_speed)
   MDPS_BUS1 = 1048576
   SAS_BUS1 = 2097152             # ... and the steering angle sensor (SAS11) sits on that MDPS line too (OPKR sasBus)
+  # Kia Ray EV (2026-11-29, carrot rlogs of the tester's Ray): its camera's LFAHDA_MFC is 8 bytes (all zeros). Like
+  # carrot, openpilot sends its own 8-byte one (LFA icon) and sets the cluster's LKA icon in LKAS11 (1 ready / 2 on)
+  # instead of passing the camera's (4 = orange car while openpilot steers)
+  SEND_LFA_8BYTE = 4194304
 
 
 class CAR:

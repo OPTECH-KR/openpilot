@@ -35,6 +35,7 @@ const CanMsg HYUNDAI_TX_MSGS[] = {
   {1186, 0, 8},                             // FRT_RADAR11, Bus 0
   {1265, 0, 4}, {1265, 2, 4},               // CLU11, Bus 0, 2
   {832, 1, 8}, {1265, 1, 4},                // LKAS11, CLU11 to the MDPS on bus 1 (MDPS 저속개조 only, tx hook)
+  {1157, 0, 8},                             // LFAHDA_MFC 8 bytes: Kia Ray EV only (cars without SCC, tx hook)
 };
 
 const CanMsg HYUNDAI_LONG_TX_MSGS[] = {
@@ -409,6 +410,11 @@ static int hyundai_tx_hook(CANPacket_t *to_send, bool longitudinal_allowed) {
 
   // bus 1 (LKAS11 / CLU11 to the MDPS) only on a car with the MDPS 저속개조
   if ((bus == 1) && !hyundai_mdps_bus1) {
+    tx = 0;
+  }
+
+  // the 8-byte LFAHDA_MFC (Kia Ray EV, like carrot) only on a car without SCC
+  if ((addr == 1157) && (GET_LEN(to_send) == 8U) && !hyundai_non_scc) {
     tx = 0;
   }
 
