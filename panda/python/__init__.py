@@ -204,6 +204,7 @@ class Panda(object):
   FLAG_HYUNDAI_NON_SCC = 1024
   FLAG_HYUNDAI_NON_SCC_PEDAL = 2048
   FLAG_HYUNDAI_NON_SCC_PEDAL_STRONG = 4096  # Ray EV, carrot's strong pedal scaling: larger raw command range
+  FLAG_HYUNDAI_MDPS_BUS1 = 8192  # MDPS 저속개조: the MDPS on the panda bus 1 only (safety_hyundai.h joins it to the car)
 
   FLAG_TESLA_POWERTRAIN = 1
   FLAG_TESLA_LONG_CONTROL = 2

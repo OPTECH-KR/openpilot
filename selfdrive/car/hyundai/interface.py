@@ -460,6 +460,16 @@ class CarInterface(CarInterfaceBase):
 
     if ret.openpilotLongitudinalControl:
       ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_LONG
+
+    # optech 2026-11-29: MDPS 저속개조 (윤진상, Niro Hybrid 2018; the user's wiring: MDPS connector M26 pins 7/8 C-CAN to the
+    # harness RJ45 pins 2/4, 120 ohm across): MDPS12 shows up on bus 1, and no radar tracks there (OPKR rule). The MDPS
+    # then steers at any speed (CLU11 speed shown as 60 km/h), so no minimum steering speed
+    if candidate not in CANFD_CAR and 593 in fingerprint[1] and 1296 not in fingerprint[1]:
+      ret.flags |= HyundaiFlags.MDPS_BUS1.value
+      if 688 in fingerprint[1]:
+        ret.flags |= HyundaiFlags.SAS_BUS1.value
+      ret.minSteerSpeed = 0.
+      ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_MDPS_BUS1
     if candidate in HYBRID_CAR:
       ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_HYBRID_GAS
     elif candidate in EV_CAR:
@@ -501,6 +511,7 @@ class CarInterface(CarInterfaceBase):
 
   def _update(self, c):
     self.CS.cp_pedal = self.cp_body  # comma pedal GAS_SENSOR parser (None unless NON_SCC_PEDAL)
+    self.CS.cp_mdps = self.cp_adas   # MDPS 저속개조: MDPS12 / SAS11 on bus 1 (None otherwise)
     ret = self.CS.update(self.cp, self.cp_cam)
 
     #if self.CS.CP.openpilotLongitudinalControl and self.CS.cruise_buttons[-1] != self.CS.prev_cruise_buttons:

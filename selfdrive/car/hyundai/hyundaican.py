@@ -361,6 +361,15 @@ def create_clu11_mdps(packer, frame, clu11, button, car_fingerprint, speed):
   return packer.make_can_msg("CLU11", 1, values)
 
 
+def create_clu11_to_mdps(packer, clu11, counter, speed):
+  """MDPS 저속개조 (optech 2026-11-29, OPKR enabled_speed): a copy of the car's CLU11 for the MDPS on bus 1 with the speed
+  replaced; its own alive counter (one step per message). The car's own copy keeps its buttons and speed."""
+  values = dict(clu11)
+  values["CF_Clu_Vanz"] = speed
+  values["CF_Clu_AliveCnt1"] = counter
+  return packer.make_can_msg("CLU11", 1, values)
+
+
 def create_mdps12(packer, frame, mdps12):
   values = mdps12
   values["CF_Mdps_ToiActive"] = 0

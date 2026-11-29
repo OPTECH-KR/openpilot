@@ -77,6 +77,11 @@ class HyundaiFlags(IntFlag):
   NON_SCC_NO_TCS = 131072        # ... and no TCS13 (brake from E_EMS11)
   NON_SCC_PEDAL = 262144         # ... with a comma pedal: openpilot long through the accelerator (selfdrive/car/hyundai/pedal.py)
   NON_SCC_PEDAL_STRONG = 524288  # ... Ray EV with carrot's strong pedal scaling (hyundai_kia_ray_pedal_strong)
+  # MDPS 저속개조 (optech 2026-11-29): the MDPS's C-CAN pins are taken out of the car's line and wired to the harness
+  # (panda bus 1, 120 ohm across). The panda joins it to the car (safety_hyundai.h), openpilot reads MDPS12 there, sends
+  # it LKAS11 and CLU11 with the speed shown as 60 km/h below 60 while steering (OPKR mdpsBus / enabled_speed)
+  MDPS_BUS1 = 1048576
+  SAS_BUS1 = 2097152             # ... and the steering angle sensor (SAS11) sits on that MDPS line too (OPKR sasBus)
 
 
 class CAR:

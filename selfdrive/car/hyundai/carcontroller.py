@@ -79,6 +79,9 @@ class CarController:
     self.CP = CP
     self.params = CarControllerParams(CP)
     self.ldws_car = Params().get_bool("OptechLdwsCar")  # 토글 > LDWS 차량 (read at start: reboot to apply)
+    # MDPS 저속개조: LKAS11 and CLU11 also to the MDPS on bus 1 (HyundaiFlags.MDPS_BUS1, set from the fingerprint)
+    self.mdps_bus1 = bool(CP.flags & HyundaiFlags.MDPS_BUS1)
+    self.clu11_mdps_cnt = 0
     self.packer = CANPacker(dbc_name)
     self.angle_limit_counter = 0
     self.frame = 0
@@ -129,10 +132,20 @@ class CarController:
     # RES while the car's SCC is off / RES while on / SET- / GAP / CANCEL (drivelog reads the change)
     self.btn_counts = [0, 0, 0, 0, 0]
 
+  def clu11_to_mdps(self, CS, lat_active):
+    """MDPS 저속개조 (OPKR enabled_speed): while openpilot steers below 60 km/h (38 mph) the MDPS is told 60, so it takes
+    the torque at low speed; otherwise the car's own speed. The panda holds the car's CLU11 back from the MDPS meanwhile."""
+    speed = float(CS.clu11["CF_Clu_Vanz"])
+    low = 60. if CS.is_metric else 38.
+    if lat_active and speed < low:
+      speed = low
+    self.clu11_mdps_cnt = (self.clu11_mdps_cnt + 1) % 0x10
+    return hyundaican.create_clu11_to_mdps(self.packer, CS.clu11, self.clu11_mdps_cnt, speed)
+
   def drive_record_text(self, CS, can_sends):
     """carControl.debugTextCC for selfdrive/carrot/tools/drivelog.py (nothing else shows it)."""
     for msg in can_sends:
-      if msg[0] == 1265:  # CLU11: CF_Clu_CruiseSwState is the low 3 bits of byte 0
+      if msg[0] == 1265 and msg[3] != 1:  # CLU11: CF_Clu_CruiseSwState is the low 3 bits of byte 0 (bus 1: MDPS copy)
         btn = msg[2][0] & 0x7
         if btn == Buttons.RES_ACCEL:
           self.btn_counts[1 if CS.out.cruiseState.enabled else 0] += 1
@@ -314,12 +327,18 @@ class CarController:
       # openpilot off and nothing to warn about: the cluster / HUD shows what the stock camera shows (no faint white
       # car + lanes before SCC is set, K7 HEV tester 2026-11-26)
       stock_display = not CC.enabled and not sys_warning and not left_lane_warning and not right_lane_warning
-      can_sends.append(hyundaican.create_lkas11(self.packer, self.frame, self.car_fingerprint, self.send_lfa_mfa_lkas, apply_steer, lat_active,
-                                                torque_fault, CS.lkas11, sys_warning, sys_state, CC.enabled,
-                                                hud_control.leftLaneVisible or CC.enabled, hud_control.rightLaneVisible or CC.enabled,
-                                                left_lane_warning, right_lane_warning, ldws_car=self.ldws_car,
-                                                noact_warning=self.lkas_noact_frames >= SK3_NOACT_WARN_FRAMES,
-                                                stock_display=stock_display))
+      lkas11 = hyundaican.create_lkas11(self.packer, self.frame, self.car_fingerprint, self.send_lfa_mfa_lkas, apply_steer, lat_active,
+                                        torque_fault, CS.lkas11, sys_warning, sys_state, CC.enabled,
+                                        hud_control.leftLaneVisible or CC.enabled, hud_control.rightLaneVisible or CC.enabled,
+                                        left_lane_warning, right_lane_warning, ldws_car=self.ldws_car,
+                                        noact_warning=self.lkas_noact_frames >= SK3_NOACT_WARN_FRAMES,
+                                        stock_display=stock_display)
+      can_sends.append(lkas11)
+      if self.mdps_bus1:
+        # MDPS 저속개조: the same LKAS11 to the MDPS on bus 1, and the car's CLU11 (50 Hz) with the speed it needs
+        can_sends.append([lkas11[0], lkas11[1], lkas11[2], 1])
+        if self.frame % 2 == 0:
+          can_sends.append(self.clu11_to_mdps(CS, lat_active))
 
       if not self.CP.openpilotLongitudinalControl:
         if CC.cruiseControl.cancel:
