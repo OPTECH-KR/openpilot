@@ -54,6 +54,11 @@ class CarState(CarStateBase):
     self.cruise_buttons = deque([Buttons.NONE] * PREV_BUTTON_SAMPLES, maxlen=PREV_BUTTON_SAMPLES)
     self.main_buttons = deque([Buttons.NONE] * PREV_BUTTON_SAMPLES, maxlen=PREV_BUTTON_SAMPLES)
 
+    # Kia Ray EV with the comma pedal: carrot's cruise rules (pedal.py, update below)
+    from selfdrive.car.hyundai.pedal import is_ray_pedal
+    self.ray_pedal = is_ray_pedal(CP)
+    self.pedal_cruise_blocked = False  # the stock cruise control is ready / on: it has the speed, the pedal rests
+
     self.gear_msg_canfd = "GEAR_ALT" if CP.flags & HyundaiFlags.CANFD_ALT_GEARS else "GEAR_SHIFTER"
     if CP.carFingerprint in CANFD_CAR:
       self.shifter_values = can_define.dv[self.gear_msg_canfd]["GEAR"]
@@ -163,6 +168,13 @@ class CarState(CarStateBase):
       ret.cruiseState.enabled = cp.vl[on_msg][on_sig] != 0
       ret.cruiseState.standstill = False
       ret.cruiseState.speed = cp.vl[speed_msg][speed_sig] * speed_conv
+      if self.ray_pedal:
+        # carrot Ray pedal (2026-11-30): openpilot's cruise is on standby from the start (carrot 오토인게이지 2), so SET /
+        # RES engage openpilot without the stock cruise control. The stock cruise ready (CC_React) or on (CC_Engaged)
+        # takes the speed over: the pedal is blocked (carrot pedal_interceptor_cruise_blocked) and openpilot keeps
+        # steering only (controlsd); openpilot never cancels the stock cruise control.
+        self.pedal_cruise_blocked = ret.cruiseState.available or ret.cruiseState.enabled
+        ret.cruiseState.available = True
     elif self.CP.openpilotLongitudinalControl and self.CP.sccBus == 0: # SCC0: Disable SCC Module
       # These are not used for engage/disengage since openpilot keeps track of state using the buttons
       ret.cruiseState.available = not acc_disabled
@@ -214,6 +226,8 @@ class CarState(CarStateBase):
     ret.brakePressed = cp.vl["TCS13"]["DriverBraking"] != 0
     if self.CP.flags & HyundaiFlags.NON_SCC_NO_TCS:
       ret.brakePressed = cp.vl["E_EMS11"]["Brake_Pedal_Pos"] > 0  # no TCS13 on this car (Porter II EV, carrot)
+    elif self.ray_pedal:
+      ret.brakePressed = cp.vl["TCS13"]["DriverOverride"] == 2  # carrot: 2 includes the driver's regen braking (EV)
     ret.brakeHoldActive = cp.vl["TCS15"]["AVH_LAMP"] == 2 # 0 OFF, 1 ERROR, 2 ACTIVE, 3 READY
     ret.parkingBrake = cp.vl["TCS13"]["PBRAKE_ACT"] == 1
     # optech 2026-11-29: ESC switched off -> espDisabled (no entry), like carrot / StarPilot / sunnypilot; it was never read

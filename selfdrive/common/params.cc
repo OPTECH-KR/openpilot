@@ -233,6 +233,8 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "RayPedalStrong", PERSISTENT },
     { "PandaIdlePassthrough", PERSISTENT },  // optech: non Hyundai / Kia car -> panda relay off while not in control
     { "RayPedalKi", PERSISTENT },
+    { "RayPedalKiV", PERSISTENT },     // optech 2026-11-30: Ray pedal Ki x0.001, carrot default 0 (replaces RayPedalKi)
+    { "RayAutoEngage", PERSISTENT },   // optech 2026-11-30: carrot 오토인게이지 for the Ray pedal (steering on at start)
     { "PorterSpeedButtons", PERSISTENT },
     { "PorterPedal", PERSISTENT },
     { "PorterPedalMax", PERSISTENT },

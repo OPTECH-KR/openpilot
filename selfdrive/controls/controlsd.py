@@ -219,6 +219,12 @@ class Controls:
     self.cruiseButtonCounter = 0
     self.enableAutoEngage = int(Params().get("EnableAutoEngage")) if self.CP.openpilotLongitudinalControl else 0
     self.autoEngageCounter = 200
+    # Kia Ray EV comma pedal, carrot's 오토인게이지 (the Ray menu, 2026-11-30): steering comes on by itself 2 s after D at
+    # the start, speed control stays with SET / RES (carrot AutoEngage 2: steering on + cruise standby)
+    from selfdrive.car.hyundai.pedal import AUTO_ENGAGE_PARAM, is_ray_pedal
+    self.ray_pedal = self.CP.carName == "hyundai" and is_ray_pedal(self.CP)
+    if self.ray_pedal and Params().get_bool(AUTO_ENGAGE_PARAM):
+      self.enableAutoEngage = 1
     self.right_lane_visible = False
     self.left_lane_visible = False
 
@@ -570,6 +576,11 @@ class Controls:
       self.v_cruise_helper.v_cruise_kph = self.cruise_helper.cruiseSpeedMin #30#V_CRUISE_INITIAL
       self.v_cruise_helper.v_cruise_cluster_kph = self.cruise_helper.cruiseSpeedMin #30#V_CRUISE_INITIAL
 
+    # Kia Ray EV comma pedal (carrot): while the stock cruise control is on it keeps the speed, openpilot steers only
+    if self.ray_pedal and CS.cruiseState.enabled and self.cruise_helper.longActiveUser > 0:
+      self.cruise_helper.longActiveUser = 0
+      diag_write(f"cruise: Ray stock cruise control on -> openpilot speed control off, steering only ({CS.vEgo * 3.6:.0f} km/h)")
+
     # decrement the soft disable timer at every step, as it's reset on
     # entrance in SOFT_DISABLING state
     self.soft_disable_timer = max(0, self.soft_disable_timer - 1)
@@ -656,6 +667,10 @@ class Controls:
           # until the car's SCC is on (the driver's SET/RES, cruise_helper.stock_scc_follow); engaged because the car's
           # SCC came on (SET/RES with the cruise standby on) -> both. openpilot long: engaged by SET/RES -> both.
           self.cruise_helper.longActiveUser = engage_long_user(self.CP, CS)
+          # Kia Ray EV comma pedal (carrot): 오토인게이지 = steering only (SET / RES add speed control); the stock
+          # cruise control on = it keeps the speed, steering only
+          if self.ray_pedal and ((autoEngage and not self.events.any(ET.ENABLE)) or CS.cruiseState.enabled):
+            self.cruise_helper.longActiveUser = 0
           diag_write(f"cruise: engaged, {'steering + speed control' if self.cruise_helper.longActiveUser > 0 else 'steering only'} "
                      f"({'openpilot long' if self.CP.openpilotLongitudinalControl else 'stock SCC'}, car SCC "
                      f"{'on' if CS.cruiseState.enabled else 'off'}, {CS.vEgo * 3.6:.0f} km/h)")

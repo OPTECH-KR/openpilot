@@ -397,16 +397,16 @@ class CarInterface(CarInterfaceBase):
         ret.minEnableSpeed = -1.
         ret.autoResumeSng = False    # no brake to hold the car: no stop and go
         # carrot Ray EV pedal long: this base's long control is a PID on the speed error like carrot's (StarPilot's
-        # 0.05~0.1 gains were for an accel error), so Kp 1, Kf 1 and the Ray menu's Ki. Two breakpoints so the
-        # global long tuning menu (single breakpoint only, longcontrol.py) does not replace it.
-        from selfdrive.car.hyundai.pedal import KI_PARAM, STRONG_PARAM, ray_ki
+        # 0.05~0.1 gains were for an accel error), so Kp 1, Kf 1 and the Ray menu's Ki (carrot default 0). Two
+        # breakpoints so the global long tuning menu (single breakpoint only, longcontrol.py) does not replace it.
+        from selfdrive.car.hyundai.pedal import KI_PARAM, ray_ki
         ki = ray_ki(Params().get(KI_PARAM, encoding="utf8")) if candidate == CAR.KIA_RAY_EV else 0.05
         ret.longitudinalTuning.kpBP = [0., 35.]
         ret.longitudinalTuning.kpV = [1.0, 1.0]
         ret.longitudinalTuning.kiBP = [0., 35.]
         ret.longitudinalTuning.kiV = [ki, ki]
         ret.longitudinalTuning.kf = 1.0
-        if candidate == CAR.KIA_RAY_EV and Params().get_bool(STRONG_PARAM):
+        if candidate == CAR.KIA_RAY_EV:  # carrot's only Ray pedal scaling (pedal.py)
           ret.flags |= HyundaiFlags.NON_SCC_PEDAL_STRONG.value
 
     ret.stoppingControl = True

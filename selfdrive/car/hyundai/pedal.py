@@ -10,12 +10,15 @@ Each car has its own menu switch, its own cap and its own DBC (the pedal command
   Porter II EV: no calibration exists yet; it starts from the Ray values with a lower cap and must be checked on the car.
 The red panda / uno safety (panda/board/safety/safety_hyundai.h) only lets these commands through in the same ranges.
 
-Carrot (ajouatom, carrot-wip, Ray EV comma pedal from the same StarPilot calibration) adds two Ray options, both here:
-  '페달 세게' (RayPedalStrong): carrot PR 570, a 2024 Ray EV owner's fix for weak acceleration: the command DBC has half the
-    factor, so the same command is about twice the pedal (command 0.70 = raw 795/1572; the panda allows that only with
-    FLAG_HYUNDAI_NON_SCC_PEDAL_STRONG).
-  '속도 오차 보정' (RayPedalKi): carrot's long control for the Ray pedal, a PID on the speed error with Kp 1, Kf 1 and a
-    small Ki (owner's candidate 0.05). This base has the same speed-error long control (apilot is carrot's ancestor).
+Carrot (ajouatom, carrot-wip, Ray EV comma pedal from the same StarPilot calibration); since 2026-11-30 the Ray follows it
+in everything (Ray tester: our pedal jerked, carrot did not):
+  pedal scaling: carrot PR 570 (a 2024 Ray EV owner's fix for weak acceleration) became carrot's only Ray command DBC -
+    half the factor, so the same command is about twice the pedal (command 0.70 = raw 795/1572; the panda allows that
+    only with FLAG_HYUNDAI_NON_SCC_PEDAL_STRONG, now always set for the Ray);
+  long control: a PID on the speed error with Kp 1, Kf 1 and Ki from the menu (RayPedalKiV, carrot default 0), and a
+    0.2 s actuator delay (carrot LongActuatorDelay) instead of the menu's 0.5 s;
+  cruise: openpilot's standby from the start, the stock cruise control ready / on keeps the speed (pedal blocked, never
+    cancelled), carrot's 오토인게이지 as a Ray menu switch (RayAutoEngage).
 """
 from common.numpy_fast import clip, interp
 from selfdrive.car.hyundai.values import CAR
@@ -30,9 +33,18 @@ PEDAL_PARAMS = {
   CAR.PORTER_II_EV: ("PorterPedal", "PorterPedalMax", "PorterSpeedButtons"),
 }
 PEDAL_DBC_STRONG = "hyundai_kia_ray_pedal_strong"
-STRONG_PARAM = "RayPedalStrong"
-KI_PARAM = "RayPedalKi"  # x0.001
-KI_DEFAULT = 50
+STRONG_PARAM = "RayPedalStrong"  # no longer read: the Ray always uses carrot's scaling (below)
+# 2026-11-30 Ray EV pedal "everything like carrot" (tester: StarPilot-like pedal jerky, carrot fine):
+#  - carrot-wip has one pedal DBC for the Ray (opendbc pedal_interceptor.dbc, factor 0.336) = our 'strong' DBC, so
+#    the Ray always uses it (the menu switch is gone);
+#  - carrot's Ray pedal long control: Kp 1, Ki 0 (LongTuningKiV default 0), Kf 1, and LongActuatorDelay 0.2 s; the Ki
+#    menu moved to a new key so the old default 50 does not stay saved;
+#  - cruise: openpilot's own standby from the start, the stock cruise control ready / on takes over speed (the pedal
+#    is blocked, openpilot never cancels it), carrot's 오토인게이지 (steering on by itself at the start).
+KI_PARAM = "RayPedalKiV"  # x0.001 (carrot LongTuningKiV)
+KI_DEFAULT = 0
+RAY_LONG_DELAY = 0.2      # s, carrot LongActuatorDelay default 20
+AUTO_ENGAGE_PARAM = "RayAutoEngage"
 PEDAL_SENSOR_ADDR = 0x201
 PEDAL_SENSOR_LEN = 6
 
@@ -80,6 +92,12 @@ def command_dbc(CP) -> str:
   if CP.flags & HyundaiFlags.NON_SCC_PEDAL_STRONG:
     return PEDAL_DBC_STRONG
   return PEDAL_DBC[CP.carFingerprint]
+
+
+def is_ray_pedal(CP) -> bool:
+  """Kia Ray EV with the comma pedal in use (carrot's Ray pedal rules apply)"""
+  from selfdrive.car.hyundai.values import HyundaiFlags
+  return CP.carFingerprint == CAR.KIA_RAY_EV and bool(CP.flags & HyundaiFlags.NON_SCC_PEDAL)
 
 
 def ray_ki(raw) -> float:
