@@ -106,3 +106,6 @@ selfdrive/legacy_modeld/thneed/compile
 third_party/acados/lib
 # lang files
 *.po~
+# optech 빠른 부팅 (launch_chffrplus.sh, manager.py): this commit is built
+/prebuilt
+/.prebuilt_commit

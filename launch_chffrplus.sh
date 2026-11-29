@@ -336,9 +336,25 @@ function launch {
   # write tmux scrollback to a file
   tmux capture-pane -pq -S-1000 > /tmp/launch_log
 
-  # start manager
+  # optech 빠른 부팅 (optech-hkg 2026-11-17): after a good build the manager marks the commit it was built from
+  # ('prebuilt' + .prebuilt_commit). While the code is still that commit the build check is skipped: scons going over
+  # every file and copying every built file into its cache took a long while at every power-on on the phone. A new
+  # commit (update, branch change) or no mark: build as before (optech_git.sh drops the mark on reset / branch change).
+  if [ -f "$BASEDIR/prebuilt" ]; then
+    CUR_COMMIT=$(git -C "$BASEDIR" rev-parse HEAD 2>/dev/null)
+    BUILT_COMMIT=$(cat "$BASEDIR/.prebuilt_commit" 2>/dev/null)
+    if [ -z "$CUR_COMMIT" ] || [ "$CUR_COMMIT" != "$BUILT_COMMIT" ]; then
+      rm -f "$BASEDIR/prebuilt" "$BASEDIR/.prebuilt_commit"
+    fi
+  fi
+
+  # start manager (build.py does nothing while 'prebuilt' is there, so skip its python start too)
   cd selfdrive/manager
-  ./build.py && ./manager.py
+  if [ -f "$BASEDIR/prebuilt" ]; then
+    ./manager.py
+  else
+    ./build.py && ./manager.py
+  fi
 
   # if broken, keep on screen error
   while true; do sleep 1; done
