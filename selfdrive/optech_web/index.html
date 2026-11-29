@@ -141,11 +141,18 @@ function loadShot() { $('shot').src = '/api/screen?t=' + Date.now(); }
 async function loadFiles() {
   const f = await api('/api/files'), s = $('files'); s.innerHTML = '';
   const a = el('div', 'card'); a.append(el('h2', '', '주행 기록 (' + f.drivelog.length + ')'));
-  a.append(el('div', 'small', '주행할 때마다 자동으로 남는 기록입니다. 문제가 있으면 이 파일을 보내 주세요.'));
+  a.append(el('div', 'small', '주행할 때마다 자동으로 남는 기록입니다. 문제가 있으면 이 파일을 보내 주세요. ' +
+    '"모두 받기"에는 최근 주행의 상세 기록도 들어 있고, 상세 기록에는 GPS 위치(좌표)와 그때의 설정 값이 들어 있어요.'));
   if (f.drivelog.length) { const z = el('a', 'btn', '모두 받기 (zip)'); z.href = '/files/drivelog.zip'; a.append(z); }
+  const detail = new Set((f.detail || []).map(x => x.name));
   for (const x of f.drivelog) {
     const r = el('div', 'file'); r.append(el('span', '', when(x.mtime) + '  ·  ' + size(x.size)));
-    const l = el('a', '', '받기'); l.href = '/files/drivelog/' + encodeURIComponent(x.name); r.append(l); a.append(r);
+    const l = el('a', '', '받기'); l.href = '/files/drivelog/' + encodeURIComponent(x.name); r.append(l);
+    const bb = x.name.replace(/\.txt$/, '.bb.gz');
+    if (detail.has(bb)) {
+      const d = el('a', '', ' 상세'); d.href = '/files/drivelog/' + encodeURIComponent(bb); r.append(d);
+    }
+    a.append(r);
   }
   if (!f.drivelog.length) a.append(el('div', 'small', '아직 기록이 없어요.'));
   s.append(a);
