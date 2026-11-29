@@ -202,6 +202,8 @@ class CarState(CarStateBase):
       ret.brakePressed = cp.vl["E_EMS11"]["Brake_Pedal_Pos"] > 0  # no TCS13 on this car (Porter II EV, carrot)
     ret.brakeHoldActive = cp.vl["TCS15"]["AVH_LAMP"] == 2 # 0 OFF, 1 ERROR, 2 ACTIVE, 3 READY
     ret.parkingBrake = cp.vl["TCS13"]["PBRAKE_ACT"] == 1
+    # optech 2026-11-29: ESC switched off -> espDisabled (no entry), like carrot / StarPilot / sunnypilot; it was never read
+    ret.espDisabled = cp.vl["TCS11"]["TCS_PAS"] == 1
     ret.accFaulted = acc_disabled  # TCS13 ACCEnable: 0 ACC CONTROL ENABLED, 1-3 ACC CONTROL DISABLED
     if self.CP.flags & HyundaiFlags.NON_SCC:
       ret.accFaulted = False  # TCS13 ACCEnable means nothing without SCC
@@ -214,7 +216,9 @@ class CarState(CarStateBase):
         ret.engineRpm = cp.vl["E_EMS11"]["N"] # opkr
         ret.motorRpm = cp.vl["ELECT_GEAR"]["Elect_Motor_Speed"] * 30
       else:
-        ret.gas = cp.vl["E_EMS11"]["Accel_Pedal_Pos"] / 254.
+        # optech 2026-11-29: the Nexo (fuel cell) has its pedal in FCEV_ACCELERATOR (carrot / StarPilot / sunnypilot FCEV)
+        ret.gas = (cp.vl["FCEV_ACCELERATOR"]["ACCELERATOR_PEDAL"] if self.CP.carFingerprint == CAR.NEXO
+                   else cp.vl["E_EMS11"]["Accel_Pedal_Pos"]) / 254.
         ret.engineRpm = 0.0
         ret.motorRpm = cp.vl["ELECT_GEAR"]["Elect_Motor_Speed"] * 30 # opkr, may multiply deceleration ratio in line with engine rpm
       ret.chargeMeter = cp.vl["EV_Info"]["OPKR_EV_Charge_Level"] # opkr
@@ -461,6 +465,7 @@ class CarState(CarStateBase):
       ("DriverOverride", "TCS13"), # scc smoother
       ("StandStill", "TCS13"),
       ("PBRAKE_ACT", "TCS13"),
+      ("TCS_PAS", "TCS11"),  # ESC off (espDisabled)
 
       ("ESC_Off_Step", "TCS15"),
       ("AVH_LAMP", "TCS15"),
@@ -493,6 +498,7 @@ class CarState(CarStateBase):
       # address, frequency
       ("MDPS12", 50),
       ("TCS13", 50),
+      ("TCS11", 0),  # 0: a car without it (Porter II EV has no TCS13 either) keeps the parser valid, ESC reads on
       ("TCS15", 10),
       ("CLU11", 50),
       ("CLU15", 5),
@@ -561,6 +567,9 @@ class CarState(CarStateBase):
         signals.append(("N", "E_EMS11"))
       else:
         signals.append(("Accel_Pedal_Pos", "E_EMS11"))
+        if CP.carFingerprint == CAR.NEXO:
+          signals.append(("ACCELERATOR_PEDAL", "FCEV_ACCELERATOR"))
+          checks.append(("FCEV_ACCELERATOR", 0))
       checks.append(("E_EMS11", 50))
     else:
       signals += [
