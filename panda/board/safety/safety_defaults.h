@@ -3,7 +3,7 @@ const addr_checks default_rx_checks = {
   .len = 0,
 };
 
-// optech 2026-11-29: MDPS 저속개조 the panda finds itself right after power-on (safety/safety_mdps_probe.h, included in
+// optech 2026-11-29: MDPS 저속개조 the panda finds itself from power-on (safety/safety_mdps_probe.h, included in
 // safety.h after the safety globals): used here in the idle modes and by the Hyundai modes
 bool mdps_probe_found(void);
 bool mdps_probe_loop(void);
