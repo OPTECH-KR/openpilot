@@ -66,6 +66,10 @@ TAPER_BELOW_TARGET = 0.75  # m/s below the set speed: ease off
 # Kia Ray EV: carrot AutoGasCancelSpeed (default 30): the driver lets go of the accelerator below this speed ->
 # openpilot's speed control turns off (steering stays, SET / RES bring it back); no more surging back to the set speed
 RAY_GAS_CANCEL_KPH = 30.
+# Kia Ray EV regen level (ELECT_GEAR Elect_Gear_Step) in i-pedal mode (tester's carrot rlogs 2026-11-30; regen 3 = 3).
+# The pedal controls the speed only then (tester: "콤마페달 가감속 제어를 아이페달 모드에서만"): in regen 3/2/1/0 a lift-off
+# barely slows the car, so speed control overshot, jerked and surged back.
+RAY_IPEDAL_STEP = 4
 COMMAND_MAX = 0.70        # what the panda allows (raw 530)
 
 # driver pedal pressed: raw tracks above these (StarPilot, Ray pedal firmware)

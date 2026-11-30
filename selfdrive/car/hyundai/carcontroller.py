@@ -427,6 +427,7 @@ class CarController:
           ready = getattr(CS, "pedal_valid", False) and getattr(CS, "pedal_state", 5) == 0
           active = CC.longActive and ready and not CC.cruiseControl.override and not CS.out.gasPressed and not CS.out.brakePressed
           active = active and not (ray and CS.pedal_cruise_blocked)
+          active = active and not (ray and not CS.ray_ipedal)  # Ray: speed control only in i-pedal mode
           if active:
             target = pedal_target(accel, CS.out.vEgo, hud_control.setSpeed, self.pedal_max, ray=ray)
             self.pedal_gas_last = next_command(target, self.pedal_gas_last)

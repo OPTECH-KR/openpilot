@@ -584,6 +584,11 @@ class Controls:
     # Kia Ray EV comma pedal, carrot AutoGasCancelSpeed 30 (2026-11-30, tester: after the accelerator in regen level 3
     # the car surged back to the set speed by itself): letting go of the accelerator below 30 km/h turns speed control
     # off, steering stays; SET / RES bring it back
+    # Kia Ray EV comma pedal (tester 2026-11-30): speed control only in i-pedal mode (carstate ray_ipedal); in regen
+    # 3/2/1/0 it turns off (steering stays) and SET / RES cannot turn it on
+    if self.ray_pedal and not getattr(self.CI.CS, "ray_ipedal", True) and self.cruise_helper.longActiveUser > 0:
+      self.cruise_helper.longActiveUser = 0
+      diag_write(f"cruise: Ray not in i-pedal -> openpilot speed control off, steering only ({CS.vEgo * 3.6:.0f} km/h)")
     if self.ray_pedal:
       from selfdrive.car.hyundai.pedal import gas_release_cancels
       if gas_release_cancels(self.ray_gas_prev, CS.gasPressed, self.cruise_helper.longActiveUser, CS.vEgoCluster * 3.6):
