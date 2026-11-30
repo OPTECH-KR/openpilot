@@ -133,10 +133,14 @@ def create_lfahda_mfc_8byte(lat_active):
 
 
 def create_lfahda_mfc(packer, CC, blinking_signal):
+  # slowing for a speed camera (activeHda 2): the 'off' half of the 1 Hz blink also clears HDA_Active, the value that
+  # shows 'AUTO' on the HUD (OPKR: "HDA_Active 1 AUTO(icon), 0 HDA(icon)") - with only HDA_Icon_State blinking, the
+  # Santa Fe TM tester's HUD kept 'AUTO' lit (2026-11-30). Outside camera slow-downs nothing changes.
+  blink_off = CC.activeHda > 1 and blinking_signal
   values = {
     "LFA_Icon_State": 3 if CC.latOverride else 2 if CC.latActive else 1 if CC.latEnabled else 0,
-    "HDA_Active": 1 if CC.activeHda > 0 else 0,
-    "HDA_Icon_State": 0 if CC.activeHda > 1 and blinking_signal else 2 if CC.activeHda > 0 else 0,
+    "HDA_Active": 0 if blink_off else 1 if CC.activeHda > 0 else 0,
+    "HDA_Icon_State": 0 if blink_off else 2 if CC.activeHda > 0 else 0,
     "HDA_VSetReq": 1 if CC.activeHda > 0 else 0, #enabled,
     "HDA_USM" : 2,
     "HDA_Icon_Wheel" : 1 if CC.latActive else 0,
