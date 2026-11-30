@@ -6,6 +6,25 @@
 
 int power_save_status = POWER_SAVE_STATUS_DISABLED;
 
+// optech: MDPS 저속개조 (safety/safety_mdps_probe.h, main.c; defined after this file is included)
+bool mdps_probe_found(void);
+bool mdps_probe_has_obd(void);
+
+// optech 2026-11-30 (Niro Hybrid tester 희동이): openpilot asks for power save when the car is turned off, and power save
+// turns off every transceiver but the two relay sides - also the MDPS line (bus 1: transceiver 2 on the harness lines, 4
+// on the OBD-II lines). The device then shuts down, so at the next start the panda stayed in power save until openpilot
+// was up again (~40 s): the MDPS was cut off from the car all that time and the radar latched '전방 충돌방지 보조 시스템
+// 점검' (FCA fault) for the whole drive. With an MDPS found by the panda, its line stays on, so the panda joins the MDPS
+// to the car from the first moment of the next start. No MDPS found (every other car): as before.
+static void mdps_keep_line_on(bool power_save) {
+  if (power_save && mdps_probe_found()) {
+    current_board->enable_can_transceiver(2U, true);
+    if (mdps_probe_has_obd()) {
+      current_board->enable_can_transceiver(4U, true);
+    }
+  }
+}
+
 void set_power_save_state(int state) {
 
   bool is_valid_state = (state == POWER_SAVE_STATUS_ENABLED) || (state == POWER_SAVE_STATUS_DISABLED);
@@ -29,6 +48,7 @@ void set_power_save_state(int state) {
     }
 
     current_board->enable_can_transceivers(enable);
+    mdps_keep_line_on(!enable);
 
     // Switch EPS/GPS
     if (enable) {
