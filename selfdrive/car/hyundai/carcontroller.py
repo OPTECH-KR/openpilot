@@ -408,20 +408,28 @@ class CarController:
       #CC.debugTextCC = "230206"
 
       # K7 2020 also needs MDPS12 feedback toward the camera, or LKAS/FCA faults appear while openpilot steers (carrot-wip fix)
-      if self.CP.carFingerprint in (CAR.GENESIS_G90_2019, CAR.GENESIS_G90, CAR.K7, CAR.K7_PE):
+      # MDPS 저속개조 too (OPKR carcontroller "send mdps12 to LKAS to prevent LKAS error"): the MDPS now takes torque at low
+      # speed, which the stock camera never sees; it gets this copy (CF_Mdps_ToiActive 0 / ToiUnavail 1) instead of the real
+      # MDPS12 from bus 1 (panda hyundai_fwd_hook: bus 1 MDPS12 to the car only while openpilot sends its own)
+      if self.mdps_bus1 or self.CP.carFingerprint in (CAR.GENESIS_G90_2019, CAR.GENESIS_G90, CAR.K7, CAR.K7_PE):
         can_sends.append(hyundaican.create_mdps12(self.packer, self.frame, CS.mdps12))
 
-      # comma pedal: openpilot long through the accelerator; the car's own cruise control is cancelled while engaged
+      # comma pedal: openpilot long through the accelerator. Porter II EV: the car's own cruise control is cancelled
+      # while engaged. Kia Ray EV (carrot, 2026-11-30): never cancelled - while it is ready / on it has the speed and
+      # the pedal rests (carrot pedal_active: not pedal_interceptor_cruise_blocked)
       if self.pedal:
         from selfdrive.car.hyundai.pedal import pedal_target, next_command
-        if CC.enabled and CS.out.cruiseState.enabled and (self.frame - self.last_button_frame) * DT_CTRL > 0.04:
+        ray = getattr(CS, "ray_pedal", False)
+        if not ray and CC.enabled and CS.out.cruiseState.enabled and (self.frame - self.last_button_frame) * DT_CTRL > 0.04:
           can_sends.append(hyundaican.create_clu11(self.packer, self.frame, CS.clu11, Buttons.CANCEL, self.CP.carFingerprint))
           self.last_button_frame = self.frame
         if self.frame % 4 == 0:
           ready = getattr(CS, "pedal_valid", False) and getattr(CS, "pedal_state", 5) == 0
           active = CC.longActive and ready and not CC.cruiseControl.override and not CS.out.gasPressed and not CS.out.brakePressed
+          active = active and not (ray and CS.pedal_cruise_blocked)
+          active = active and not (ray and not CS.ray_ipedal)  # Ray: speed control only in i-pedal mode
           if active:
-            target = pedal_target(accel, CS.out.vEgo, hud_control.setSpeed, self.pedal_max)
+            target = pedal_target(accel, CS.out.vEgo, hud_control.setSpeed, self.pedal_max, ray=ray)
             self.pedal_gas_last = next_command(target, self.pedal_gas_last)
           else:
             self.pedal_gas_last = 0.

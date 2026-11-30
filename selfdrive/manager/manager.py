@@ -99,7 +99,9 @@ def manager_init() -> None:
     ("RayPedal", "0"),             # comma pedal: openpilot long through the accelerator
     ("RayPedalMax", "70"),         # pedal command cap, % (StarPilot Ray calibration allows 70)
     ("RayPedalStrong", "0"),       # carrot PR 570: twice the pedal for the same command (2024 Ray EV owner's fix)
-    ("RayPedalKi", "50"),          # speed error integral gain x0.001 with the pedal (carrot's Ray candidate 50)
+    ("RayPedalKi", "50"),          # (no longer read: RayPedalKiV)
+    ("RayPedalKiV", "0"),          # speed error integral gain x0.001 with the pedal (carrot LongTuningKiV default 0)
+    ("RayAutoEngage", "0"),        # carrot 오토인게이지 with the Ray pedal: steering on by itself at the start
     ("PorterSpeedButtons", "0"),
     ("PorterPedal", "0"),
     ("PorterPedalMax", "40"),      # no Porter calibration yet: lower cap

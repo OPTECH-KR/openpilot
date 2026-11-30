@@ -72,6 +72,19 @@ class LongControl:
     self.longitudinalTuningKf = 1.0
     self.startAccelApply = 0.0
     self.stopAccelApply = 0.0
+    # Kia Ray EV comma pedal: carrot's LongActuatorDelay 0.2 s, not the menu's (0.5 s): 0.5 s looked so far ahead that
+    # the pedal was asked for too much while i-pedal regen still slowed the car, then the car shot off (2026-11-30)
+    self.fixed_actuator_delay = None
+    if CP.carName == "hyundai":
+      from selfdrive.car.hyundai.pedal import RAY_LONG_DELAY, is_ray_pedal
+      if is_ray_pedal(CP):
+        self.fixed_actuator_delay = RAY_LONG_DELAY
+    self.read_actuator_delay()
+
+  def read_actuator_delay(self):
+    if self.fixed_actuator_delay is not None:
+      self.longitudinalActuatorDelayLowerBound = self.longitudinalActuatorDelayUpperBound = self.fixed_actuator_delay
+      return
     self.longitudinalActuatorDelayLowerBound = float(int(Params().get("LongitudinalActuatorDelayLowerBound", encoding="utf8"))) * 0.01
     self.longitudinalActuatorDelayUpperBound = float(int(Params().get("LongitudinalActuatorDelayUpperBound", encoding="utf8"))) * 0.01
 
@@ -98,8 +111,7 @@ class LongControl:
         self.pid.k_f = self.longitudinalTuningKf
         #self.pid._k_i = ([0, 2.0, 200], [self.longitudinalTuningKiV, 0.0, 0.0]) # 정지때만.... i를 적용해보자... 시험..
     elif self.readParamCount == 30:
-      self.longitudinalActuatorDelayLowerBound = float(int(Params().get("LongitudinalActuatorDelayLowerBound", encoding="utf8"))) * 0.01
-      self.longitudinalActuatorDelayUpperBound = float(int(Params().get("LongitudinalActuatorDelayUpperBound", encoding="utf8"))) * 0.01
+      self.read_actuator_delay()
     elif self.readParamCount == 40:
       self.startAccelApply = float(int(Params().get("StartAccelApply", encoding="utf8"))) * 0.01
       self.stopAccelApply = float(int(Params().get("StopAccelApply", encoding="utf8"))) * 0.01
