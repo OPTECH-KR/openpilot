@@ -428,7 +428,7 @@ class CarController:
           active = CC.longActive and ready and not CC.cruiseControl.override and not CS.out.gasPressed and not CS.out.brakePressed
           active = active and not (ray and CS.pedal_cruise_blocked)
           if active:
-            target = pedal_target(accel, CS.out.vEgo, hud_control.setSpeed, self.pedal_max)
+            target = pedal_target(accel, CS.out.vEgo, hud_control.setSpeed, self.pedal_max, ray=ray)
             self.pedal_gas_last = next_command(target, self.pedal_gas_last)
           else:
             self.pedal_gas_last = 0.

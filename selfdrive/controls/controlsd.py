@@ -225,6 +225,7 @@ class Controls:
     self.ray_pedal = self.CP.carName == "hyundai" and is_ray_pedal(self.CP)
     if self.ray_pedal and Params().get_bool(AUTO_ENGAGE_PARAM):
       self.enableAutoEngage = 1
+    self.ray_gas_prev = False
     self.right_lane_visible = False
     self.left_lane_visible = False
 
@@ -580,6 +581,15 @@ class Controls:
     if self.ray_pedal and CS.cruiseState.enabled and self.cruise_helper.longActiveUser > 0:
       self.cruise_helper.longActiveUser = 0
       diag_write(f"cruise: Ray stock cruise control on -> openpilot speed control off, steering only ({CS.vEgo * 3.6:.0f} km/h)")
+    # Kia Ray EV comma pedal, carrot AutoGasCancelSpeed 30 (2026-11-30, tester: after the accelerator in regen level 3
+    # the car surged back to the set speed by itself): letting go of the accelerator below 30 km/h turns speed control
+    # off, steering stays; SET / RES bring it back
+    if self.ray_pedal:
+      from selfdrive.car.hyundai.pedal import gas_release_cancels
+      if gas_release_cancels(self.ray_gas_prev, CS.gasPressed, self.cruise_helper.longActiveUser, CS.vEgoCluster * 3.6):
+        self.cruise_helper.longActiveUser = 0
+        diag_write(f"cruise: Ray accelerator released at {CS.vEgoCluster * 3.6:.0f} km/h (< 30) -> speed control off, steering stays")
+      self.ray_gas_prev = CS.gasPressed
 
     # decrement the soft disable timer at every step, as it's reset on
     # entrance in SOFT_DISABLING state
