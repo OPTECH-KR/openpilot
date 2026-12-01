@@ -1,0 +1,339 @@
+#include "selfdrive/ui/qt/onroad.h"
+
+#include <QDebug>
+#include <QFileInfo>
+#include <QDateTime>
+#include <QMouseEvent>
+
+#include "selfdrive/common/timing.h"
+#include "selfdrive/ui/paint.h"
+#include "selfdrive/ui/qt/util.h"
+#include "selfdrive/ui/qt/api.h"
+#include "selfdrive/ui/qt/widgets/input.h"
+#ifdef ENABLE_MAPS
+#include "selfdrive/ui/qt/maps/map.h"
+#endif
+
+OnroadWindow::OnroadWindow(QWidget *parent) : QWidget(parent) {
+  QVBoxLayout *main_layout  = new QVBoxLayout(this);
+  main_layout->setMargin(bdr_s);
+  QStackedLayout *stacked_layout = new QStackedLayout;
+  stacked_layout->setStackingMode(QStackedLayout::StackAll);
+  main_layout->addLayout(stacked_layout);
+
+  nvg = new NvgWindow(VISION_STREAM_RGB_ROAD, this);
+
+  QWidget * split_wrapper = new QWidget;
+  split = new QHBoxLayout(split_wrapper);
+  split->setContentsMargins(0, 0, 0, 0);
+  split->setSpacing(0);
+  split->addWidget(nvg);
+
+  stacked_layout->addWidget(split_wrapper);
+
+  alerts = new OnroadAlerts(this);
+  alerts->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+  stacked_layout->addWidget(alerts);
+
+  // setup stacking order
+  alerts->raise();
+
+  if (Hardware::EON()) {
+    hud_preview_bar = new QWidget(this);
+    hud_preview_bar->setObjectName("hudPreviewBar");
+    hud_preview_bar->setStyleSheet(R"(
+      #hudPreviewBar { background-color: #202020; border-radius: 16px; }
+      QComboBox, QPushButton {
+        color: white; background-color: #393939; border: 0; border-radius: 10px;
+        font-size: 31px; padding: 8px 14px;
+      }
+      QPushButton:checked { background-color: #385A49; }
+      QComboBox QAbstractItemView { background-color: #282828; color: white; font-size: 31px; }
+    )");
+    auto *layout = new QHBoxLayout(hud_preview_bar);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(8);
+    hud_preview_choices = new QComboBox(hud_preview_bar);
+    hud_preview_choices->setFixedSize(325, 68);
+    hud_preview_choices->setMaxVisibleItems(8);
+    const auto add = [this](const QString &name, HudPreview scenario) {
+      hud_preview_choices->addItem(name, static_cast<int>(scenario));
+    };
+    add(tr("All indicators"), HudPreview::All);
+    add(tr("Road speed limit"), HudPreview::RoadLimit);
+    add(tr("Speed camera"), HudPreview::Camera);
+    add(tr("Section camera"), HudPreview::Section);
+    add(tr("Camera without speed limit"), HudPreview::CameraWithoutLimit);
+    add(tr("Speed bump"), HudPreview::Bump);
+    add(tr("Traffic signals"), HudPreview::Signals);
+    add(tr("Navigation disconnected"), HudPreview::Disconnected);
+    add(tr("Engaged steering"), HudPreview::WheelEngaged);
+    add(tr("Standby steering"), HudPreview::WheelStandby);
+    add(tr("Controls and recording"), HudPreview::Buttons);
+    add(tr("Map and lane buttons"), HudPreview::MapButtons);
+    add(tr("Auto hold"), HudPreview::AutoHold);
+    add(tr("Gear P"), HudPreview::GearPark);
+    add(tr("Gear R"), HudPreview::GearReverse);
+    add(tr("Gear N"), HudPreview::GearNeutral);
+    add(tr("Gear D"), HudPreview::GearDrive);
+    add(tr("Gear M"), HudPreview::GearManual);
+    add(tr("Gear B"), HudPreview::GearBrake);
+    add(tr("Gear unavailable"), HudPreview::GearUnknown);
+    auto *logs = new QPushButton(tr("Logs"), hud_preview_bar);
+    auto *buttons = new QPushButton(tr("Buttons"), hud_preview_bar);
+    auto *close = new QPushButton(tr("Close"), hud_preview_bar);
+    for (auto *button : {logs, buttons, close}) button->setFixedSize(126, 68);
+    logs->setCheckable(true);
+    buttons->setCheckable(true);
+    layout->addWidget(hud_preview_choices);
+    layout->addWidget(logs);
+    layout->addWidget(buttons);
+    layout->addWidget(close);
+    hud_preview_logs = logs;
+    hud_preview_buttons = buttons;
+    hud_preview_bar->hide();
+
+    connect(hud_preview_choices, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+      auto &state = QUIState::ui_state;
+      if (state.hud_preview == HudPreview::None || !state.canPreviewHud()) return;
+      state.hud_preview = static_cast<HudPreview>(hud_preview_choices->itemData(index).toInt());
+      nvg->update();
+    });
+    connect(logs, &QPushButton::toggled, this, [this](bool checked) {
+      QUIState::ui_state.hud_preview_logs = checked;
+      nvg->update();
+    });
+    connect(buttons, &QPushButton::toggled, this, [this](bool checked) {
+      QUIState::ui_state.hud_preview_buttons = checked;
+      nvg->update();
+    });
+    connect(close, &QPushButton::clicked, this, &OnroadWindow::closeHudPreview);
+  }
+
+  setAttribute(Qt::WA_OpaquePaintEvent);
+  QObject::connect(this, &OnroadWindow::updateStateSignal, this, &OnroadWindow::updateState);
+  QObject::connect(this, &OnroadWindow::offroadTransitionSignal, this, &OnroadWindow::offroadTransition);
+}
+
+bool OnroadWindow::showHudPreview() {
+  auto &state = QUIState::ui_state;
+  if (!hud_preview_bar || !state.canPreviewHud() || Params().getBool("IsOpenpilotViewEnabled")) return false;
+  hud_preview_choices->setCurrentIndex(0);
+  hud_preview_logs->setChecked(false);
+  hud_preview_buttons->setChecked(true);
+  state.hud_preview = HudPreview::All;
+  alerts->updateAlert({}, bg);
+  positionHudPreviewBar();
+  hud_preview_bar->show();
+  hud_preview_bar->raise();
+  nvg->update();
+  return true;
+}
+
+void OnroadWindow::closeHudPreview() {
+  auto &state = QUIState::ui_state;
+  if (state.hud_preview == HudPreview::None) return;
+  state.hud_preview = HudPreview::None;
+  hud_preview_bar->hide();
+  nvg->update();
+  emit hudPreviewClosed();
+}
+
+void OnroadWindow::positionHudPreviewBar() {
+  if (!hud_preview_bar) return;
+  hud_preview_bar->adjustSize();
+  hud_preview_bar->move((width() - hud_preview_bar->width()) / 2,
+                        height() - hud_preview_bar->height() - 18);
+}
+
+void OnroadWindow::resizeEvent(QResizeEvent *event) {
+  QWidget::resizeEvent(event);
+  positionHudPreviewBar();
+}
+
+void OnroadWindow::updateState(const UIState &s) {
+  if (s.hud_preview != HudPreview::None) {
+    if (s.canPreviewHud()) return;
+    closeHudPreview();
+  }
+  QColor bgColor = bg_colors[s.status];
+  Alert alert = Alert::get(*(s.sm), s.scene.started_frame);
+  if (s.sm->updated("controlsState") || !alert.equal({})) {
+    if (alert.type == "controlsUnresponsive") {
+      bgColor = bg_colors[STATUS_ALERT];
+    }
+    if (!QUIState::ui_state.is_OpenpilotViewEnabled) {
+      // opkr
+      if (QFileInfo::exists("/data/log/error.txt") && s.scene.show_error && !s.scene.tmux_error_check) {
+        QFileInfo fileInfo;
+        fileInfo.setFile("/data/log/error.txt");
+        QDateTime modifiedtime = fileInfo.lastModified();
+        QString modified_time = modifiedtime.toString("yyyy-MM-dd hh:mm:ss ");
+        const std::string txt = util::read_file("/data/log/error.txt");
+        if (RichTextDialog::alert(modified_time + QString::fromStdString(txt), this)) {
+          QUIState::ui_state.scene.tmux_error_check = true;
+        }
+      }
+	  alerts->updateAlert(alert, bgColor);
+    }
+  }
+  if (bg != bgColor) {
+    // repaint border
+    bg = bgColor;
+    update();
+  }
+}
+
+void OnroadWindow::mousePressEvent(QMouseEvent* e) {
+  if (QUIState::ui_state.hud_preview != HudPreview::None) {
+    e->accept();
+    return;
+  }
+  // propagation event to parent(HomeWindow)
+  QWidget::mousePressEvent(e);
+
+  if ((map_overlay_btn.ptInRect(e->x(), e->y()) || map_btn.ptInRect(e->x(), e->y()) || map_return_btn.ptInRect(e->x(), e->y()) || 
+    rec_btn.ptInRect(e->x(), e->y()) || laneless_btn.ptInRect(e->x(), e->y()) || monitoring_btn.ptInRect(e->x(), e->y()) || speedlimit_btn.ptInRect(e->x(), e->y()) ||
+    stockui_btn.ptInRect(e->x(), e->y()) || tuneui_btn.ptInRect(e->x(), e->y()) || mapbox_btn.ptInRect(e->x(), e->y()) || QUIState::ui_state.scene.map_on_top || 
+    QUIState::ui_state.scene.live_tune_panel_enable)) {return;}
+  if (map != nullptr) {
+    bool sidebarVisible = geometry().x() > 0;
+    map->setVisible(!sidebarVisible && !map->isVisible());
+    if (map->isVisible()) {
+      QUIState::ui_state.scene.mapbox_running = true;
+    } else {
+      QUIState::ui_state.scene.mapbox_running = false;
+    }
+  }
+}
+
+void OnroadWindow::offroadTransition(bool offroad) {
+#ifdef ENABLE_MAPS
+  if (!offroad) {
+    QString token = QString::fromStdString(Params().get("dp_mapbox_token_sk"));
+    if (map == nullptr && !token.isEmpty() && Params().getBool("MapboxEnabled")) {
+      QMapboxGLSettings settings;
+
+      // // Valid for 4 weeks since we can't swap tokens on the fly
+      // QString token = MAPBOX_TOKEN.isEmpty() ? CommaApi::create_jwt({}, 4 * 7 * 24 * 3600) : MAPBOX_TOKEN;
+
+      if (!Hardware::PC()) {
+        settings.setCacheDatabasePath("/data/mbgl-cache.db");
+      }
+      settings.setApiBaseUrl(MAPS_HOST);
+      settings.setCacheDatabaseMaximumSize(20 * 1024 * 1024);
+      settings.setAccessToken(token.trimmed());
+
+      MapWindow * m = new MapWindow(settings);
+      m->setFixedWidth(topWidget(this)->width() / 2);
+      QObject::connect(this, &OnroadWindow::offroadTransitionSignal, m, &MapWindow::offroadTransition);
+      split->addWidget(m, 0, Qt::AlignRight);
+      map = m;
+    }
+  }
+#endif
+
+  alerts->updateAlert({}, bg);
+
+  // update stream type
+  bool wide_cam = Hardware::TICI() && Params().getBool("EnableWideCamera");
+  nvg->setStreamType(wide_cam ? VISION_STREAM_RGB_WIDE_ROAD : VISION_STREAM_RGB_ROAD);
+}
+
+void OnroadWindow::paintEvent(QPaintEvent *event) {
+  QPainter p(this);
+  p.fillRect(rect(), QColor(bg.red(), bg.green(), bg.blue(), 255));
+}
+
+// ***** onroad widgets *****
+
+// OnroadAlerts
+void OnroadAlerts::updateAlert(const Alert &a, const QColor &color) {
+  if (!alert.equal(a) || color != bg) {
+    alert = a;
+    bg = color;
+    update();
+  }
+}
+
+void OnroadAlerts::paintEvent(QPaintEvent *event) {
+  if (alert.size == cereal::ControlsState::AlertSize::NONE) {
+    return;
+  }
+  static std::map<cereal::ControlsState::AlertSize, const int> alert_sizes = {
+    {cereal::ControlsState::AlertSize::SMALL, 271},
+    {cereal::ControlsState::AlertSize::MID, 420},
+    {cereal::ControlsState::AlertSize::FULL, height()},
+  };
+  int h = alert_sizes[alert.size];
+  QRect r = QRect(0, height() - h, width(), h);
+
+  QPainter p(this);
+
+  // draw background + gradient
+  p.setPen(Qt::NoPen);
+  p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+
+  p.setBrush(QBrush(bg));
+  p.drawRect(r);
+
+  QLinearGradient g(0, r.y(), 0, r.bottom());
+  g.setColorAt(0, QColor::fromRgbF(0, 0, 0, 0.05));
+  g.setColorAt(1, QColor::fromRgbF(0, 0, 0, 0.35));
+
+  p.setCompositionMode(QPainter::CompositionMode_DestinationOver);
+  p.setBrush(QBrush(g));
+  p.fillRect(r, g);
+  p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+
+  // text
+  const QPoint c = r.center();
+  p.setPen(QColor(0xff, 0xff, 0xff));
+  p.setRenderHint(QPainter::TextAntialiasing);
+  if (alert.size == cereal::ControlsState::AlertSize::SMALL) {
+    configFont(p, "Open Sans", 74, "SemiBold");
+    p.drawText(r, Qt::AlignCenter, alert.text1);
+  } else if (alert.size == cereal::ControlsState::AlertSize::MID) {
+    configFont(p, "Open Sans", 88, "Bold");
+    p.drawText(QRect(0, c.y() - 125, width(), 150), Qt::AlignHCenter | Qt::AlignTop, alert.text1);
+    configFont(p, "Open Sans", 66, "Regular");
+    p.drawText(QRect(0, c.y() + 21, width(), 90), Qt::AlignHCenter, alert.text2);
+  } else if (alert.size == cereal::ControlsState::AlertSize::FULL) {
+    bool l = alert.text1.length() > 15;
+    configFont(p, "Open Sans", l ? 132 : 177, "Bold");
+    p.drawText(QRect(0, r.y() + (l ? 240 : 270), width(), 600), Qt::AlignHCenter | Qt::TextWordWrap, alert.text1);
+    configFont(p, "Open Sans", 88, "Regular");
+    p.drawText(QRect(0, r.height() - (l ? 361 : 420), width(), 300), Qt::AlignHCenter | Qt::TextWordWrap, alert.text2);
+  }
+}
+
+void NvgWindow::initializeGL() {
+  CameraViewWidget::initializeGL();
+  qInfo() << "OpenGL version:" << QString((const char*)glGetString(GL_VERSION));
+  qInfo() << "OpenGL vendor:" << QString((const char*)glGetString(GL_VENDOR));
+  qInfo() << "OpenGL renderer:" << QString((const char*)glGetString(GL_RENDERER));
+  qInfo() << "OpenGL language version:" << QString((const char*)glGetString(GL_SHADING_LANGUAGE_VERSION));
+
+  ui_nvg_init(&QUIState::ui_state);
+  prev_draw_t = millis_since_boot();
+  setBackgroundColor(bg_colors[STATUS_DISENGAGED]);
+}
+
+void NvgWindow::paintGL() {
+  CameraViewWidget::paintGL();
+  ui_draw(&QUIState::ui_state, width(), height());
+
+  double cur_draw_t = millis_since_boot();
+  double dt = cur_draw_t - prev_draw_t;
+  if (dt > 66) {
+    // warn on sub 15fps
+    LOGW("slow frame time: %.2f", dt);
+  }
+  prev_draw_t = cur_draw_t;
+}
+
+void NvgWindow::showEvent(QShowEvent *event) {
+  CameraViewWidget::showEvent(event);
+  ui_update_params(&QUIState::ui_state);
+  prev_draw_t = millis_since_boot();
+}
