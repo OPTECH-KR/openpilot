@@ -404,7 +404,11 @@ class RadarD():
 
     # *** publish radarState ***
     dat = messaging.new_message('radarState')
-    dat.valid = sm.all_checks() and len(rr.errors) == 0
+    # optech 2026-12-01 (Soul EV tester): lateralPlan is only the lane width for the adjacent-lead display, so it does not
+    # decide whether the radar output is valid (like the carrot path below). A late lateralPlan (plannerd busy right after
+    # boot) made radarState invalid -> '레이더 오류: 시동을 다시 거세요' with no radar error at all; controlsd still
+    # checks lateralPlan itself (commIssue), since steering does use it.
+    dat.valid = sm.all_checks(['modelV2', 'carState']) and len(rr.errors) == 0
     radarState = dat.radarState
     radarState.mdMonoTime = sm.logMonoTime['modelV2']
     radarState.radarErrors = list(rr.errors)
