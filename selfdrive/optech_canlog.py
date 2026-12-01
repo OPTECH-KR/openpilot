@@ -8,7 +8,7 @@ whenever its data changes (at most MAX_PER_S a second per bus / address), the nu
 second, and the panda's state (its uptime: did it just boot with the car?) every second. After that only the KEY
 addresses, from one CAN batch a second, written when they change, and the counts every 60 s.
 
-File: /data/optech_canlog/canlog-<date>-<time>.txt.gz (newest KEEP_FILES, MAX_TOTAL_BYTES together); a new file when
+File: <LOG_DIR>/canlog-<date>-<time>.txt.gz (newest KEEP_FILES, MAX_TOTAL_BYTES together); a new file when
 the CAN comes back after CAN_GAP_S without (car off and on again with the phone still on). gzip text, one line each:
   #meta {...}                    start: version, wall clock, phone uptime
   P <t> {...}                    panda state (uptime s = since the panda booted)
@@ -24,7 +24,6 @@ import json
 import os
 import time
 
-LOG_DIR = "/data/optech_canlog"
 KEEP_FILES = 30
 MAX_TOTAL_BYTES = 300 * 1024 * 1024
 WINDOW_S = 120.
@@ -40,6 +39,9 @@ KEY_ADDRS = {593, 897, 688, 909, 1155, 1056, 1057, 1290, 905, 916, 544, 356, 832
              1345, 1363}
 # the OPKR fork records every drive; optech-hkg only MDPS 저속개조 cars (recording_wanted) or param OptechCanLog = 1
 RECORD_ALWAYS = True
+# OPKR fork: its own folder and page (optech_logweb.py); optech-hkg: next to the drive records, so the web page's
+# '모두 받기' and one drive's zip take it along (carrot/tools/logserver.py canlog_files)
+LOG_DIR = "/data/optech_canlog" if RECORD_ALWAYS else "/data/drivelog"
 HKG_MDPS_FLAGS = 1048576 | 8388608  # values.HyundaiFlags.MDPS_BUS1 | MDPS_OBD (not imported: keep this file light)
 PANDA_FIELDS = ("uptime", "safetyModel", "safetyParam", "controlsAllowed", "ignitionLine", "ignitionCan", "heartbeatLost",
                 "faultStatus", "harnessStatus", "pandaType", "powerSaveEnabled", "usbPowerMode", "canSendErrs",
@@ -61,8 +63,14 @@ def recording_wanted():
   try:
     from common.params import Params
     p = Params()
-    if (p.get("OptechCanLog", encoding="utf8") or "") == "1":
+  except Exception:  # noqa: BLE001
+    return False
+  try:
+    if (p.get("OptechCanLog", encoding="utf8") or "") == "1":  # not in every params list: its own try
       return True
+  except Exception:  # noqa: BLE001
+    pass
+  try:
     raw = p.get("CarParamsPersistent")
     if not raw:
       return False
