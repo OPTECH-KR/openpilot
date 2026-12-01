@@ -136,6 +136,10 @@ class CruiseHelper:
     self.carrot_curve_kph = NO_LIMIT_KPH
 
     self.longCruiseGap = clip(int(Params().get("PrevCruiseGap")), 1, 4)
+    # optech 2026-12-01: the Kia Ray EV (comma pedal) has no GAP button; its gap comes from 주행 탭 '차간 거리'
+    # (PrevCruiseGap), re-read every 4 s while driving (controlsd sets this for the Ray pedal only: a car with the
+    # button would race its own put_nonblocking here)
+    self.gap_menu_live = False
     self.cruiseSpeedMin = int(Params().get("CruiseSpeedMin"))
 
     self.autoCurveSpeedCtrlUse = int(Params().get("AutoCurveSpeedCtrlUse"))
@@ -206,7 +210,11 @@ class CruiseHelper:
         self.autoNaviSpeedCtrlMode = int(Params().get("AutoNaviSpeedCtrlMode"))
         self.autoRoadLimitCtrl = int(Params().get("AutoRoadLimitCtrl", encoding="utf8"))
       elif self.update_params_count == 2:
-        pass
+        if self.gap_menu_live:
+          try:
+            self.longCruiseGap = int(clip(int(Params().get("PrevCruiseGap") or 4), 1, 4))
+          except (TypeError, ValueError):
+            pass
       elif self.update_params_count == 3:
         self.autoResumeFromGasSpeed = float(int(Params().get("AutoResumeFromGasSpeed", encoding="utf8")))
       elif self.update_params_count == 4:

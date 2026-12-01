@@ -1003,6 +1003,32 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   cruiseToggles->addItem(choice("LongControlActiveSound", "크루즈 알림음", "크루즈가 켜지고 꺼질 때 나는 알림음 크기입니다. 처음 값: 작게",
     {"끄기", "작게", "크게"}, 1));
   cruiseToggles->addItem(new CValueControl("CruiseSpeedUnit", "버튼 한 번에 바뀌는 속도", "크루즈 속도 버튼을 한 번 누를 때 바뀌는 속도(km/h)입니다.", ROAD_ICON, 1, 20, 1));
+  // PrevCruiseGap (cruise_helper longCruiseGap 1..4, the steering wheel GAP button cycles and saves it). User 2026-12-01:
+  // the Kia Ray EV has no GAP button, so it can be picked here; the Ray with the comma pedal re-reads it while driving
+  // (cruise_helper gap_menu_live), every other car takes it at the next start (their button keeps working as before)
+  {
+    auto gap_btn = new ButtonControl("", "선택",
+      "롱컨(오픈파일럿이 가감속)일 때 앞차와 떨어지는 거리입니다. 핸들의 차간 거리 버튼으로 바꾸는 값과 같고, "
+      "버튼으로 바꾸면 여기에도 그 값이 보입니다. 핸들에 차간 거리 버튼이 없는 차(레이 등)는 여기서 고르세요. "
+      "레이(comma 페달)는 주행 중에 바꿔도 몇 초 안에 적용되고, 다른 차는 다음 시동부터 적용됩니다. "
+      "순정 SCC로 달릴 때는 차의 차간 거리 설정을 따릅니다. 처음 값: 4단계");
+    const QStringList gap_names = {"1단계 (가장 가깝게)", "2단계", "3단계", "4단계 (가장 멀게)"};
+    auto gap_index = []() {
+      const int v = std::atoi(Params().get("PrevCruiseGap").c_str());
+      return (v < 1 || v > 4) ? 3 : v - 1;
+    };
+    auto gap_refresh = [=]() { gap_btn->setTitle("차간 거리: " + gap_names[gap_index()]); };
+    QObject::connect(gap_btn, &ButtonControl::clicked, [=]() {
+      const QString sel = MultiOptionDialog::getSelection("차간 거리", gap_names, gap_names[gap_index()], this);
+      if (sel.isEmpty()) return;
+      Params().put("PrevCruiseGap", std::to_string(gap_names.indexOf(sel) + 1));
+      gap_refresh();
+    });
+    gap_refresh();
+    choice_refresh.append(gap_refresh);
+    optech_web_choice(gap_btn, "PrevCruiseGap", gap_names, {"1", "2", "3", "4"});
+    cruiseToggles->addItem(gap_btn);
+  }
   // optech: same camera items as optech-spst - 내장 카메라 DB / 카메라 감속 (on/off) / 내비 연동 방식 (hkg only).
   // 내비 연동 방식 (OptechNaviLinkMode, user 2026-11-25) names the phone app: 0 사용 안 함, 1 TmapNda, 2 당근내비 (it was
   // 0 / 1 APM / 2 APM + 순정 / 3 NDA; manager.py moves old values at boot). AutoNaviSpeedCtrl stays the internal switch
@@ -1362,8 +1388,9 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
       "다음에 시동을 걸면 판다가 전기를 다시 보내 기기가 켜지도록 합니다. "
       "시동을 끄면 전기도 끊기는 곳에 연결했다면 꺼지지 않음으로 두세요. 꺼지지 않음(처음 값): 기기가 스스로 꺼지지 않습니다. "
       "기기를 켠 뒤 한 번도 시동을 걸지 않았으면 (집에서 업데이트·설정할 때) 꺼지지 않습니다.");
-    const QStringList off_names = {"꺼지지 않음", "30초", "1분", "3분", "5분", "10분"};
-    const QList<int> off_secs = {0, 30, 60, 180, 300, 600};
+    // 30분 / 60분 added 2026-12-01 (Ray tester; optech-spst has them too)
+    const QStringList off_names = {"꺼지지 않음", "30초", "1분", "3분", "5분", "10분", "30분", "60분"};
+    const QList<int> off_secs = {0, 30, 60, 180, 300, 600, 1800, 3600};
     auto off_name = [=]() {
       const int i = off_secs.indexOf(std::atoi(Params().get("OptechOffShutdown").c_str()));
       return "시동 끈 뒤 꺼짐: " + off_names[i < 0 ? 0 : i];
