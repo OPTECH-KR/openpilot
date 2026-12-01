@@ -223,6 +223,7 @@ class Controls:
     # the start, speed control stays with SET / RES (carrot AutoEngage 2: steering on + cruise standby)
     from selfdrive.car.hyundai.pedal import AUTO_ENGAGE_PARAM, is_ray_pedal
     self.ray_pedal = self.CP.carName == "hyundai" and is_ray_pedal(self.CP)
+    self.cruise_helper.gap_menu_live = self.ray_pedal  # no GAP button: 주행 탭 '차간 거리' applies while driving
     if self.ray_pedal and Params().get_bool(AUTO_ENGAGE_PARAM):
       self.enableAutoEngage = 1
     self.ray_gas_prev = False

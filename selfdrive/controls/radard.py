@@ -404,7 +404,11 @@ class RadarD():
 
     # *** publish radarState ***
     dat = messaging.new_message('radarState')
-    dat.valid = sm.all_checks() and len(rr.errors) == 0
+    # optech 2026-12-01 (Soul EV tester): lateralPlan is only the lane width for the adjacent-lead display, so it does not
+    # decide whether the radar output is valid (like the carrot path below). A late lateralPlan (plannerd busy right after
+    # boot) made radarState invalid -> '레이더 오류: 시동을 다시 거세요' with no radar error at all; controlsd still
+    # checks lateralPlan itself (commIssue), since steering does use it.
+    dat.valid = sm.all_checks(['modelV2', 'carState']) and len(rr.errors) == 0
     radarState = dat.radarState
     radarState.mdMonoTime = sm.logMonoTime['modelV2']
     radarState.radarErrors = list(rr.errors)
@@ -490,6 +494,48 @@ def make_carrot_radard(CP, RI):
   return CarrotRadarD(CP, new_radar)
 
 
+class TrackBusProbe:
+  """optech 2026-12-01 (K7 Hybrid 2018 tester: '레이더 트랙' on -> cluster errors after boot; K7's harness bus 1 is empty
+  at the fingerprint, which is taken before the tracks are switched on). Radar-track cars only, the first seconds after
+  radard starts: on which bus the radar tracks 0x500-0x51F show up, whether the stock radar still sends SCC11 / SCC12
+  (0x420 / 0x421 received on bus 0 = the radar was not switched off) and how many radar outputs radard could make.
+  Two diag lines (PROBE_LOG_S), then it stops. Reads every PROBE_EVERY-th CAN batch only; counting, no control."""
+  PROBE_LOG_S = (8., 25.)
+  PROBE_EVERY = 4
+
+  def __init__(self, t0):
+    self.t0 = t0
+    self.calls = 0
+    self.tracks = defaultdict(int)  # bus -> frames of 0x500-0x51F
+    self.track_ids = defaultdict(set)
+    self.scc = defaultdict(int)     # (bus, addr) -> received SCC11 / SCC12 frames
+    self.outputs = 0
+    self.logged = 0
+
+  def update(self, can_strings, now, made_output):
+    """count; True once both lines are written (then drop the probe)"""
+    from cereal import log
+    self.outputs += 1 if made_output else 0
+    self.calls += 1
+    if self.calls % self.PROBE_EVERY == 0:
+      for s in can_strings:
+        for c in log.Event.from_bytes(s).can:
+          if c.src >= 128:  # our own frames sent back
+            continue
+          if 0x500 <= c.address <= 0x51F:
+            self.tracks[c.src] += 1
+            self.track_ids[c.src].add(c.address)
+          elif c.address in (0x420, 0x421):
+            self.scc[(c.src, c.address)] += 1
+    if self.logged < len(self.PROBE_LOG_S) and now - self.t0 >= self.PROBE_LOG_S[self.logged]:
+      tr = " ".join(f"bus{b} {self.tracks[b]} ({len(self.track_ids[b])} ids)" for b in (0, 1, 2))
+      sc = " ".join(f"bus{b} SCC11 {self.scc[(b, 0x420)]} SCC12 {self.scc[(b, 0x421)]}" for b in (0, 2))
+      diag_write(f"radar tracks bus check {self.PROBE_LOG_S[self.logged]:.0f} s (every {self.PROBE_EVERY}th batch): "
+                 f"tracks 0x500-0x51F {tr} | stock radar {sc} | radar outputs made {self.outputs}")
+      self.logged += 1
+    return self.logged >= len(self.PROBE_LOG_S)
+
+
 # fuses camera and radar data for best lead detection
 def radard_thread(sm=None, pm=None, can_sock=None):
   config_realtime_process(5 if TICI else 2, Priority.CTRL_LOW)
@@ -524,11 +570,19 @@ def radard_thread(sm=None, pm=None, can_sock=None):
   if ghost_guard:
     diag_write(f"radar ghost guard on ({CP.carFingerprint}): near-born stationary points and crawling-lead shield")
   last_diag = None
+  track_probe = TrackBusProbe(sec_since_boot()) if raw_tracks else None
 
   while 1:
     can_strings = messaging.drain_sock_raw(can_sock, wait_for_one=True)
     radar_time_s = sec_since_boot()
     rr = RI.update(can_strings)
+    if track_probe is not None:
+      try:
+        if track_probe.update(can_strings, radar_time_s, rr is not None):
+          track_probe = None
+      except Exception as e:  # a diag helper never stops the radar
+        diag_write(f"radar tracks bus check failed: {e}")
+        track_probe = None
 
     if rr is None:
       continue
