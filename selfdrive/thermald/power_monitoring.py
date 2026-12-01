@@ -216,20 +216,20 @@ class PowerMonitoring:
       return False
 
     now = time.monotonic()
-    panda_charging = (peripheralState.usbPowerMode != log.PeripheralState.UsbPowerMode.client)
     # BATT_PERC_OFF = 3 if self.is_oneplus else 10
 
     if now - self.off_shutdown_read > 5.:
       self.off_shutdown_read = now
       self.read_off_shutdown()
-    if started_seen and self.off_shutdown_s > 0 and (now - offroad_timestamp) > self.off_shutdown_s:
+    # optech 2026-12-01 (Bolt EUV tester: "꺼졌다가 안 꺼졌다가"): once the time is up, turn off right away.
+    # Before, this returned True only when the panda had already stopped charging, or when the voltage read the same
+    # twice in a row (rick: "panda disconnected"). But the panda stops charging only after this returns True (thermald
+    # chargingDisabled -> boardd puts the panda in CLIENT mode), so a device on a charging panda waited for two equal
+    # voltage readings, which came at random: sometimes in seconds, sometimes not for a long time.
+    # True: chargingDisabled (the panda cuts the device's power) + DoShutdown. Never while the car is on.
+    if started_seen and not ignition and self.off_shutdown_s > 0 and (now - offroad_timestamp) > self.off_shutdown_s:
       self.params.put_bool("ForcePowerDown", True)
-      if not panda_charging:
-        return True
-      # rick - if voltage is not updating, assuming the panda is disconnected (e.g. white panda or black w/o comma power)
-      if peripheralState.voltage == self.dp_device_auto_shutdown_voltage_prev:
-        return True
-      self.dp_device_auto_shutdown_voltage_prev = peripheralState.voltage
+      return True
 
     should_shutdown = False
     # Wait until we have shut down charging before powering down

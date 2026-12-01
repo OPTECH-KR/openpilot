@@ -196,7 +196,7 @@ def manager_init() -> None:
         mins = int(params.get("dp_device_auto_shutdown_in", encoding="utf8") or 0)
       except ValueError:
         mins = 0
-      off_s = min((30, 60, 180, 300, 600), key=lambda s: abs(s - mins * 60))
+      off_s = min((30, 60, 180, 300, 600, 1800, 3600), key=lambda s: abs(s - mins * 60))
     params.put("OptechOffShutdown", str(off_s))
   params.put_bool("OptechHud", True)  # the OPTECH 주행 화면 is always on, as on optech-hkg (no menu item)
   optech_navi_link_migrate(params)  # before the defaults: a new install has no old 내비 연동 방식 to move

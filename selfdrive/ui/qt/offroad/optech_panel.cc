@@ -963,8 +963,9 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
       "주행 후 시동을 끄고 고른 시간이 지나면 기기가 꺼져서 차 배터리를 아낍니다. "
       "시동을 끄면 전기도 끊기는 곳에 연결했다면 끔으로 두세요. 끔(처음 값): 꺼지지 않습니다. "
       "기기를 켠 뒤 한 번도 시동을 걸지 않았으면 (집에서 업데이트·설정할 때) 꺼지지 않습니다.");
-    const QStringList off_names = {"끔", "30초", "1분", "3분", "5분", "10분"};
-    const QList<int> off_secs = {0, 30, 60, 180, 300, 600};
+    // 30분·60분: Bolt EUV tester 2026-12-01 (LTE, wants the device to stay on longer after the car is off)
+    const QStringList off_names = {"끔", "30초", "1분", "3분", "5분", "10분", "30분", "60분"};
+    const QList<int> off_secs = {0, 30, 60, 180, 300, 600, 1800, 3600};
     auto off_name = [=]() {
       const int i = off_secs.indexOf(std::atoi(params.get("OptechOffShutdown").c_str()));
       return "시동 끈 뒤 꺼짐: " + off_names[i < 0 ? 0 : i];
