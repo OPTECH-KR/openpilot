@@ -3,7 +3,7 @@
 
 Runs while onroad (started by manager) and writes /data/drivelog/<date>-<time>.txt:
   * one status line per second (speed, set speed, engage state, pedals, steering, lead,
-    average CPU %, max CPU temp, memory %, free storage GB)
+    average CPU %, max CPU temp, memory %, free storage GB, fan % / rpm / hottest device temp)
   * an event line right away when engage state or the alert text changes, a fault event appears or clears
     (canError, steerUnavailable, commIssue, radarFault, ...), controlsd lags, or a process stops
   * python process crashes write their traceback to crash-<time>-<name>.txt (selfdrive/manager/process.py)
@@ -24,7 +24,7 @@ import cereal.messaging as messaging
 LOG_DIR = "/data/drivelog"
 KEEP_FILES = 30
 SERVICES = ("carState", "controlsState", "carControl", "radarState", "deviceState", "managerState", "carEvents",
-            "gpsLocationExternal", "pandaStates")
+            "gpsLocationExternal", "pandaStates", "peripheralState")
 
 # events that happen in normal driving (buttons, pedals, lane change prompts): not written as faults
 NORMAL_EVENTS = {
@@ -38,7 +38,20 @@ LAG_EVENT_MS = 100  # controlsd frame late by more than this -> event (at most e
 HEADER = ("# time | v km/h | set | en act lat lon | gas brk str | angle torque | steerCmd accel | "
           "lead d/vrel | cpu% temp mem% freeGB | lag ms | gps fix sats strong cno accm | fdrop% radarlag | "
           "carSCC main on mode | cluster info alert fail | lane L R cam camWarn | brakeLight | btn/s RESoff RESon SET GAP CANCEL | "
-          "FCA fail status camFCW fusion | leadSrc")
+          "FCA fail status camFCW fusion | leadSrc | fan% rpm maxT")
+# fan (2026-12-01, Ray tester 'sudden loud noise while driving'): fan % thermald asks for, the fan's rpm (panda), the
+# hottest of CPU / memory / GPU (what the fan follows). An event when it jumps within FAN_JUMP_S: the % thermald asks
+# for (temperature) or only the rpm (the panda's own 50 % when it loses boardd's heartbeat)
+FAN_JUMP_S = 3.
+FAN_JUMP_PCT = 15
+FAN_JUMP_RPM = 800  # .246 (C2, uno): 31 % ~ 1820 rpm, so the panda's own 50 % from 30 % is about +1100 rpm
+FAN_EVENT_S = 10.  # at most one fan event this often
+
+
+def device_max_temp(ds):
+  """the hottest of CPU / memory / GPU (°C): what thermald's fan controller follows (before its filter)"""
+  temps = list(ds.cpuTempC) + list(ds.gpuTempC) + [ds.memoryTempC]
+  return max(temps) if temps else 0.
 
 # carControl.debugTextCC from the Hyundai carcontroller (drive_record_text): SCC radar -> cluster codes, the stock
 # camera's lane state and the cruise buttons openpilot sent (counts since start)
@@ -135,6 +148,26 @@ class DriveLog:
     self.drive_dim = 0
     self.next_dim_read = 0.
     self.prev_screen = None
+    # fan (fan_events): (time, desired %, rpm) of the last FAN_JUMP_S seconds
+    self.fan_hist = []
+    self.next_fan_event = 0.
+
+  def fan_events(self, now):
+    """'fan up' event when the fan % thermald asks for or the fan's rpm jumps within FAN_JUMP_S (at most every
+    FAN_EVENT_S): with the temperatures, so a loud moment the driver noticed can be matched to the cause."""
+    ds, per = self.last.get("deviceState"), self.last.get("peripheralState")
+    if ds is None or per is None:
+      return
+    pct, rpm = int(ds.fanSpeedPercentDesired), int(per.fanSpeedRpm)
+    self.fan_hist = [h for h in self.fan_hist if now - h[0] <= FAN_JUMP_S] + [(now, pct, rpm)]
+    lo_pct = min(h[1] for h in self.fan_hist)
+    lo_rpm = min(h[2] for h in self.fan_hist)
+    if now >= self.next_fan_event and (pct - lo_pct >= FAN_JUMP_PCT or rpm - lo_rpm >= FAN_JUMP_RPM):
+      cpu = max(ds.cpuTempC) if len(ds.cpuTempC) else 0
+      gpu = max(ds.gpuTempC) if len(ds.gpuTempC) else 0
+      self.event(f"fan up {lo_pct}% -> {pct}%, rpm {lo_rpm} -> {rpm} in {FAN_JUMP_S:.0f} s "
+                 f"(cpu {cpu:.0f} mem {ds.memoryTempC:.0f} gpu {gpu:.0f} C, thermal {ds.thermalStatus})")
+      self.next_fan_event = now + FAN_EVENT_S
 
   def context(self, cs, cc, ctl):
     """Short state for an event line: what the driver and openpilot were doing at that moment."""
@@ -290,6 +323,7 @@ class DriveLog:
 
     self.panda_events()
     self.navi_events(now)
+    self.fan_events(now)
 
     ev = self.last.get("carEvents")
     if ev is not None:
@@ -367,6 +401,10 @@ class DriveLog:
     parts.append(" ".join(str(opt[k]) for k in FCA_KEYS) if opt is not None else "- - - -")
     # where leadOne came from: R = a radar point (camera-matched or the low-speed rule), V = camera only (added 2026-11-24)
     parts.append(("R" if rs.leadOne.radar else "V") if rs is not None and rs.leadOne.status else "-")
+    per = self.last.get("peripheralState")
+    parts.append((f"{ds.fanSpeedPercentDesired:3d}" if ds is not None else "  -") + " "
+                 + (f"{per.fanSpeedRpm:5d}" if per is not None else "    -") + " "
+                 + (f"{device_max_temp(ds):4.0f}" if ds is not None else "   -"))
     self.out.write(" | ".join(parts) + "\n")
     self.cpu_top(now)
 
