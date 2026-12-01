@@ -125,6 +125,7 @@ class DriveLog:
     self.res_off_n = 0         # RES sent while the car's SCC was off, in the current run
     self.res_off_last = None   # time of the last such RES
     self.prev_fca = None
+    self.prev_vset = None      # set speed as the screen shows it, while on (set_speed_events)
     # panda: safety mode (the moment openpilot takes the car's messages over), faults, CAN errors
     self.prev_panda = None
     self.prev_panda_errs = None
@@ -185,6 +186,19 @@ class DriveLog:
 
   def event(self, text):
     self.out.write(f"{datetime.datetime.now():%H:%M:%S} ** {text}\n")
+
+  def set_speed_events(self, cs, ctl):
+    """optech 2026-12-01 (Bolt EUV tester: '+' goes 52 -> 54, no 53 on the screen, while the 1 s status lines had 53):
+    one line for every change of the set speed while openpilot is on, checked about 10 times a second, with the same
+    number the screen draws (vCruiseCluster, rounded like nearbyint). One press counted twice shows as one '52 -> 54'
+    line; the milliseconds show how far apart the steps were."""
+    v = ctl.vCruiseCluster if ctl.vCruiseCluster > 0 else ctl.vCruise
+    vset = round(v) if ctl.enabled and 0 < v < 250 else None
+    if vset is not None and self.prev_vset is not None and vset != self.prev_vset:
+      ms = f"{datetime.datetime.now():%f}"[:3]
+      ego = f"v {cs.vEgo * 3.6:.1f} gas {b(cs.gasPressed)}" if cs is not None else "v -"
+      self.event(f"set {self.prev_vset} -> {vset} (.{ms} s, raw {v:.2f}, {ego})")
+    self.prev_vset = vset
 
   def gps_clock(self, loc):
     """Clock still at 1970 (no network time, no panda RTC): set it once from the GPS fix, like upstream openpilot's
@@ -268,6 +282,7 @@ class DriveLog:
       if alert and alert != self.prev_alert:
         self.event(f"alert: {alert}")
       self.prev_alert = alert
+      self.set_speed_events(cs, ctl)
 
     ms = self.last.get("managerState")
     if ms is not None:
