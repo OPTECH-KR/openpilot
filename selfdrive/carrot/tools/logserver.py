@@ -50,6 +50,19 @@ def detail_files():
   return sorted(names, key=lambda f: os.path.getmtime(os.path.join(LOG_DIR, f)), reverse=True)
 
 
+CANLOG_PREFIX = "canlog-"  # selfdrive/optech_canlog.py (2026-12-01, MDPS 저속개조 cars): start-up CAN record
+
+
+def canlog_files():
+  """Start-up CAN records (optech_canlog.py), newest first."""
+  try:
+    names = [f for f in os.listdir(LOG_DIR) if f.startswith(CANLOG_PREFIX) and f.endswith(".txt.gz")
+             and os.path.isfile(os.path.join(LOG_DIR, f))]
+  except OSError:
+    return []
+  return sorted(names, key=lambda f: os.path.getmtime(os.path.join(LOG_DIR, f)), reverse=True)
+
+
 def drive_start(name):
   """Start time of a drive from its name 20261129-133000[-n].txt; a 1970 name (clock not set) -> None"""
   try:
@@ -60,19 +73,24 @@ def drive_start(name):
 
 
 def all_names():
-  """Everything in the folder: drive records, detail records, diag.txt and crash tracebacks."""
+  """Everything in the folder: drive records, detail records, start-up CAN records, diag.txt and crash tracebacks."""
   drives, others = log_files()
-  return drives + detail_files() + others
+  return drives + detail_files() + canlog_files() + others
 
 
 def drive_names(txt):
-  """One drive: its record, its detail record, the crash tracebacks written while it ran, and diag.txt."""
+  """One drive: its record, its detail record, its start-up CAN record, the crash tracebacks written while it ran, and
+  diag.txt."""
   end = os.path.getmtime(os.path.join(LOG_DIR, txt)) + 120.
   start = drive_start(txt) or end - 6 * 3600.
   out = [txt]
   bb = txt[:-4] + DETAIL_SUFFIX
   if os.path.isfile(os.path.join(LOG_DIR, bb)):
     out.append(bb)
+  # the CAN record starts with the car's CAN and is last written when it stops (car off): about this drive's end
+  for f in canlog_files():
+    if start - 120. <= os.path.getmtime(os.path.join(LOG_DIR, f)) <= end:
+      out.append(f)
   _, others = log_files()
   for f in others:
     if f.startswith("crash-") and start - 60. <= os.path.getmtime(os.path.join(LOG_DIR, f)) <= end:
