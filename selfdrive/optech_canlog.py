@@ -190,9 +190,12 @@ class CanLog:
       self.sent = {}
     limit = MAX_PER_S if full else 1
     tt = None
+    n_car = 0
     for m in ev.can:
       key = (m.src, m.address)
       self.counts[key] = self.counts.get(key, 0) + 1
+      if m.src < 128:
+        n_car += 1
       if not full and m.address not in KEY_ADDRS:
         continue
       dat = bytes(m.dat)
@@ -206,7 +209,10 @@ class CanLog:
       if tt is None:
         tt = self.t(ns)
       self.w(f"C {tt} {m.src} {m.address} {dat.hex()}")
-    return rel
+    return rel, n_car
+
+  def has_car_frames(self, raw):
+    return any(m.src < 128 for m in self.messaging.log_from_bytes(raw).can)
 
   def rates(self, rel):
     span = rel - self.rates_from
@@ -232,16 +238,23 @@ class CanLog:
   def step(self):
     mono = time.monotonic()
     raws = self.messaging.drain_sock_raw(self.can_sock)
-    if raws:
-      if self.f is None:
-        self.open()
+    if self.f is None:
+      # wait for the car's CAN (boardd also sends batches without frames while the car is off)
+      start = next((i for i, raw in enumerate(raws) if self.has_car_frames(raw)), None)
+      if start is None:
+        return
+      self.open()
+      raws = raws[start:]
       self.last_can_mono = mono
+    if raws:
       rel = (self.last_ns - self.t0_ns) / 1e9 if self.t0_ns is not None else 0.
       in_window = self.t0_ns is None or rel < WINDOW_S
       if in_window:
         first = self.t0_ns is None
         for raw in raws:
-          rel = self.batch(raw, True)
+          rel, n_car = self.batch(raw, True)
+          if n_car:
+            self.last_can_mono = mono
         if first:
           self.w(f"E {rel:.3f} CAN on (phone up {phone_uptime():.0f} s)")
         if rel - self.rates_from >= 1.:
@@ -250,11 +263,13 @@ class CanLog:
           self.w(f"E {rel:.3f} window over: key addresses only, one batch a second")
       elif mono >= self.next_light:
         self.next_light = mono + LIGHT_EVERY_S
-        rel = self.batch(raws[-1], False)
+        rel, n_car = self.batch(raws[-1], False)
+        if n_car:
+          self.last_can_mono = mono
         if rel - self.rates_from >= LIGHT_RATES_S:
           self.rates(rel)
       self.panda(rel, in_window)
-    elif self.f is not None and mono - self.last_can_mono > CAN_GAP_S:
+    if mono - self.last_can_mono > CAN_GAP_S:
       rel = (self.last_ns - self.t0_ns) / 1e9 if self.t0_ns is not None else 0.
       self.w(f"E {rel:.3f} CAN off for {CAN_GAP_S:.0f} s (car off): file closed")
       self.close()
