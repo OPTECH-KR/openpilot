@@ -100,6 +100,18 @@ TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
       "../assets/offroad/icon_warning.png",
     },
     {
+      // 공짜롱컨 (optech 2026-12-01, K7 Hybrid tester; interface.py HyundaiFlags.FREE_LONG, panda FLAG_HYUNDAI_FREE_LONG)
+      "OptechFreeLong",
+      "공짜롱컨 (하네스 개조 없이 롱컨)",
+      "<b>경고: 켜면 차의 긴급 제동(전방 충돌 방지 보조)이 꺼집니다.</b><br><br>"
+      "SCC 하네스 개조 없이 오픈파일럿이 가감속을 맡습니다. 시동 때 차 레이더를 끄고 계속 꺼 두며, "
+      "앞차는 카메라로만 봅니다 (밤·비·먼 거리에서는 레이더보다 덜 정확합니다). "
+      "계기판에 전방 충돌 방지 보조 꺼짐 표시가 뜰 수 있습니다. 오픈파일럿을 끄고 직접 운전할 때도 긴급 제동은 없습니다.<br>"
+      "SCC 하네스 개조(위 '롱컨')를 한 차와 SCC가 없는 차에는 쓰지 않습니다. 켜면 '레이더 트랙 사용'보다 먼저 적용됩니다. "
+      "바꾼 뒤 다시 켜야 적용됩니다.",
+      "../assets/offroad/icon_warning.png",
+    },
+    {
       // OPKR 'LDWS 차량 설정' (LdwsCarFix): hyundaican.create_lkas11 sends CF_Lkas_LdwsOpt_USM = 3
       "OptechLdwsCar",
       "LDWS 차량 (차로 유지 보조 없음)",

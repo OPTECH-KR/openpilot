@@ -19,6 +19,10 @@ const int HYUNDAI_PARAM_NON_SCC_PEDAL_STRONG = 4096;
 const int HYUNDAI_PARAM_MDPS_BUS1 = 8192;
 // ... wired to the harness pins of the OBD-II lines: main.c keeps bus 1 in CAN_MODE_OBD_CAN2 in the Hyundai car modes
 const int HYUNDAI_PARAM_MDPS_OBD = 16384;
+// 공짜롱컨 (optech 2026-12-01, K7 Hybrid tester): openpilot long on a car without the SCC harness mod, the radar switched
+// off by UDS at start and kept off with a 1 Hz tester present (0x7D0). The legacy mode never allowed 0x7D0, so the radar
+// woke up after ~5 s and both sent SCC (cluster: cruise / FCA / auto hold unavailable). Only with this flag
+const int HYUNDAI_PARAM_FREE_LONG = 32768;
 
 const uint8_t HYUNDAI_PREV_BUTTON_SAMPLES = 8;  // roughly 160 ms
 const uint32_t HYUNDAI_STANDSTILL_THRSLD = 12;  // 0.375 kph
@@ -42,6 +46,7 @@ bool hyundai_non_scc_pedal = false;
 bool hyundai_non_scc_pedal_strong = false;
 bool hyundai_mdps_bus1 = false;
 bool hyundai_mdps_obd = false;
+bool hyundai_free_long = false;
 uint8_t hyundai_last_button_interaction;  // button messages since the user pressed an enable button
 
 void hyundai_common_init(uint16_t param) {
@@ -64,6 +69,7 @@ void hyundai_common_init(uint16_t param) {
   // openpilot's flag, or the panda found the MDPS itself at power-on (safety_mdps_probe.h): keep it joined to the car
   hyundai_mdps_bus1 = GET_FLAG(param, HYUNDAI_PARAM_MDPS_BUS1) || mdps_probe_found();
   hyundai_mdps_obd = GET_FLAG(param, HYUNDAI_PARAM_MDPS_BUS1) && GET_FLAG(param, HYUNDAI_PARAM_MDPS_OBD);
+  hyundai_free_long = GET_FLAG(param, HYUNDAI_PARAM_FREE_LONG);
 }
 
 void hyundai_common_cruise_state_check(const int cruise_engaged) {

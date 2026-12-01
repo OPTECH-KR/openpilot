@@ -362,6 +362,7 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "LongitudinalActuatorDelayLowerBound", PERSISTENT },
     { "LongitudinalActuatorDelayUpperBound", PERSISTENT },        
     { "EnableRadarTracks", PERSISTENT },
+    { "OptechFreeLong", PERSISTENT },  // 공짜롱컨 (optech 2026-12-01)
     { "EnableAutoEngage", PERSISTENT },
     { "SccConnectedBus2", PERSISTENT },
     { "TFollowSpeedRatio", PERSISTENT },

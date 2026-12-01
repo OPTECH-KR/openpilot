@@ -218,6 +218,7 @@ def manager_init() -> None:
     ("LongitudinalTuningKf", "100"),     
     ("LongitudinalActuatorDelayUpperBound", "50"),     
     ("LongitudinalActuatorDelayLowerBound", "50"),     
+    ("OptechFreeLong", "0"),  # 공짜롱컨 (no SCC harness mod: radar off, camera lead, AEB off)
     ("EnableRadarTracks", "0"),      
     ("EnableAutoEngage", "0"),      
     ("SccConnectedBus2", "0"),   

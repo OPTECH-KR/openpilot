@@ -54,7 +54,10 @@ def get_radar_can_parser(CP):
 class RadarInterface(RadarInterfaceBase):
   def __init__(self, CP):
     super().__init__(CP)
-    self.new_radar = CP.openpilotLongitudinalControl and (CP.sccBus == 0 or Params().get_bool("EnableRadarTracks"))
+    # 공짜롱컨 (HyundaiFlags.FREE_LONG, optech 2026-12-01): the radar is switched off and gives no tracks either
+    free_long = bool(CP.flags & HyundaiFlags.FREE_LONG.value)
+    self.new_radar = CP.openpilotLongitudinalControl and (CP.sccBus == 0 or Params().get_bool("EnableRadarTracks")) \
+                     and not free_long
     self.updated_messages = set()
     self.trigger_msg = 0x420 if not self.new_radar else RADAR_START_ADDR + RADAR_MSG_COUNT - 1
     self.track_id = 0
@@ -66,8 +69,9 @@ class RadarInterface(RadarInterfaceBase):
     # always None -> radarState never sent -> radarFault. Like comma / carrot / StarPilot (radar_off_can), they get an
     # empty radar list at the radar rate and radard runs on the camera lead. Only these cars: radarUnavailable (below,
     # commented out) is set for every car without radar tracks on bus 1, whose lead comes from SCC11 / SCC12 here.
-    self.no_radar = bool(CP.flags & HyundaiFlags.NON_SCC.value)
-    self.rcp = get_radar_can_parser(CP)
+    # 공짜롱컨 the same way: the radar is off, so an empty list at the radar rate and the camera lead
+    self.no_radar = bool(CP.flags & HyundaiFlags.NON_SCC.value) or free_long
+    self.rcp = None if free_long else get_radar_can_parser(CP)
 
     self.dRelFilter = StreamingMovingAverage(2)
     self.vRelFilter = StreamingMovingAverage(4)
