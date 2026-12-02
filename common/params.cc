@@ -299,6 +299,8 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"RayPedalMax", PERSISTENT},
     {"RayPedalStrong", PERSISTENT},
     {"RayPedalKi", PERSISTENT},
+    {"RayPedalKiV", PERSISTENT},
+    {"RayAutoEngage", PERSISTENT},
     {"PorterPedal", PERSISTENT},
     {"PorterPedalMax", PERSISTENT},
     {"OptechLogServer", CLEAR_ON_MANAGER_START},

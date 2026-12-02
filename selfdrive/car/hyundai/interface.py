@@ -93,6 +93,8 @@ class CarInterface(CarInterfaceBase):
         # the Ray EV's LFAHDA_MFC (0x485) is 8 bytes; ours is the 4-byte one, so do not send it there
         if fingerprint[2].get(0x485) != 4:
           ret.flags &= ~HyundaiFlags.SEND_LFA.value
+          if fingerprint[2].get(0x485) == 8:  # the Ray's own (optech-hkg 2026-11-29, carrot)
+            ret.flags |= HyundaiFlags.SEND_LFA_8BYTE.value
 
       # These cars use the FCA11 message for the AEB and FCW signals, all others use SCC12
       if 0x38d in fingerprint[0] or 0x38d in fingerprint[2]:
@@ -418,6 +420,10 @@ class CarInterface(CarInterfaceBase):
     ret.startAccel = 1.0
     ret.longitudinalActuatorDelayLowerBound = 0.5
     ret.longitudinalActuatorDelayUpperBound = 0.5
+    if hkg_pedal.is_ray_pedal(ret):
+      # Kia Ray EV comma pedal: carrot's LongActuatorDelay 0.2 s (optech-hkg 2026-11-30): 0.5 s looked so far ahead
+      # that the pedal was asked for too much while i-pedal regen still slowed the car, then the car shot off
+      ret.longitudinalActuatorDelayLowerBound = ret.longitudinalActuatorDelayUpperBound = hkg_pedal.RAY_LONG_DELAY
 
     # *** feature detection ***
     if candidate in CANFD_CAR:

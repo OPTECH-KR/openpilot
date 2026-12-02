@@ -6,7 +6,7 @@ hyundai_checksum = crcmod.mkCrcFun(0x11D, initCrc=0xFD, rev=False, xorOut=0xdf)
 def create_lkas11(packer, frame, car_fingerprint, apply_steer, steer_req,
                   torque_fault, lkas11, sys_warning, sys_state, enabled,
                   left_lane, right_lane,
-                  left_lane_depart, right_lane_depart, ldws_car=False, stock_display=False):
+                  left_lane_depart, right_lane_depart, ldws_car=False, stock_display=False, lka_icon=None):
   # stock_display (optech-hkg 2026-11-26, K7 HEV tester): openpilot off and no warning -> keep the stock camera's
   # display fields (lane state, car icon, lane lines), so the cluster / HUD looks like the car without openpilot.
   # Before, a faint white car + lanes (SysState 1, FcwOpt_USM 1) showed on the HUD before SCC was set.
@@ -93,6 +93,11 @@ def create_lkas11(packer, frame, car_fingerprint, apply_steer, steer_req,
   if ldws_car and not stock_display:
     values["CF_Lkas_LdwsOpt_USM"] = 3
 
+  # Kia Ray EV (HyundaiFlags.SEND_LFA_8BYTE, optech-hkg 2026-11-29): the cluster's LKA icon as carrot sets it (1 ready,
+  # 2 openpilot on), not the camera's value (4 = orange car + lanes while someone else steers)
+  if lka_icon is not None:
+    values["CF_Lkas_FcwOpt_USM"] = lka_icon
+
   dat = packer.make_can_msg("LKAS11", 0, values)[2]
 
   if car_fingerprint in CHECKSUM["crc8"]:
@@ -132,6 +137,12 @@ def create_clu11(packer, frame, clu11, button, car_fingerprint, camera_scc=False
   # send buttons to camera on camera-scc based cars
   bus = 2 if (car_fingerprint in CAMERA_SCC_CAR or camera_scc) else 0
   return packer.make_can_msg("CLU11", bus, values)
+
+
+def create_lfahda_mfc_8byte(lat_active):
+  """Kia Ray EV: its 8-byte LFAHDA_MFC as carrot sends it (optech-hkg 2026-11-29, a tester's rlogs): HDA_USM 2, and while
+  steering HDA_Icon_Wheel 1 + LFA_Icon_State 2 (green), otherwise all off. Raw bytes (our DBC has the 4-byte message)."""
+  return [0x485, 0, bytes([2, 0, 0x10 if lat_active else 0, 2 if lat_active else 0, 0, 0, 0, 0]), 0]
 
 
 def create_lfahda_mfc(packer, enabled, hda_set_speed=0):

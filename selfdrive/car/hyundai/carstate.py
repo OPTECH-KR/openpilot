@@ -77,6 +77,10 @@ class CarState(CarStateBase):
     self.params = CarControllerParams(CP)
     self.pedal_valid = False  # optech: comma pedal (cars without SCC)
     self.pedal_state = 5
+    # Kia Ray EV with the comma pedal: carrot's cruise rules (pedal.py; optech-hkg 2026-11-30)
+    self.ray_pedal = hkg_pedal.is_ray_pedal(CP)
+    self.pedal_cruise_blocked = False  # the stock cruise control is ready / on: it has the speed, the pedal rests
+    self.ray_ipedal = False            # Ray EV regen level = i-pedal: the only mode the pedal controls the speed in
 
   # optech: where does the SCC really come from? While fingerprinting (relay open) both buses show it, so this is
   # checked on the road: SCC11 fresh on one side only for 3 s -> remember it for the next start (the panda's safety
@@ -152,6 +156,13 @@ class CarState(CarStateBase):
       ret.cruiseState.enabled = cp.vl[on_msg][on_sig] != 0
       ret.cruiseState.standstill = False
       ret.cruiseState.speed = cp.vl[speed_msg][speed_sig] * speed_conv
+      if self.ray_pedal:
+        # carrot Ray pedal (optech-hkg 2026-11-30): openpilot's cruise is on standby from the start, so SET / RES
+        # engage openpilot without the stock cruise control. The stock cruise ready (CC_React) or on (CC_Engaged)
+        # takes the speed over: the pedal is blocked (carrot pedal_interceptor_cruise_blocked) and openpilot keeps
+        # steering only (controlsd); openpilot never cancels the stock cruise control.
+        self.pedal_cruise_blocked = ret.cruiseState.available or ret.cruiseState.enabled
+        ret.cruiseState.available = True
     elif self.CP.openpilotLongitudinalControl:
       # These are not used for engage/disengage since openpilot keeps track of state using the buttons
       ret.cruiseState.available = cp.vl["TCS13"]["ACCEnable"] == 0
@@ -197,6 +208,10 @@ class CarState(CarStateBase):
         if cp_pedal is not None:
           ret.gasPressed = hkg_pedal.driver_pressed(cp_pedal.vl["GAS_SENSOR"]["INTERCEPTOR_GAS"],
                                                     cp_pedal.vl["GAS_SENSOR"]["INTERCEPTOR_GAS2"])
+          if self.ray_pedal:
+            # optech-hkg 2026-11-30 (tester: the pedal only in i-pedal mode): the regen level from ELECT_GEAR
+            # Elect_Gear_Step (Ray pedal DBC), found in the tester's carrot rlogs - 4 in i-pedal, 3 in regen 3
+            self.ray_ipedal = int(cp_pedal.vl["ELECT_GEAR"]["Elect_Gear_Step"]) == hkg_pedal.RAY_IPEDAL_STEP
     else:
       ret.gas = cp.vl["EMS12"]["PV_AV_CAN"] / 100.
       ret.gasPressed = bool(cp.vl["EMS16"]["CF_Ems_AclAct"])
@@ -396,7 +411,10 @@ class CarState(CarStateBase):
   def get_body_can_parser(CP):
     # optech: the comma pedal's GAS_SENSOR on the cars without SCC (menu switch on and the pedal seen at the start)
     if CP.flags & HyundaiFlags.NON_SCC_PEDAL:
-      return CANParser(hkg_pedal.PEDAL_DBC[CP.carFingerprint], [("GAS_SENSOR", 50)], 0)
+      # Kia Ray EV: also the regen level (ELECT_GEAR Elect_Gear_Step, only in the Ray pedal DBC; read when it comes,
+      # not checked, so it never makes the pedal invalid)
+      extra = [("ELECT_GEAR", 0)] if hkg_pedal.is_ray_pedal(CP) else []
+      return CANParser(hkg_pedal.PEDAL_DBC[CP.carFingerprint], [("GAS_SENSOR", 50)] + extra, 0)
     return None
 
   @staticmethod

@@ -73,6 +73,9 @@ class HyundaiFlags(IntFlag):
   NON_SCC_NO_TCS = 4096        # ... and no TCS13 (Porter II EV): brake from E_EMS11
   NON_SCC_PEDAL = 8192         # ... with a comma pedal: openpilot does the speed (selfdrive/car/hyundai/pedal.py)
   NON_SCC_PEDAL_STRONG = 16384  # ... Ray EV with carrot's strong pedal scaling
+  # Kia Ray EV (optech-hkg 2026-11-29, carrot rlogs of a tester's Ray): its camera's LFAHDA_MFC is 8 bytes. Like carrot,
+  # openpilot sends its own 8-byte one (LFA icon) and sets the cluster's LKA icon in LKAS11 (1 ready / 2 on)
+  SEND_LFA_8BYTE = 32768
 
 
 class CAR(StrEnum):
@@ -614,9 +617,12 @@ def optech_cruise_rule(CP):
   """optech-hkg's cruise button rule (carrot's, 2026-11-27): steering and speed control turn on and off apart.
   Cruise button: stock SCC turns steering on, pressed again all off; openpilot long only turns all off.
   SET / RES: speed control on (openpilot long: steering too). Short CANCEL or the brake: speed control off, steering
-  stays. CANCEL held 0.4 s: all off. Hyundai / Kia / Genesis, not the comma pedal cars (their own panda mode).
+  stays. CANCEL held 0.4 s: all off. Hyundai / Kia / Genesis, not the Porter II EV comma pedal (its own panda mode).
+  The Kia Ray EV comma pedal has it since 2026-12-02 (optech-hkg's carrot Ray pedal: the stock cruise control on,
+  outside i-pedal mode or the accelerator let go below 30 km/h = steering only, controlsd).
   selfdrive/car/hyundai/interface.py turns it into events, controlsd keeps steering on while speed control is off."""
-  return CP.carName == "hyundai" and not (CP.flags & HyundaiFlags.NON_SCC_PEDAL)
+  return CP.carName == "hyundai" and \
+    (not (CP.flags & HyundaiFlags.NON_SCC_PEDAL) or CP.carFingerprint == CAR.KIA_RAY_EV)
 
 # these cars use a different gas signal
 HYBRID_CAR = {CAR.IONIQ_PHEV, CAR.ELANTRA_HEV_2021, CAR.KIA_NIRO_PHEV, CAR.KIA_NIRO_HEV_2021, CAR.SONATA_HYBRID, CAR.KONA_HEV, CAR.IONIQ,
