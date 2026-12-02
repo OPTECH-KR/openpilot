@@ -89,6 +89,11 @@ class HyundaiFlags(IntFlag):
   # MDPS 저속개조 wired to the harness pins the panda uses for the OBD-II lines (seen on bus 1 only while the panda is in
   # OBD mode at start, car_helpers.bus1_on_obd_lines): the panda keeps bus 1 there in the car mode (main.c)
   MDPS_OBD = 8388608
+  # 공짜롱컨 (optech 2026-12-01, K7 Hybrid tester; menu 'OptechFreeLong'): openpilot long without the SCC harness mod,
+  # like carrot's alpha long: the radar is switched off by UDS at start (kept off by the 1 Hz tester present, panda
+  # FLAG_HYUNDAI_FREE_LONG), openpilot sends SCC / FCA itself, the lead comes from the camera only (no radar points).
+  # The car's own forward collision braking is off while this is on
+  FREE_LONG = 16777216
 
 
 class CAR:

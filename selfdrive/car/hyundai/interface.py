@@ -369,6 +369,13 @@ class CarInterface(CarInterfaceBase):
       # SCC버스가 2이면 무조건 롱컨~
       if ret.sccBus == 2 and not candidate in CAMERA_SCC_CAR:
         experimental_long = True
+      # optech 2026-12-01 공짜롱컨 (OptechFreeLong, off by default; K7 Hybrid tester): openpilot long without the SCC
+      # harness mod and without radar tracks: the radar is switched off (init), the lead comes from the camera. Before
+      # EnableRadarTracks: with both on, this one (the radar's tracks are not asked for)
+      elif ret.sccBus == 0 and Params().get_bool("OptechFreeLong") and candidate not in NON_SCC_CAR and \
+           candidate not in CAMERA_SCC_CAR:
+        experimental_long = True
+        ret.flags |= HyundaiFlags.FREE_LONG.value
       # SCC버스가 0인데 롱컨이면, EnableRadarTracks무조건 켜기...
       elif ret.sccBus == 0 and Params().get_bool("EnableRadarTracks"):
         experimental_long = True
@@ -382,6 +389,8 @@ class CarInterface(CarInterfaceBase):
         ret.experimentalLongitudinalAvailable = False
     ret.openpilotLongitudinalControl = experimental_long and ret.experimentalLongitudinalAvailable
     ret.pcmCruise = not ret.openpilotLongitudinalControl
+    if ret.flags & HyundaiFlags.FREE_LONG.value:
+      ret.radarUnavailable = True  # radar switched off: no points, radar_interface sends empty lists (camera lead)
 
     # cars without SCC with a comma pedal: the car's own menu switch ('페달 사용') and the pedal box on the bus (0x201, 6 bytes)
     from selfdrive.car.hyundai.pedal import PEDAL_PARAMS
@@ -462,6 +471,8 @@ class CarInterface(CarInterfaceBase):
 
     if ret.openpilotLongitudinalControl:
       ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_LONG
+    if ret.flags & HyundaiFlags.FREE_LONG.value:
+      ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_FREE_LONG  # the radar's tester present also in legacy
 
     # optech 2026-11-29: MDPS 저속개조 (윤진상, Niro Hybrid 2018; the user's wiring: MDPS connector M26 pins 7/8 C-CAN to the
     # harness RJ45 pins 2/4, 120 ohm across): MDPS12 shows up on bus 1, and no radar tracks there (OPKR rule). The MDPS
@@ -517,7 +528,12 @@ class CarInterface(CarInterfaceBase):
       addr, bus = 0x7d0, 0
       if CP.flags & HyundaiFlags.CANFD_HDA2.value:
         addr, bus = 0x730, 5
-      disable_ecu(logcan, sendcan, bus=bus, addr=addr, com_cont_req=b'\x28\x83\x01')
+      off = disable_ecu(logcan, sendcan, bus=bus, addr=addr, com_cont_req=b'\x28\x83\x01')
+      if CP.flags & HyundaiFlags.FREE_LONG.value:
+        # 공짜롱컨: only the radar off (no tracks to ask for, EnableRadarTracks left as the driver set it)
+        from selfdrive.carrot.tools.drivelog import diag_write
+        diag_write(f"공짜롱컨: radar off by UDS 0x{addr:X} {'ok' if off else 'FAILED (the radar keeps its own SCC)'}")
+        return
       enable_radar_tracks(CP, logcan, sendcan)
       Params().put_bool("EnableRadarTracks", True)
     elif Params().get_bool("EnableRadarTracks"): #롱컨관계없이 EnableRadarTracks는 사용할 수 있을듯..

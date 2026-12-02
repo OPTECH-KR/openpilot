@@ -164,6 +164,7 @@ def manager_init() -> None:
     ("OptechAutoE2E", "0"),  # 고급 > E2E 모드 (자동 E2E 전환) (longitudinal_planner.update_auto_e2e)
     ("OptechShowRecordBtn", "0"),  # 화면 > 녹화 버튼 (0 hidden)
     ("OptechShowGpsSpeed", "0"),  # 화면 > GPS 속도 (설정 속도 칸 아래; 0 hidden since 2026-11-27, testers: shown twice)
+    ("OptechShowGapBox", "1"),  # 화면 > 차간 거리 표시 (오른쪽 아래 기어 위 막대 4칸; 0 = 기어만, K7 HEV tester 2026-12-02)
     ("OptechStockNavi", "0"),  # OPTECH > 과속카메라 > 순정 내비 사용 (car navigation Navi_HU, HDA; reboot)
     ("OpkrBattLess", "0"),  # 토글 > 배터리리스 사용 (OPKR same name: a value left from OPKR carries over)
     ("OptechGitPullOnBoot", "0"),  # 소프트웨어 > 켤 때마다 자동 업데이트 (launch_chffrplus.sh, optech_git.sh bootpull)
@@ -218,6 +219,7 @@ def manager_init() -> None:
     ("LongitudinalTuningKf", "100"),     
     ("LongitudinalActuatorDelayUpperBound", "50"),     
     ("LongitudinalActuatorDelayLowerBound", "50"),     
+    ("OptechFreeLong", "0"),  # 공짜롱컨 (no SCC harness mod: radar off, camera lead, AEB off)
     ("EnableRadarTracks", "0"),      
     ("EnableAutoEngage", "0"),      
     ("SccConnectedBus2", "0"),   

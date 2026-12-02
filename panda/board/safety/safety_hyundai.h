@@ -36,6 +36,7 @@ const CanMsg HYUNDAI_TX_MSGS[] = {
   {1265, 0, 4}, {1265, 2, 4},               // CLU11, Bus 0, 2
   {832, 1, 8}, {1265, 1, 4},                // LKAS11, CLU11 to the MDPS on bus 1 (MDPS 저속개조 only, tx hook)
   {1157, 0, 8},                             // LFAHDA_MFC 8 bytes: Kia Ray EV only (cars without SCC, tx hook)
+  {2000, 0, 8},                             // radar UDS tester present: 공짜롱컨 only (HYUNDAI_PARAM_FREE_LONG, tx hook)
 };
 
 const CanMsg HYUNDAI_LONG_TX_MSGS[] = {
@@ -429,6 +430,11 @@ static int hyundai_tx_hook(CANPacket_t *to_send, bool longitudinal_allowed) {
       //tx = 0;
       puts("violation[LKAS11, 832]\n");
     }
+  }
+
+  // the radar's UDS address outside the long mode (HYUNDAI_TX_MSGS): only for 공짜롱컨, as before for every other car
+  if ((addr == 2000) && !hyundai_longitudinal && !hyundai_free_long) {
+    tx = 0;
   }
 
   // UDS: Only tester present ("\x02\x3E\x80\x00\x00\x00\x00\x00") allowed on diagnostics address

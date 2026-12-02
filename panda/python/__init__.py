@@ -206,6 +206,7 @@ class Panda(object):
   FLAG_HYUNDAI_NON_SCC_PEDAL_STRONG = 4096  # Ray EV, carrot's strong pedal scaling: larger raw command range
   FLAG_HYUNDAI_MDPS_BUS1 = 8192  # MDPS 저속개조: the MDPS on the panda bus 1 only (safety_hyundai.h joins it to the car)
   FLAG_HYUNDAI_MDPS_OBD = 16384  # ... wired to the OBD-II lines: bus 1 stays in OBD mode in the car mode (main.c)
+  FLAG_HYUNDAI_FREE_LONG = 32768  # 공짜롱컨: radar off by UDS, its 1 Hz tester present (0x7D0) allowed in the legacy mode too
 
   FLAG_TESLA_POWERTRAIN = 1
   FLAG_TESLA_LONG_CONTROL = 2
