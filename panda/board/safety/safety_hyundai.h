@@ -50,7 +50,16 @@ const CanMsg HYUNDAI_NON_SCC_PEDAL_TX_MSGS[] = {
   {0x340, 0, 8}, // LKAS11 Bus 0
   {0x4F1, 0, 4}, // CLU11 Bus 0
   {0x485, 0, 4}, // LFAHDA_MFC Bus 0
+  {0x485, 0, 8}, // LFAHDA_MFC 8 bytes Bus 0: Kia Ray EV (optech-hkg 2026-11-29, carrot)
   {0x200, 0, 6}, // comma pedal GAS_COMMAND Bus 0
+};
+
+// optech: no SCC, no pedal: HYUNDAI_TX_MSGS + the Kia Ray EV's 8-byte LFAHDA_MFC (only these cars may send it)
+const CanMsg HYUNDAI_NON_SCC_TX_MSGS[] = {
+  {0x340, 0, 8}, // LKAS11 Bus 0
+  {0x4F1, 0, 4}, // CLU11 Bus 0
+  {0x485, 0, 4}, // LFAHDA_MFC Bus 0
+  {0x485, 0, 8}, // LFAHDA_MFC 8 bytes Bus 0: Kia Ray EV (optech-hkg 2026-11-29, carrot)
 };
 
 const CanMsg HYUNDAI_CAMERA_SCC_TX_MSGS[] = {
@@ -310,9 +319,20 @@ static void hyundai_rx_hook(const CANPacket_t *to_push) {
   }
 }
 
+// optech (optech-hkg 2026-11-29): when openpilot last sent LFAHDA_MFC (cars without SCC: fwd hook)
+uint32_t last_ts_lfahda_from_op = 0;
+
 static bool hyundai_tx_hook(const CANPacket_t *to_send) {
   bool tx = true;
   int addr = GET_ADDR(to_send);
+
+  // optech: the 8-byte LFAHDA_MFC (Kia Ray EV, like carrot) only on a car without SCC
+  if ((addr == 0x485) && (GET_LEN(to_send) == 8U) && !hyundai_non_scc) {
+    tx = false;
+  }
+  if ((addr == 0x485) && tx) {
+    last_ts_lfahda_from_op = microsecond_timer_get();
+  }
 
   // FCA11: Block any potential actuation
   if (addr == 0x38D) {
@@ -419,6 +439,16 @@ static int hyundai_fwd_hook(int bus_num, int addr) {
     bus_fwd = 0;
   }
 
+  // optech (optech-hkg 2026-11-29, a Kia Ray EV tester: '차로 유지 보조 시스템을 점검하십시오' on the cluster even
+  // parked): cars without SCC only - the camera's LFAHDA_MFC is held back only while openpilot sends its own (carrot's
+  // rule). Openpilot does not send one on every such car (the Ray's is 8 bytes), and the cluster warns without it.
+  // Every other car keeps the camera's held back always.
+  if ((bus_num == 2) && (addr == 0x485) && hyundai_legacy && hyundai_non_scc) {
+    if ((microsecond_timer_get() - last_ts_lfahda_from_op) >= 200000U) {
+      bus_fwd = 0;
+    }
+  }
+
   return bus_fwd;
 }
 
@@ -454,12 +484,12 @@ static safety_config hyundai_legacy_init(uint16_t param) {
     ret = hyundai_non_scc_no_tcs ? BUILD_SAFETY_CFG(hyundai_non_scc_pedal_no_tcs_rx_checks, HYUNDAI_NON_SCC_PEDAL_TX_MSGS)
                                  : BUILD_SAFETY_CFG(hyundai_non_scc_pedal_rx_checks, HYUNDAI_NON_SCC_PEDAL_TX_MSGS);
   } else if (hyundai_non_scc && hyundai_ev_gas_signal) {
-    ret = hyundai_non_scc_no_tcs ? BUILD_SAFETY_CFG(hyundai_non_scc_ev_no_tcs_rx_checks, HYUNDAI_TX_MSGS)
-                                 : BUILD_SAFETY_CFG(hyundai_non_scc_ev_rx_checks, HYUNDAI_TX_MSGS);
+    ret = hyundai_non_scc_no_tcs ? BUILD_SAFETY_CFG(hyundai_non_scc_ev_no_tcs_rx_checks, HYUNDAI_NON_SCC_TX_MSGS)
+                                 : BUILD_SAFETY_CFG(hyundai_non_scc_ev_rx_checks, HYUNDAI_NON_SCC_TX_MSGS);
   } else if (hyundai_non_scc && hyundai_hybrid_gas_signal) {
-    ret = BUILD_SAFETY_CFG(hyundai_non_scc_hev_rx_checks, HYUNDAI_TX_MSGS);
+    ret = BUILD_SAFETY_CFG(hyundai_non_scc_hev_rx_checks, HYUNDAI_NON_SCC_TX_MSGS);
   } else if (hyundai_non_scc) {
-    ret = BUILD_SAFETY_CFG(hyundai_non_scc_rx_checks, HYUNDAI_TX_MSGS);
+    ret = BUILD_SAFETY_CFG(hyundai_non_scc_rx_checks, HYUNDAI_NON_SCC_TX_MSGS);
   } else {
     ret = BUILD_SAFETY_CFG(hyundai_legacy_rx_checks, HYUNDAI_TX_MSGS);
   }

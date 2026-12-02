@@ -18,6 +18,7 @@ from openpilot.system.version import is_release_branch, get_short_branch
 from openpilot.selfdrive.boardd.boardd import can_list_to_can_capnp
 from openpilot.selfdrive.car.car_helpers import get_car, get_startup_event, get_one_can
 from openpilot.selfdrive.car.hyundai.values import optech_cruise_rule
+from openpilot.selfdrive.car.hyundai import pedal as hkg_pedal
 from openpilot.selfdrive.controls.lib.lateral_planner import CAMERA_OFFSET
 from openpilot.selfdrive.controls.lib.drive_helpers import VCruiseHelper, get_lag_adjusted_curvature
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl, MIN_LATERAL_CONTROL_SPEED
@@ -167,6 +168,15 @@ class Controls:
     if self.cruise_rule:
       self._dp_alka = False
       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.ALKA
+
+    # Kia Ray EV comma pedal, carrot's rules (optech-hkg 2026-11-30, pedal.py): on top of the cruise button rule, speed
+    # control is off (steering stays) while the stock cruise control is on, outside i-pedal mode and after the
+    # accelerator is let go below 30 km/h; 오토인게이지 (Ray menu) turns steering on by itself 2 s after D at the start
+    self.ray_pedal = self.CP.carName == "hyundai" and hkg_pedal.is_ray_pedal(self.CP)
+    self.ray_auto_engage = self.ray_pedal and self.params.get_bool(hkg_pedal.AUTO_ENGAGE_PARAM)
+    self.ray_auto_engage_frames = 0
+    self.ray_auto_engaged = False  # the last engage came from 오토인게이지 (steering only)
+    self.ray_gas_prev = False
 
     if self._dp_alka:
       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.ALKA
@@ -676,11 +686,14 @@ class Controls:
 
     # DISABLED
     elif self.state == State.disabled:
-      if self.events.contains(ET.ENABLE):
+      auto_engage = self.ray_auto_engage_step(CS)
+      if self.events.contains(ET.ENABLE) or auto_engage:
         if self.events.contains(ET.NO_ENTRY):
           self.current_alert_types.append(ET.NO_ENTRY)
 
         else:
+          self.ray_auto_engaged = auto_engage and not self.events.contains(ET.ENABLE)
+          self.ray_auto_engage = False  # once per drive, and not after the driver's own SET / RES (carrot)
           if self.events.contains(ET.PRE_ENABLE):
             self.state = State.preEnabled
           elif self.events.contains(ET.OVERRIDE_LATERAL) or self.events.contains(ET.OVERRIDE_LONGITUDINAL):
@@ -701,22 +714,41 @@ class Controls:
     """optech-hkg cruise button rule, openpilot long (values.optech_cruise_rule): a short CANCEL or the brake pauses
     speed control and openpilot keeps steering (the panda also stops speed control there: CANCEL, brake). The release
     of SET brings it back at the current speed, of RES at the set speed from before the pause (the panda allows speed
-    control again on that same release). Each time openpilot comes on, speed control is on."""
+    control again on that same release). Each time openpilot comes on, speed control is on.
+    Kia Ray EV comma pedal (ray_long_block): also paused, and SET / RES can not bring it back, while the stock cruise
+    control is on or outside i-pedal mode; paused when the accelerator is let go below 30 km/h; 오토인게이지 and an
+    engage with the stock cruise control on start paused (steering only)."""
+    gas_prev = self.ray_gas_prev
+    self.ray_gas_prev = CS.gasPressed
     if not (self.cruise_rule and self.CP.openpilotLongitudinalControl) or not self.enabled or not was_enabled:
       self.long_paused = False
+      if self.ray_pedal and self.enabled and not was_enabled:
+        why = "auto engage" if self.ray_auto_engaged else self.ray_long_block(CS)
+        if why:
+          self.long_paused = True
+          cloudlog.info(f"optech cruise: Ray engaged steering only ({why})")
       return
 
     if not self.long_paused:
       cancel = any(be.type == ButtonType.cancel and be.pressed for be in CS.buttonEvents)
       brake = (CS.brakePressed and (not self.CS_prev.brakePressed or not CS.standstill)) or \
               (CS.regenBraking and (not self.CS_prev.regenBraking or not CS.standstill))
-      if cancel or brake:
+      ray_why = ""
+      if self.ray_pedal:
+        ray_why = self.ray_long_block(CS)
+        if not ray_why and hkg_pedal.gas_release_cancels(gas_prev, CS.gasPressed, True, (CS.vEgoCluster or CS.vEgo) * 3.6):
+          ray_why = "accelerator let go below 30 km/h"
+      if cancel or brake or ray_why:
         self.long_paused = True
-        cloudlog.info(f"optech cruise: speed control paused ({'CANCEL' if cancel else 'brake'}), steering stays")
+        cloudlog.info(f"optech cruise: speed control paused ({'CANCEL' if cancel else 'brake' if brake else ray_why}), "
+                      "steering stays")
       return
 
     released = [be.type for be in CS.buttonEvents
                 if be.type in (ButtonType.accelCruise, ButtonType.decelCruise) and not be.pressed]
+    if released and self.ray_pedal and self.ray_long_block(CS):
+      cloudlog.info(f"optech cruise: Ray SET / RES ignored ({self.ray_long_block(CS)}), steering only")
+      return
     if released and not CS.brakePressed:
       if self.events.contains(ET.NO_ENTRY):
         self.current_alert_types.append(ET.NO_ENTRY)
@@ -726,6 +758,28 @@ class Controls:
         self.current_alert_types.append(ET.ENABLE)  # engage sound (buttonEnable on this release)
         cloudlog.info(f"optech cruise: {'RES' if released[0] == ButtonType.accelCruise else 'SET'} -> speed control on "
                       f"at {self.v_cruise_helper.v_cruise_kph:.0f} km/h")
+
+  def ray_long_block(self, CS):
+    """Kia Ray EV comma pedal (carrot, optech-hkg 2026-11-30): why openpilot may not do the speed now ('' = it may).
+    The stock cruise control on keeps the speed itself; outside i-pedal mode (regen 3/2/1/0) a lift-off barely slows
+    the car, so speed control overshot and surged."""
+    if not self.ray_pedal:
+      return ""
+    if CS.cruiseState.enabled:
+      return "stock cruise control on"
+    if not getattr(self.CI.CS, "ray_ipedal", True):
+      return "not in i-pedal mode"
+    return ""
+
+  def ray_auto_engage_step(self, CS):
+    """Kia Ray EV comma pedal 오토인게이지 (RayAutoEngage, carrot AutoEngage 2): True once the car has been in D with
+    nothing blocking an engage for 2 s at the start (steering only, update_long_pause). Off after the first engage."""
+    if not self.ray_auto_engage:
+      return False
+    if CS.gearShifter != car.CarState.GearShifter.drive or self.events.contains(ET.NO_ENTRY):
+      return False
+    self.ray_auto_engage_frames += 1
+    return self.ray_auto_engage_frames >= hkg_pedal.AUTO_ENGAGE_FRAMES
 
   def read_optech_steer_params(self):
     def num(key, default):

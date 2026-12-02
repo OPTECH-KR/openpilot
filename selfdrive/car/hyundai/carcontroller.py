@@ -73,6 +73,10 @@ class CarController:
     self.pedal_gas_last = 0.
     self.pedal_max = hkg_pedal.max_cap(CP) if self.pedal else 0.
     self.pedal_cancel_frame = 0
+    # Kia Ray EV (optech-hkg 2026-11-29): own 8-byte LFAHDA_MFC and the LKA icon in LKAS11, like carrot
+    self.lfa_8byte = bool(CP.flags & HyundaiFlags.SEND_LFA_8BYTE)
+    # Kia Ray EV with the comma pedal: carrot's rules (pedal.is_ray_pedal; optech-hkg 2026-11-30)
+    self.ray_pedal = hkg_pedal.is_ray_pedal(CP)
     self.cruise_on_prev = False
     self.sync_target = 0  # set speed to reach, in the cluster unit; 0 = nothing to do
     self.sync_start_frame = 0
@@ -185,25 +189,31 @@ class CarController:
                                                 torque_fault, CS.lkas11, sys_warning, sys_state, CC.enabled,
                                                 hud_control.leftLaneVisible, hud_control.rightLaneVisible,
                                                 left_lane_warning, right_lane_warning, ldws_car=self.ldws_car,
-                                                stock_display=stock_display))
+                                                stock_display=stock_display,
+                                                lka_icon=(2 if CC.enabled else 1) if self.lfa_8byte else None))
 
       if not self.CP.openpilotLongitudinalControl:
         buttons = self.create_button_messages(CC, CS, use_clu11=True)
         sync = self.set_speed_sync(CC, CS) if not self.non_scc else []  # optech: SCC cars only
         can_sends.extend(buttons if (buttons or CC.cruiseControl.cancel or CC.cruiseControl.resume) else sync)
 
-      # optech: comma pedal (cars without SCC): the car's own cruise control is cancelled while openpilot is engaged,
-      # and openpilot's accel becomes the accelerator (StarPilot Ray EV pedal model, 25 Hz)
+      # optech: comma pedal (cars without SCC): openpilot's accel becomes the accelerator (StarPilot Ray EV pedal model,
+      # 25 Hz). Porter II EV: the car's own cruise control is cancelled while openpilot is engaged. Kia Ray EV (carrot,
+      # optech-hkg 2026-11-30): never cancelled - while it is ready / on it has the speed and the pedal rests (carrot
+      # pedal_active: not pedal_interceptor_cruise_blocked), and the pedal works only in i-pedal mode
       if self.pedal:
-        if CC.enabled and CS.out.cruiseState.enabled and (self.frame - self.pedal_cancel_frame) * DT_CTRL > 0.04:
+        if not self.ray_pedal and CC.enabled and CS.out.cruiseState.enabled and \
+           (self.frame - self.pedal_cancel_frame) * DT_CTRL > 0.04:
           can_sends.append(hyundaican.create_clu11(self.packer, self.frame, CS.clu11, Buttons.CANCEL, self.CP.carFingerprint))
           self.pedal_cancel_frame = self.frame
         if self.frame % 4 == 0:
           ready = CS.pedal_valid and CS.pedal_state == 0
           active = CC.longActive and ready and not CC.cruiseControl.override and not CS.out.gasPressed and \
                    not CS.out.brakePressed
+          if self.ray_pedal:
+            active = active and not CS.pedal_cruise_blocked and CS.ray_ipedal
           if active:
-            target = hkg_pedal.pedal_target(accel, CS.out.vEgo, hud_control.setSpeed, self.pedal_max)
+            target = hkg_pedal.pedal_target(accel, CS.out.vEgo, hud_control.setSpeed, self.pedal_max, ray=self.ray_pedal)
             self.pedal_gas_last = hkg_pedal.next_command(target, self.pedal_gas_last)
           else:
             self.pedal_gas_last = 0.
@@ -228,6 +238,8 @@ class CarController:
       # 20 Hz LFA MFA message
       if self.frame % 5 == 0 and self.CP.flags & HyundaiFlags.SEND_LFA.value:
         can_sends.append(hyundaican.create_lfahda_mfc(self.packer, CC.enabled))
+      elif self.frame % 5 == 0 and self.lfa_8byte:
+        can_sends.append(hyundaican.create_lfahda_mfc_8byte(CC.latActive))
 
       # 5 Hz ACC options
       if self.frame % 20 == 0 and self.CP.openpilotLongitudinalControl and not self.non_scc:

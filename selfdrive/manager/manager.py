@@ -178,8 +178,10 @@ def manager_init() -> None:
     # optech: Ray EV / Porter II EV (no SCC) comma pedal, under 차종 선택 when that car is chosen (optech-hkg)
     ("RayPedal", "0"),
     ("RayPedalMax", "70"),
-    ("RayPedalStrong", "0"),
-    ("RayPedalKi", "50"),
+    ("RayPedalStrong", "0"),       # (no longer read: the Ray always uses carrot's pedal scaling)
+    ("RayPedalKi", "50"),          # (no longer read: RayPedalKiV)
+    ("RayPedalKiV", "0"),          # speed error integral gain x0.001 with the pedal (carrot LongTuningKiV default 0)
+    ("RayAutoEngage", "0"),        # carrot 오토인게이지 with the Ray pedal: steering on by itself at the start
     ("PorterPedal", "0"),
     ("PorterPedalMax", "40"),
   ]

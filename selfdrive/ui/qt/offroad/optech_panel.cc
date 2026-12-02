@@ -535,8 +535,18 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     "크루즈 메인 버튼을 켜 두고 SET 또는 RES 버튼으로 켭니다. "
     "브레이크 장치가 없어 감속은 회생제동만큼만 되고, 앞차 뒤에서 멈추거나 정차를 유지할 수 없습니다. "
     "페달 장치가 인식되지 않으면 켜 두어도 조향만 합니다. 재부팅해야 적용됩니다.";
+  // Kia Ray EV (optech-hkg 2026-11-30 "everything like carrot", here 2026-12-02): selfdrive/car/hyundai/pedal.py
+  const QString ray_pedal =
+    "comma 페달 장치를 단 경우에만 켜세요. 켜면 순정 크루즈를 켜지 않고 SET(-)/RES(+)로 openpilot이 가속페달로 가감속을 맡습니다(당근파일럿 방식). "
+    "순정 크루즈가 준비되거나 켜져 있으면 순정 크루즈가 속도를 맡고 openpilot은 조향만 합니다. "
+    "속도 제어(페달)는 아이페달 모드에서만 작동합니다. 회생 3·2·1·0단에서는 조향만 하고 SET/RES를 눌러도 켜지지 않으며, "
+    "달리다가 아이페달을 끄면 속도 제어가 꺼집니다(조향은 유지). "
+    "시속 30km 아래에서 가속페달을 밟았다 떼면 속도 제어가 꺼지고 조향은 유지됩니다(SET/RES로 다시 켜기, 당근파일럿과 같음). "
+    "브레이크를 밟거나 CANCEL을 짧게 누르면 속도 제어만 꺼지고, CANCEL을 길게 누르면 모두 꺼집니다. "
+    "브레이크 장치가 없어 감속은 회생제동만큼만 되고, 앞차 뒤에서 멈추거나 정차를 유지할 수 없습니다. "
+    "페달 장치가 인식되지 않으면 켜 두어도 조향만 합니다. 재부팅해야 적용됩니다.";
   auto pedal_car_page = [=](QList<QWidget *> &items, const QString &title, const QString &prefix, int cap_default,
-                            const QString &note) {
+                            const QString &note, const QString &pedal_desc) {
     QLabel *sec = optech_section(title + " 설정");
     start->addItem(sec);
     items.append(sec);
@@ -546,23 +556,27 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     QLabel *psec = optech_section("페달 (comma 페달 장치)");
     start->addItem(psec);
     items.append(psec);
-    items.append(toggle(start, prefix + "Pedal", "페달 사용", non_scc_pedal));
+    items.append(toggle(start, prefix + "Pedal", "페달 사용", pedal_desc));
     items.append(value(start, prefix + "PedalMax", "페달 최대 밟는 양",
       QString("openpilot이 가속페달을 최대 몇 %까지 밟을지 정합니다. 처음에는 낮게 시작해 보세요. 10~70%, 기본 %1%. ").arg(cap_default) + note,
       10, 70, 5, [](int v) { return QString("%1%").arg(v); }));
   };
   pedal_car_page(ray_items, "레이 EV", "Ray", 70,
-    "페달 보정값은 스타파일럿이 실제 레이 EV로 맞춘 값을 씁니다(당근파일럿도 같은 값). 아래 '페달 세게'와 '속도 오차 보정'은 당근파일럿 방식입니다.");
-  ray_items.append(toggle(start, "RayPedalStrong", "페달 세게 (당근)",
-    "같은 명령에 페달을 약 2배 더 밟습니다. 당근파일럿에서 2024년식 레이 EV 차주가 '가속이 약하다'고 해서 바꾼 값입니다. "
-    "당근파일럿의 주행 기록 분석에서는 이 설정으로 감속해야 할 때 오히려 가속한 경우가 있었으니, 가속이 정말 약할 때만 켜고 처음에는 조심해서 확인하세요. "
-    "기본은 꺼짐(스타파일럿 값). 재부팅해야 적용됩니다."));
-  ray_items.append(value(start, "RayPedalKi", "속도 오차 보정 (Ki)",
-    "설정 속도와 실제 속도가 계속 어긋날 때(오르막에서 처지거나 내리막에서 빨라질 때) 조금씩 페달을 더하거나 빼서 맞춥니다(당근파일럿 방식). "
-    "값 ×0.001이 Ki입니다. 0이면 끔, 기본 50(당근파일럿 레이 추천값). 너무 크면 속도가 출렁입니다. 재부팅해야 적용됩니다.",
+    "페달은 당근파일럿과 똑같이 동작합니다: 같은 페달 보정값·페달 단위·속도 제어 값(반응 지연 0.2초)을 쓰고, 순정 크루즈를 취소하지 않습니다.",
+    ray_pedal);
+  // 2026-12-02 (optech-hkg 2026-11-30): carrot's only Ray pedal scaling (the old '페달 세게' switch is gone), its Ki
+  // (default 0, new key RayPedalKiV) and its 오토인게이지
+  ray_items.append(toggle(start, "RayAutoEngage", "오토인게이지 (당근)",
+    "시동 걸고 D에 두면 2초 뒤 조향이 저절로 켜집니다. 속도 제어(페달)는 크루즈 SET(-)이나 RES(+)를 누르면 켜집니다(당근파일럿 오토인게이지 2와 같음). "
+    "페달을 쓰는 동안 순정 크루즈는 꺼 두세요. 크루즈 메인 버튼을 누르면 openpilot이 꺼지고 순정 크루즈가 준비되며, 이때 SET을 누르면 순정 크루즈가 속도를, openpilot은 조향만 맡습니다. "
+    "기본은 꺼짐. 재부팅해야 적용됩니다."));
+  ray_items.append(value(start, "RayPedalKiV", "속도 오차 보정 (Ki)",
+    "설정 속도와 실제 속도가 계속 어긋날 때(오르막에서 처지거나 내리막에서 빨라질 때) 조금씩 페달을 더하거나 빼서 맞춥니다. "
+    "값 ×0.001이 Ki입니다. 기본 0(당근파일럿 기본값, 끔). 너무 크면 속도가 출렁입니다. 재부팅해야 적용됩니다.",
     0, 200, 10, [](int v) { return QString::number(v); }));
   pedal_car_page(porter_items, "포터 II EV", "Porter", 40,
-    "포터는 아직 실제 차로 맞춘 페달 보정값이 없어 레이 EV 값을 임시로 씁니다. 안전한 곳에서 낮은 상한으로 먼저 확인하고, 필요하면 보정값을 맞춰야 합니다.");
+    "포터는 아직 실제 차로 맞춘 페달 보정값이 없어 레이 EV 값을 임시로 씁니다. 안전한 곳에서 낮은 상한으로 먼저 확인하고, 필요하면 보정값을 맞춰야 합니다.",
+    non_scc_pedal);
 
   // ======== 주행 (same order as optech-hkg: 사용 방식 at the top, then the sections) ========
   // '사용 방식' like optech-hkg (title = current choice, button 선택). Here it is dragonpilot's ALKA (dp_alka):
