@@ -111,7 +111,7 @@ def manager_init() -> None:
     ("OpkrPrebuiltOn", "1"),
     ("OpkrHotspotOnBoot", "0"),
     ("OPKRTimeZone", "Asia/Seoul"),    
-    ("AutoCurveSpeedCtrlUse", "1"),
+    ("AutoCurveSpeedCtrlUse", "2"),  # 당근 방식, as the menu text says (2026-12-02, same as optech-hkg a7901e372)
     ("CarrotTurnAccel", "0"),
     ("CarrotRadar", "0"),
     ("CarrotCutInPredecel", "0"),
@@ -125,7 +125,7 @@ def manager_init() -> None:
     ("AutoTurnControlSpeedTurn", "20"),
     ("AutoTurnControlTurnEnd", "3"),
     ("AutoLaneChangeSpeed", "30"),
-    ("AutoNaviSpeedCtrl", "1"),
+    ("AutoNaviSpeedCtrl", "0"),  # 카메라 감속 off on a new install (2026-12-02, same as optech-hkg)
     ("AutoNaviSpeedCtrlMode", "0"),
     ("AutoNaviSpeedCtrlStart", "22"),
     ("AutoNaviSpeedCtrlEnd", "6"),
@@ -222,7 +222,7 @@ def manager_init() -> None:
     ("PathCostApply", "100"),
     ("HapticFeedbackWhenSpeedCamera", "0"),       
     ("MaxAngleFrames", "89"),       
-    ("SoftHoldMode", "1"),       
+    ("SoftHoldMode", "0"),  # 사용 안 함, as the menu text says (2026-12-02, same as optech-hkg)
     ("ApplyModelDistOrder", "30"),       
     ("TrafficStopAdjustRatio", "90"),       
     ("SteeringRateCost", "700"),       
