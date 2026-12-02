@@ -282,6 +282,7 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "OptechAutoE2E", PERSISTENT },
     { "OptechShowRecordBtn", PERSISTENT },
     { "OptechShowGpsSpeed", PERSISTENT },
+    { "OptechShowGapBox", PERSISTENT },
     { "OpkrBattLess", PERSISTENT },
     { "OptechStockNavi", PERSISTENT },
     { "OptechGitPullOnBoot", PERSISTENT },

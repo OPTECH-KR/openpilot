@@ -48,6 +48,13 @@ FAN_JUMP_RPM = 800  # .246 (C2, uno): 31 % ~ 1820 rpm, so the panda's own 50 % f
 FAN_EVENT_S = 10.  # at most one fan event this often
 
 
+def fan_percent(ds):
+  """fan % thermald asks for. EON (white / grey panda, EonFanController) gives the raw fan level 0 / 16384 / 32768 /
+  65535 instead of a % (K7 HEV tester 2026-12-02: 'fan up 0% -> 16384%') -> 0 / 25 / 50 / 100 %"""
+  v = int(ds.fanSpeedPercentDesired)
+  return round(v * 100 / 65535) if v > 100 else v
+
+
 def device_max_temp(ds):
   """the hottest of CPU / memory / GPU (°C): what thermald's fan controller follows (before its filter)"""
   temps = list(ds.cpuTempC) + list(ds.gpuTempC) + [ds.memoryTempC]
@@ -158,7 +165,7 @@ class DriveLog:
     ds, per = self.last.get("deviceState"), self.last.get("peripheralState")
     if ds is None or per is None:
       return
-    pct, rpm = int(ds.fanSpeedPercentDesired), int(per.fanSpeedRpm)
+    pct, rpm = fan_percent(ds), int(per.fanSpeedRpm)
     self.fan_hist = [h for h in self.fan_hist if now - h[0] <= FAN_JUMP_S] + [(now, pct, rpm)]
     lo_pct = min(h[1] for h in self.fan_hist)
     lo_rpm = min(h[2] for h in self.fan_hist)
@@ -402,7 +409,7 @@ class DriveLog:
     # where leadOne came from: R = a radar point (camera-matched or the low-speed rule), V = camera only (added 2026-11-24)
     parts.append(("R" if rs.leadOne.radar else "V") if rs is not None and rs.leadOne.status else "-")
     per = self.last.get("peripheralState")
-    parts.append((f"{ds.fanSpeedPercentDesired:3d}" if ds is not None else "  -") + " "
+    parts.append((f"{fan_percent(ds):3d}" if ds is not None else "  -") + " "
                  + (f"{per.fanSpeedRpm:5d}" if per is not None else "    -") + " "
                  + (f"{device_max_temp(ds):4.0f}" if ds is not None else "   -"))
     self.out.write(" | ".join(parts) + "\n")

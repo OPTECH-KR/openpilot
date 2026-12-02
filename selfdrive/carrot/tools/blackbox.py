@@ -21,7 +21,7 @@ import re
 import time
 
 import cereal.messaging as messaging
-from selfdrive.carrot.tools.drivelog import device_max_temp
+from selfdrive.carrot.tools.drivelog import device_max_temp, fan_percent
 
 LOG_DIR = "/data/drivelog"
 SUFFIX = ".bb.gz"
@@ -403,7 +403,7 @@ class BlackBox:
     if ds is not None:
       cpu = sum(ds.cpuUsagePercent) // len(ds.cpuUsagePercent) if len(ds.cpuUsagePercent) else 0
       out += [str(cpu), f(max(ds.cpuTempC), 0) if len(ds.cpuTempC) else ""]
-      out += [str(ds.fanSpeedPercentDesired)]
+      out += [str(fan_percent(ds))]
     else:
       out += blanks(3)
     per = L.get("peripheralState")

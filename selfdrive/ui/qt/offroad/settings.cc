@@ -302,6 +302,22 @@ static bool optech_poweroff_ok(const UIState &s) {
          (*s.sm)["carState"].getCarState().getGearShifter() == cereal::CarState::GearShifter::PARK;
 }
 
+// K7 HEV tester 2026-12-02 ('c2가 차에 연결되어 있을때도 재부팅 버튼이 활성화 되어 있었으면, 운행중 재부팅이 필요할때도
+// 있어요'): with stock SCC openpilot steers - is engaged - the whole drive, so '재부팅 하려면 해제하세요' blocked the reboot
+// until the cruise main switch was turned off. While engaged it is now allowed when the driver holds the car: stopped
+// with the brake pressed, or in P. (A reboot drops openpilot for about a minute and the panda stops passing the camera's
+// messages on: the car must not depend on openpilot then.) Moving and engaged: still blocked.
+static bool optech_reboot_held(const UIState &s) {
+  if (s.sm->rcv_frame("carState") <= s.scene.started_frame) return false;
+  const auto cs = (*s.sm)["carState"].getCarState();
+  if (cs.getGearShifter() == cereal::CarState::GearShifter::PARK) return true;
+  return cs.getVEgo() < 0.3 && cs.getBrakePressed();
+}
+
+static bool optech_reboot_ok(const UIState &s) {
+  return !s.engaged() || optech_reboot_held(s);
+}
+
 DevicePanel::DevicePanel(SettingsWindow *parent) : ListWidget(parent) {
   setSpacing(50);
   addItem(new LabelControl(tr("동글 ID"), getDongleId().value_or(tr("N/A"))));
@@ -469,15 +485,20 @@ void DevicePanel::updateCalibDescription() {
 }
 
 void DevicePanel::reboot() {
-  if (!uiState()->engaged()) {
-    if (ConfirmationDialog::confirm(tr("Are you sure you want to reboot?"), tr("Reboot"), this)) {
-      // Check engaged again in case it changed while the dialog was open
-      if (!uiState()->engaged()) {
+  if (optech_reboot_ok(*uiState())) {
+    const QString msg = uiState()->engaged()
+      ? QString("약 1분 동안 조향이 꺼지고 계기판에 경고가 뜰 수 있어요. 재부팅할까요?")
+      : tr("Are you sure you want to reboot?");
+    if (ConfirmationDialog::confirm(msg, tr("Reboot"), this)) {
+      // Check again in case it changed while the dialog was open
+      if (optech_reboot_ok(*uiState())) {
         Params().putBool("DoReboot", true);
+      } else {
+        ConfirmationDialog::alert("차가 움직여서 재부팅하지 않았어요. 정차한 뒤 브레이크를 밟은 채로 다시 눌러 주세요.", this);
       }
     }
   } else {
-    ConfirmationDialog::alert(tr("Disengage to Reboot"), this);
+    ConfirmationDialog::alert("주행 중에는 재부팅할 수 없어요. 차를 세우고 브레이크를 밟은 채로(또는 P 기어에서) 누르세요.", this);
   }
 }
 
@@ -1347,6 +1368,9 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   dispToggles->addItem(new ParamControl("ShowTpms", "타이어 공기압", "켜 두면(초록색) 주행 화면 오른쪽 맨 아래 칸에 네 바퀴의 타이어 공기압(psi)을 보여 줍니다. 위 줄이 앞바퀴(왼쪽·오른쪽), 아래 줄이 뒷바퀴입니다.", SHELL_ICON, this));
   dispToggles->addItem(new ParamControl("ShowGpsInfo", "GPS 상태", "켜 두면(초록색) 주행 화면 왼쪽 위(배터리 칸 옆)에 'GPS'와 신호 세기(막대 4칸)를 보여 줍니다. 초록: 잡힘, 빨강: 안 잡힘(막대도 모두 꺼짐). GPS는 시동이 켜져 있을 때만 동작합니다.", SHELL_ICON, this));
   dispToggles->addItem(new ParamControl("ShowDeviceState", "기기 상태", "켜 두면(초록색) 주행 화면 오른쪽 가운데 칸에 기기의 CPU 온도와 CPU 사용률을 보여 줍니다. 80°C를 넘거나 사용률이 90%를 넘으면 빨갛게 깜빡입니다.", SHELL_ICON, this));
+  dispToggles->addItem(new ParamControl("OptechShowGapBox", "차간 거리 표시",
+    "켜 두면(초록색) 주행 화면 오른쪽 아래 기어 칸 위에 차간 거리 단계(막대 4칸)를 보여 줍니다. "
+    "차의 계기판이나 HUD에 차간 거리가 이미 나오면 꺼도 됩니다. 끄면 기어만 보입니다.", SHELL_ICON, this));
   dispToggles->addItem(new ParamControl("ShowBlindSpot", "후측방(BSD) 경고", "켜 두면(초록색) 옆 차로 뒤쪽에 차가 있을 때 도로 양옆(앞차 정보 옆)에 노란 차량 표시가 뜹니다. 그쪽으로 방향지시등을 켜면 그 표시가 깜빡입니다. 시속 30km 이상에서만 보이고, 차에 후측방 감지(BSD)가 있어야 합니다.", SHELL_ICON, this));
   // ShowRadarInfo '레이더 물체 표시' (paint.cc ui_draw_radar_info): 0 off, 1 moving objects + speed,
   // 2 also how far to the side, 3 also stopped objects (amber "정지")
