@@ -392,10 +392,13 @@ class BlackBox:
     if r is not None:
       out += [str(r.active), str(r.naviSource), str(r.roadLimitSpeed), str(r.xSpdLimit), str(r.xSpdDist),
               str(r.xTurnInfo), str(r.xDistToTurn), b(r.isHighway)]
-      road = r.xRoadName
-      if road != self.prev_road:
+      # optech 2026-12-02 (Santa Fe TM tester record): road_speed_limiter adds its debug values after a ':' (":T-51/9999"
+      # with a distance counting down), so the name changed 3 times a second and filled the record with road events
+      # (3175 in 15 min). Only the part before the ':' (as paint.cc shows it); a new event when it or the limit changes
+      road = r.xRoadName.split(':', 1)[0].rstrip()
+      if (road, r.roadLimitSpeed) != self.prev_road:
         self.event({"ev": "road", "name": road, "limit": r.roadLimitSpeed})
-        self.prev_road = road
+        self.prev_road = (road, r.roadLimitSpeed)
     else:
       out += blanks(8)
 
