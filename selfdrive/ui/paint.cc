@@ -1105,6 +1105,10 @@ static bool optech_has_battery() {
     return has == 1;
 }
 
+// below this (m/s, 9 km/h) the speed camera sign stays on the screen when its data goes away (see drawOptechHud);
+// speedcam_db.py drops the camera below 2.0 m/s (GPS speed)
+static const float OPTECH_CAM_HOLD_MS = 2.5f;
+
 static void drawOptechHud(const UIState* s) {
     SubMaster& sm = *(s->sm);
     const UIScene& scene = s->scene;
@@ -1154,7 +1158,39 @@ static void drawOptechHud(const UIState* s) {
         }
     }
     // (the CAN car's own navigation HDA Navi_HU is not used any more: user 2026-11-27, interface.py)
-    const bool bump = limit_speed > 0 && (vbump || xSignType == 124 || camType == 22);
+    bool bump = limit_speed > 0 && (vbump || xSignType == 124 || camType == 22);
+    // K7 HEV tester 2026-12-02 ('과속경고가 정지 상태에서는 꺼져요, 과속구간 통과시까지 안 꺼지면 좋겠어요'): the built-in
+    // camera DB (carrot/speedcam_db.py) forgets the camera below 7.2 km/h (GPS heading unreliable), so the sign went out
+    // at every red light 20-80 m before a camera (drive 12-02: 50 km/h camera 81 m ahead, gone at 2.5 km/h 08:06:37,
+    // back at 08:08:38 after 2 min standing). Screen only - planners and cruise buttons see the same data as before:
+    // slower than OPTECH_CAM_HOLD_MS the last sign stays, its distance counted down with the car's own speed, until the
+    // car is moving again (the live data takes over then) or the camera is 15 m behind (passed, like speedcam_db).
+    {
+        static int held_limit = 0, held_dist0 = 0;
+        static float held_dist = 0.f;
+        static bool held_section = false, held_school = false, held_vbump = false, held_bump = false;
+        static double held_t = 0.;
+        const double now = seconds_since_boot();
+        const double dt = now - held_t;
+        held_t = now;
+        const float v = std::max(0.f, car_state.getVEgo());
+        if (dt > 2.0) held_limit = 0;  // first frame of a drive (this HUD is not drawn offroad): nothing from the last one
+        if (limit_speed > 0) {
+            held_limit = limit_speed; held_dist0 = left_dist; held_dist = left_dist;
+            held_section = section; held_school = school; held_vbump = vbump; held_bump = bump;
+        } else if (held_limit > 0 && v < OPTECH_CAM_HOLD_MS) {
+            held_dist -= v * dt;
+            if (held_dist0 > 0 && held_dist < -15.f) {
+                held_limit = 0;
+            } else {
+                limit_speed = held_limit;
+                left_dist = held_dist0 > 0 ? std::max(1, (int)held_dist) : 0;
+                section = held_section; school = held_school; vbump = held_vbump; bump = held_bump;
+            }
+        } else {
+            held_limit = 0;
+        }
+    }
     const int cam_limit = (limit_speed > 0 && !bump) ? limit_speed : 0;
     int road_limit = (roadLimitSpeed > 0 && roadLimitSpeed < 200) ? roadLimitSpeed : 0;
     // the CAN FD stock navigation's road limit when no phone navigation is linked (carrot uses it the same way)
@@ -1654,16 +1690,19 @@ static void drawOptechHud(const UIState* s) {
         // following distance + gear (testers 2026-11-27 had the steps taken out; the user put them back the same
         // evening: "차간거리도 다시 넣어줘", as spst keeps them): a 230 high box, white label, four outlined steps (lit
         // ones bright green), the big gear tile under them (D green, R red, N amber, P grey)
+        // K7 HEV tester 2026-12-02 ('차간거리는 HUD에 표시가 되어서 on/off 버튼이 있으면'): 화면 '차간 거리 표시'
+        // (OptechShowGapBox, default on) off leaves only the gear tile, in a shorter box
         {
             top += prev_h + gap;
-            const float gh = 230;
+            const bool gap_on = s->show_gap_box;
+            const float gh = gap_on ? 230 : 150;
             carrot_round_box(s, rx, top, colw, gh, nvgRGBA(0, 0, 0, 140), COLOR_WHITE, 14, 3);
             // stock SCC: the car's own gap setting (SCC11 TauGapSet); openpilot long: openpilot's gap
             const int cgap = car_params.getOpenpilotLongitudinalControl() ? (int)controls_state.getLongCruiseGap()
                                                                           : (int)car_state.getCruiseGap();
-            optech_text_vc(s, rcx, top + 28, "차간 거리", 34, COLOR_WHITE, NVG_ALIGN_CENTER);
+            if (gap_on) optech_text_vc(s, rcx, top + 28, "차간 거리", 34, COLOR_WHITE, NVG_ALIGN_CENTER);
             const float gl = rx + 14, gr = rx + colw - 14, sgap = 6, segw = (gr - gl - 3 * sgap) / 4, segh = 30, segy = top + 54;
-            for (int i = 0; i < 4; i++) {
+            for (int i = 0; gap_on && i < 4; i++) {
                 nvgBeginPath(s->vg);
                 nvgRoundedRect(s->vg, gl + i * (segw + sgap), segy, segw, segh, 6);
                 nvgFillColor(s->vg, i < cgap ? nvgRGBA(120, 220, 60, 255) : nvgRGBA(255, 255, 255, 30));
@@ -1678,7 +1717,7 @@ static void drawOptechHud(const UIState* s) {
                 gear == cereal::CarState::GearShifter::LOW || gear == cereal::CarState::GearShifter::ECO) gfill = nvgRGBA(40, 150, 20, 255);
             else if (gear == cereal::CarState::GearShifter::REVERSE) gfill = nvgRGBA(226, 60, 60, 255);
             else if (gear == cereal::CarState::GearShifter::NEUTRAL) gfill = nvgRGBA(220, 140, 20, 255);
-            const float ts = 120, tcy = top + 100 + ts / 2;
+            const float ts = 120, tcy = gap_on ? top + 100 + ts / 2 : top + gh / 2;
             carrot_round_box(s, rcx - ts / 2, tcy - ts / 2, ts, ts, gfill, COLOR_WHITE, 16, 4);
             optech_text_vc(s, rcx, tcy, carrot_gear_text(gear), 96, COLOR_WHITE, NVG_ALIGN_CENTER);
         }
