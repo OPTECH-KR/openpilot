@@ -424,14 +424,16 @@ std::map<std::string, std::string> Params::readAll() {
 void Params::clearAll(ParamKeyType key_type) {
   FileLock file_lock(params_path + "/.lock");
 
-  // 1) delete params of key_type
-  // 2) delete files that are not defined in the keys.
+  // delete params of key_type.
+  // optech 2026-12-03: files of keys this build does not know are KEPT (comma 0.9.5 deleted them at every manager start,
+  // so switching optech-hkg -> optech-spst with '저장소 · 브랜치' wiped about 320 hkg / OPKR settings and going back to
+  // hkg started from defaults). optech-hkg keeps unknown keys too. The write temp files are in params_path, not here.
   if (DIR *d = opendir(getParamPath().c_str())) {
     struct dirent *de = NULL;
     while ((de = readdir(d))) {
       if (de->d_type != DT_DIR) {
         auto it = keys.find(de->d_name);
-        if (it == keys.end() || (it->second & key_type)) {
+        if (it != keys.end() && (it->second & key_type)) {
           unlink(getParamPath(de->d_name).c_str());
         }
       }
