@@ -1102,8 +1102,10 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
          "차가 정한 최저 조향 속도보다 느릴 때도 openpilot이 조향합니다(0 km/h까지).\n"
          "차에 따라 MDPS 개조가 필요할 수 있어요. 재부팅해야 적용됩니다."));
   hkg_items.append(toggle(adv, "OptechHkgCameraScc", "크루즈(SCC)가 카메라 쪽에 있음",
-         "차의 크루즈(SCC) 신호가 레이더가 아니라 카메라 쪽에서 나오는 차입니다. 주행 중 openpilot이 스스로 알아내서 켜 주니 보통은 그대로 두세요.\n"
-         "차를 바꿨는데 켜져 있으면 끄세요. 켜져 있으면 openpilot 가감속은 쓸 수 없고 차의 크루즈가 속도를 맡습니다. 시동을 다시 걸어야 적용됩니다."));
+         "차의 크루즈(SCC) 신호가 레이더 쪽이 아니라 카메라 쪽 선에서 오는 차입니다 (롱컨 배선 개조를 한 차 등). "
+         "주행 중 오픈파일럿이 스스로 알아내서 켜 주니 보통은 그대로 두세요.\n"
+         "이것만 켜져 있으면 차의 크루즈가 속도를 맡습니다. 오픈파일럿이 속도를 맡게 하려면 토글 탭의 '롱컨 (SCC 개조 차량)'을 켜세요.\n"
+         "차를 바꿨는데 켜져 있으면 끄세요. 시동을 다시 걸어야 적용됩니다."));
   QLabel *toyota_section = optech_section("토요타 / 렉서스 전용");
   adv->addItem(toyota_section);
   toyota_items.append(toyota_section);

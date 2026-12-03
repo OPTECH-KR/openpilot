@@ -665,6 +665,14 @@ EVENTS: Dict[int, Dict[str, Union[Alert, AlertCallbackType]]] = {
     ET.NO_ENTRY: NoEntryAlert("시동을 껐다가 다시 걸어 주세요 (SCC 위치 저장됨)"),
   },
 
+  # optech '롱컨' on a car without the SCC harness mod (carstate.check_scc_bus, 2026-12-03; a free old event number)
+  EventName.invalidGiraffeHondaDEPRECATED: {
+    ET.PERMANENT: NormalPermanentAlert("롱컨 개조가 안 된 차예요", "'롱컨'을 껐어요. 시동을 껐다가 다시 걸어 주세요",
+                                       priority=Priority.MID),
+    ET.NO_ENTRY: NoEntryAlert("롱컨 개조가 안 된 차예요 ('롱컨' 꺼짐)"),
+    ET.SOFT_DISABLE: soft_disable_alert("롱컨 개조가 안 된 차예요"),
+  },
+
   # optech 주행 > 신호등 > '초록불 알림' (controlsd + optech_signal.py; a free old event number)
   EventName.ipasOverrideDEPRECATED: {
     # optech-hkg 2026-11-27 night: one line in the auto hold size ("글 너무 커 ... 오토홀드 그정도 사이즈로"); the

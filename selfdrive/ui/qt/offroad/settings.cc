@@ -111,11 +111,34 @@ TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
     {
       "ExperimentalLongitudinalEnabled",
       "openpilot 가감속 제어 (알파)",
-      QString("<b>%1</b><br><br>%2")
-      .arg("주의: 이 차에서는 아직 시험 단계이고, 켜면 차의 자동 긴급 제동(AEB)이 꺼집니다.")
-      .arg("처음에는 차의 순정 크루즈(ACC)가 속도를 맡습니다. 이것을 켜면 openpilot이 가속과 감속을 직접 맡습니다. "
-           "이 차가 지원할 때만 보이고, 시동을 다시 걸면 적용됩니다."),
+      // optech 2026-12-03 (user: easier words): the same as optech-hkg's 공짜롱컨 (no harness mod, the radar off)
+      "<b>롱컨 배선 개조를 하지 않은 차용입니다. 켜면 차의 긴급 제동(AEB)이 꺼집니다.</b><br><br>"
+      "켜면 오픈파일럿이 가속과 감속을 맡습니다. 시동을 걸 때 차의 레이더를 끄고, 오픈파일럿이 그 일을 대신합니다.<br>"
+      "· 앞차는 카메라로 봅니다 ('레이더 트랙 사용'을 켜면 레이더 트랙으로)<br>"
+      "· 이 기능을 지원하는 차에서만 보입니다<br>"
+      "· 롱컨 배선 개조를 한 차는 이것 대신 '롱컨 (SCC 개조 차량)'을 켜세요. 하나를 켜면 다른 하나는 꺼집니다<br>"
+      "시동을 다시 걸면 적용됩니다.",
       "../assets/offroad/icon_speed_limit.png",
+    },
+    {
+      // optech-hkg's '롱컨' (the same param, so it stays when switching branches): SCC 롱컨 개조, the radar stays on
+      "SccConnectedBus2",
+      "롱컨 (SCC 개조 차량)",
+      "<b>SCC 롱컨 배선 개조를 한 차만 켜세요.</b><br><br>"
+      "켜면 오픈파일럿이 가속과 감속을 맡습니다.<br>"
+      "· 차의 레이더는 그대로 켜져 있어서 긴급 제동(AEB)도 그대로 됩니다<br>"
+      "· 앞차는 레이더가 알려 줍니다<br>"
+      "· 개조가 안 된 차에서 켜면 오픈파일럿이 알아채고 스스로 끕니다 (그때는 시동을 다시 걸어 주세요)<br>"
+      "· 'openpilot 가감속 제어 (알파)'와 같이 쓸 수 없습니다. 하나를 켜면 다른 하나는 꺼집니다<br>"
+      "시동을 다시 걸면 적용됩니다.",
+      "../assets/offroad/icon_warning.png",
+    },
+    {
+      // optech-hkg's '레이더 트랙 사용' (the same param): Mando radars asked for their tracks (radar_tracks.py)
+      "EnableRadarTracks",
+      "레이더 트랙 사용",
+      "",  // set in updateToggles (with what the radar said at the last start)
+      "../assets/offroad/icon_warning.png",
     },
     {
       "dp_0813",
@@ -194,8 +217,17 @@ TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
   toggles["ExperimentalMode"]->setActiveIcon("../assets/img_experimental.svg");
   toggles["ExperimentalMode"]->setConfirmation(true, true);
   toggles["ExperimentalLongitudinalEnabled"]->setConfirmation(true, false);
+  toggles["SccConnectedBus2"]->setConfirmation(true, false);
+  toggles["EnableRadarTracks"]->setConfirmation(true, false);
 
+  // optech: 'openpilot 가감속 제어' and '롱컨' are two ways of the same thing: turning one on turns the other off
+  // (ParamControl has already written the param when these run; a cancelled dialog leaves it off)
   connect(toggles["ExperimentalLongitudinalEnabled"], &ToggleControl::toggleFlipped, [=]() {
+    if (params.getBool("ExperimentalLongitudinalEnabled")) params.remove("SccConnectedBus2");
+    updateToggles();
+  });
+  connect(toggles["SccConnectedBus2"], &ToggleControl::toggleFlipped, [=]() {
+    if (params.getBool("SccConnectedBus2")) params.remove("ExperimentalLongitudinalEnabled");
     updateToggles();
   });
   connect(toggles["dp_0813"], &ToggleControl::toggleFlipped, [=]() {
@@ -259,10 +291,50 @@ void TogglesPanel::showEvent(QShowEvent *event) {
   updateToggles();
 }
 
+// optech 2026-12-03: '롱컨' and '레이더 트랙 사용' are for Hyundai / Kia / Genesis with SCC on normal CAN (not CAN FD),
+// not for the cars whose camera does the SCC itself (Kona 2022, Casper) and not with the old 0.8.13.1 model
+static bool optech_scc2_car() {
+  if (!optech_hkg_car() || Params().getBool("dp_0813")) return false;
+  const std::string cp_bytes = Params().get("CarParamsPersistent");
+  if (cp_bytes.empty()) return true;  // not known yet: can be set ahead
+  AlignedBuffer aligned_buf;
+  capnp::FlatArrayMessageReader cmsg(aligned_buf.align(cp_bytes.data(), cp_bytes.size()));
+  cereal::CarParams::Reader CP = cmsg.getRoot<cereal::CarParams>();
+  if (QString::fromStdString(CP.getCarName()) != "hyundai") return true;  // another brand chosen ahead: hidden above
+  const auto cfgs = CP.getSafetyConfigs();
+  if (cfgs.size() > 0 && cfgs[cfgs.size() - 1].getSafetyModel() == cereal::CarParams::SafetyModel::HYUNDAI_CANFD) return false;
+  if (CP.getFlags() & 2048) return false;  // HyundaiFlags.NON_SCC
+  static const QStringList camera_scc = {"HYUNDAI KONA ELECTRIC 2022", "HYUNDAI KONA 2022", "HYUNDAI CASPER AX1",
+                                         "HYUNDAI CASPER EV 2024"};
+  return !camera_scc.contains(QString::fromStdString(CP.getCarFingerprint()));
+}
+
 void TogglesPanel::updateToggles() {
   auto experimental_mode_toggle = toggles["ExperimentalMode"];
   auto op_long_toggle = toggles["ExperimentalLongitudinalEnabled"];
   toggles["OptechLdwsCar"]->setVisible(optech_hkg_car());
+
+  // optech '롱컨' / '레이더 트랙 사용'
+  const bool scc2_car = optech_scc2_car();
+  auto scc2_toggle = toggles["SccConnectedBus2"];
+  auto tracks_toggle = toggles["EnableRadarTracks"];
+  scc2_toggle->setVisible(scc2_car);
+  tracks_toggle->setVisible(scc2_car);
+  const bool scc2_on = scc2_car && params.getBool("SccConnectedBus2");
+  tracks_toggle->setEnabled(scc2_on || params.getBool("ExperimentalLongitudinalEnabled"));
+  QString tracks_desc =
+    "레이더가 보는 물체(최대 32개)로 앞차를 찾습니다. 카메라보다 앞차 거리를 정확하게 압니다.<br>"
+    "· 위의 'openpilot 가감속 제어' 또는 '롱컨'이 켜져 있을 때만 쓸 수 있습니다<br>"
+    "· 만도 레이더를 단 차(대략 2019년 이후 일부 차)만 됩니다. 안 되는 차는 바뀌는 것 없이 예전처럼 달립니다<br>"
+    "· 켜면 시동 때 레이더 설정을 바꿉니다. 이 설정은 레이더 안에 저장되고, 끄면 다음 시동 때 원래대로 되돌립니다<br>"
+    "· 콤마 안내: 레이더 설정을 바꾸면 긴급 제동이 영향을 받을 수 있습니다<br>"
+    "· MDPS 저속개조로 판다의 두 번째 선(bus 1)을 쓰는 차는 같이 쓸 수 없습니다<br>"
+    "시동을 다시 걸면 적용됩니다.";
+  const QString tracks_result = QString::fromStdString(params.get("OptechRadarTracksResult")).trimmed();
+  if (!tracks_result.isEmpty()) tracks_desc += "<br><br><b>지난 시동 결과:</b> " + tracks_result.toHtmlEscaped();
+  tracks_toggle->setDescription(tracks_desc);
+  scc2_toggle->refresh();
+  tracks_toggle->refresh();
 
   const QString e2e_description = QString("%1<br><h4>%2</h4><br>%3")
                                   .arg("openpilot은 처음에 <b>편안한 모드</b>로 달립니다. 실험 모드를 켜면 아직 시험 중인 기능을 씁니다:")
@@ -290,7 +362,7 @@ void TogglesPanel::updateToggles() {
     if (!long_available) {
       params.remove("ExperimentalLongitudinalEnabled");
     }
-    op_long_toggle->setVisible(long_available);
+    op_long_toggle->setVisible(long_available && !scc2_on);  // optech: '롱컨' on -> the other way is not offered
     op_long_toggle->refresh();
     if (hasLongitudinalControl(CP)) {
       experimental_mode_toggle->setEnabled(true);

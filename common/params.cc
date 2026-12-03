@@ -246,6 +246,10 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"BoltPedalMax", PERSISTENT},
     {"BoltYear2017", PERSISTENT},
     {"OptechHkgCameraScc", PERSISTENT},
+    {"SccConnectedBus2", PERSISTENT},
+    {"EnableRadarTracks", PERSISTENT},
+    {"OptechRadarTracksSet", PERSISTENT},
+    {"OptechRadarTracksResult", PERSISTENT},
     {"OptechCruiseSetCurrent", PERSISTENT},
     // optech-hkg menu items (토글 / OPTECH tabs)
     {"OptechDmMode", PERSISTENT},

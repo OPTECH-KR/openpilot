@@ -68,6 +68,19 @@ const CanMsg HYUNDAI_CAMERA_SCC_TX_MSGS[] = {
   {0x485, 0, 4}, // LFAHDA_MFC Bus 0
 };
 
+// optech (optech-hkg SccConnectedBus2, 2026-12-03): SCC 롱컨 개조 - the radar's SCC is wired to the camera side (bus 2)
+// and openpilot does the speed: it sends the radar's own SCC messages to the car with its accel (the radar's are held
+// back in the fwd hook meanwhile). No radar UDS (the radar keeps running), no FCA: the radar's FCA (AEB) goes through.
+const CanMsg HYUNDAI_SCC2_LONG_TX_MSGS[] = {
+  {0x340, 0, 8}, // LKAS11 Bus 0
+  {0x4F1, 0, 4}, // CLU11 Bus 0
+  {0x485, 0, 4}, // LFAHDA_MFC Bus 0
+  {0x420, 0, 8}, // SCC11 Bus 0
+  {0x421, 0, 8}, // SCC12 Bus 0
+  {0x50A, 0, 8}, // SCC13 Bus 0
+  {0x389, 0, 8}, // SCC14 Bus 0
+};
+
 #define HYUNDAI_COMMON_RX_CHECKS(legacy)                                                                                              \
   {.msg = {{0x260, 0, 8, .check_checksum = true, .max_counter = 3U, .frequency = 100U},                                       \
            {0x371, 0, 8, .frequency = 100U}, { 0 }}},                                                                         \
@@ -87,10 +100,25 @@ RxCheck hyundai_cam_scc_rx_checks[] = {
   HYUNDAI_SCC12_ADDR_CHECK(2)
 };
 
+#define HYUNDAI_CLU11_ADDR_CHECK \
+  {.msg = {{0x4F1, 0, 4, .check_checksum = false, .max_counter = 15U, .frequency = 50U}, { 0 }, { 0 }}},
+
 RxCheck hyundai_long_rx_checks[] = {
   HYUNDAI_COMMON_RX_CHECKS(false)
   // Use CLU11 (buttons) to manage controls allowed instead of SCC cruise state
-  {.msg = {{0x4F1, 0, 4, .check_checksum = false, .max_counter = 15U, .frequency = 50U}, { 0 }, { 0 }}},
+  HYUNDAI_CLU11_ADDR_CHECK
+};
+
+// optech 2026-12-03: older models (legacy checks) with the SCC on the camera side (bus 2): SCC 롱컨 개조 harness, found on
+// the road and remembered (OptechHkgCameraScc). Stock SCC: SCC12 from bus 2; openpilot long (SCC 롱컨 개조): buttons
+RxCheck hyundai_legacy_cam_scc_rx_checks[] = {
+  HYUNDAI_COMMON_RX_CHECKS(true)
+  HYUNDAI_SCC12_ADDR_CHECK(2)
+};
+
+RxCheck hyundai_legacy_scc2_long_rx_checks[] = {
+  HYUNDAI_COMMON_RX_CHECKS(true)
+  HYUNDAI_CLU11_ADDR_CHECK
 };
 
 // older hyundai models have less checks due to missing counters and checksums
@@ -145,6 +173,14 @@ RxCheck hyundai_legacy_rx_checks[] = {
 };
 
 bool hyundai_legacy = false;
+// optech: SCC 롱컨 개조 (camera-side SCC + openpilot long, see HYUNDAI_SCC2_LONG_TX_MSGS)
+bool hyundai_scc2_long = false;
+// when openpilot last sent SCC11 / SCC12 (SCC 롱컨 개조: the radar's SCC is held back from the car for 0.4 s after it,
+// like optech-hkg)
+uint32_t last_ts_scc_from_op = 0;
+// SCC 롱컨 개조: the radar's last SCC12 (camera side) asked for emergency braking (AEB). openpilot may never send that
+// itself (tx hook), so then the radar's own SCC12 goes to the car (fwd hook) and its AEB brakes as on the stock car
+bool hyundai_radar_aeb = false;
 
 
 static uint8_t hyundai_get_counter(const CANPacket_t *to_push) {
@@ -246,6 +282,11 @@ static void hyundai_rx_hook(const CANPacket_t *to_push) {
     // 2 bits: 13-14
     int cruise_engaged = (GET_BYTES(to_push, 0, 4) >> 13) & 0x3U;
     hyundai_common_cruise_state_check(cruise_engaged);
+  }
+
+  // optech SCC 롱컨 개조: does the radar's SCC12 ask for AEB (CR_VSM_DecCmd, AEB_CmdAct, CF_VSM_DecCmdAct)?
+  if (hyundai_scc2_long && (bus == 2) && (addr == 0x421)) {
+    hyundai_radar_aeb = (GET_BYTE(to_push, 2) != 0U) || GET_BIT(to_push, 54U) || GET_BIT(to_push, 1U);
   }
 
   if (bus == 0) {
@@ -362,7 +403,14 @@ static bool hyundai_tx_hook(const CANPacket_t *to_send) {
 
     if (violation) {
       tx = false;
+    } else {
+      last_ts_scc_from_op = microsecond_timer_get();
     }
+  }
+
+  // optech SCC 롱컨 개조: openpilot's SCC11 (sent all the time, also while the radar's SCC12 has the AEB)
+  if (addr == 0x420) {
+    last_ts_scc_from_op = microsecond_timer_get();
   }
 
   // LKA STEER: safety check
@@ -439,6 +487,26 @@ static int hyundai_fwd_hook(int bus_num, int addr) {
     bus_fwd = 0;
   }
 
+  // optech (optech-hkg, 2026-12-03): openpilot does the speed -> the car must hear one SCC only
+  bool is_scc_msg = (addr == 0x420) || (addr == 0x421) || (addr == 0x50A) || (addr == 0x389);
+  if ((bus_num == 2) && is_scc_msg) {
+    if (hyundai_scc2_long) {
+      // SCC 롱컨 개조: the radar's SCC (camera side) is held back while openpilot sends its own (0.4 s after openpilot's
+      // last SCC11 / SCC12, as optech-hkg); if openpilot stops sending, the radar's SCC reaches the car again. The
+      // radar's SCC12 with AEB always goes through (openpilot does not send one then: carcontroller)
+      bool op_sends = (microsecond_timer_get() - last_ts_scc_from_op) < 400000U;
+      bool radar_aeb = (addr == 0x421) && hyundai_radar_aeb;
+      if (op_sends && !radar_aeb) {
+        bus_fwd = -1;
+      }
+    } else if (hyundai_longitudinal && !hyundai_camera_scc && !hyundai_non_scc) {
+      // openpilot long with the radar switched off: no SCC belongs on the camera side. If one shows there, a radar is
+      // wired there (SCC 롱컨 개조, not remembered yet): never let it reach the car next to openpilot's
+      bus_fwd = -1;
+    } else {
+    }
+  }
+
   // optech (optech-hkg 2026-11-29, a Kia Ray EV tester: '차로 유지 보조 시스템을 점검하십시오' on the cluster even
   // parked): cars without SCC only - the camera's LFAHDA_MFC is held back only while openpilot sends its own (carrot's
   // rule). Openpilot does not send one on every such car (the Ray's is 8 bytes), and the cluster warns without it.
@@ -456,12 +524,16 @@ static safety_config hyundai_init(uint16_t param) {
   hyundai_common_init(param);
   hyundai_legacy = false;
 
-  if (hyundai_camera_scc) {
-    hyundai_longitudinal = false;
-  }
+  // optech: camera-side SCC + openpilot long = SCC 롱컨 개조 (openpilot never asks for long on the cars whose camera
+  // does the SCC itself, CAMERA_SCC_CAR)
+  hyundai_scc2_long = hyundai_camera_scc && hyundai_longitudinal;
+  hyundai_radar_aeb = false;
+  last_ts_scc_from_op = 0;
 
   safety_config ret;
-  if (hyundai_longitudinal) {
+  if (hyundai_scc2_long) {
+    ret = BUILD_SAFETY_CFG(hyundai_long_rx_checks, HYUNDAI_SCC2_LONG_TX_MSGS);
+  } else if (hyundai_longitudinal) {
     ret = BUILD_SAFETY_CFG(hyundai_long_rx_checks, HYUNDAI_LONG_TX_MSGS);
   } else if (hyundai_camera_scc) {
     ret = BUILD_SAFETY_CFG(hyundai_cam_scc_rx_checks, HYUNDAI_CAMERA_SCC_TX_MSGS);
@@ -474,13 +546,25 @@ static safety_config hyundai_init(uint16_t param) {
 static safety_config hyundai_legacy_init(uint16_t param) {
   hyundai_common_init(param);
   hyundai_legacy = true;
-  hyundai_camera_scc = false;
+  // optech 2026-12-03: older models may have the SCC on the camera side too (SCC 롱컨 개조 harness): it was always
+  // switched off here, so the panda waited for SCC12 on bus 0 and never allowed controls on such a car
+  if (hyundai_non_scc) {
+    hyundai_camera_scc = false;
+  }
+  // ... and with openpilot long that is SCC 롱컨 개조 (the radar stays on; openpilot sends its SCC messages)
+  hyundai_scc2_long = hyundai_camera_scc && hyundai_longitudinal;
+  hyundai_radar_aeb = false;
+  last_ts_scc_from_op = 0;
   // optech: no SCC (optech-hkg's 11 cars, legacy checks): engage on the car's own cruise control; with a comma pedal
   // openpilot does the speed (SET / RES engage like op long, no SCC messages to send)
-  hyundai_longitudinal = hyundai_non_scc_pedal;
+  hyundai_longitudinal = hyundai_non_scc_pedal || hyundai_scc2_long;
   enable_gas_interceptor = false;  // the pedal's gas is read here, not by the generic interceptor code
   safety_config ret;
-  if (hyundai_non_scc_pedal) {
+  if (hyundai_scc2_long) {
+    ret = BUILD_SAFETY_CFG(hyundai_legacy_scc2_long_rx_checks, HYUNDAI_SCC2_LONG_TX_MSGS);
+  } else if (hyundai_camera_scc) {
+    ret = BUILD_SAFETY_CFG(hyundai_legacy_cam_scc_rx_checks, HYUNDAI_CAMERA_SCC_TX_MSGS);
+  } else if (hyundai_non_scc_pedal) {
     ret = hyundai_non_scc_no_tcs ? BUILD_SAFETY_CFG(hyundai_non_scc_pedal_no_tcs_rx_checks, HYUNDAI_NON_SCC_PEDAL_TX_MSGS)
                                  : BUILD_SAFETY_CFG(hyundai_non_scc_pedal_rx_checks, HYUNDAI_NON_SCC_PEDAL_TX_MSGS);
   } else if (hyundai_non_scc && hyundai_ev_gas_signal) {

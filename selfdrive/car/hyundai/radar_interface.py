@@ -3,26 +3,32 @@ import math
 from cereal import car
 from opendbc.can.parser import CANParser
 from openpilot.selfdrive.car.interfaces import RadarInterfaceBase
-from openpilot.selfdrive.car.hyundai.values import DBC
+from openpilot.selfdrive.car.hyundai.values import DBC, HyundaiFlags
 
 RADAR_START_ADDR = 0x500
 RADAR_MSG_COUNT = 32
+MANDO_RADAR_DBC = 'hyundai_kia_mando_front_radar_generated'
 
 # POC for parsing corner radars: https://github.com/commaai/openpilot/pull/24221/
 
 def get_radar_can_parser(CP):
-  if DBC[CP.carFingerprint]['radar'] is None:
-    return None
-
-  messages = [(f"RADAR_TRACK_{addr:x}", 50) for addr in range(RADAR_START_ADDR, RADAR_START_ADDR + RADAR_MSG_COUNT)]
-  return CANParser(DBC[CP.carFingerprint]['radar'], messages, 1)
+  # optech 2026-12-03 (interface sets the flags): the radar's tracks on bus 1 - comma's (the car's DBC has a radar) or
+  # '레이더 트랙 사용' (Mando radars, the same DBC as optech-hkg / carrot); with '롱컨' and no tracks the radar's own
+  # SCC11 object on the camera side, as optech-hkg
+  if CP.flags & HyundaiFlags.RADAR_TRACKS:
+    messages = [(f"RADAR_TRACK_{addr:x}", 50) for addr in range(RADAR_START_ADDR, RADAR_START_ADDR + RADAR_MSG_COUNT)]
+    return CANParser(DBC[CP.carFingerprint]['radar'] or MANDO_RADAR_DBC, messages, 1)
+  if CP.flags & HyundaiFlags.SCC2_LONG:
+    return CANParser(DBC[CP.carFingerprint]['pt'], [("SCC11", 50)], 2)
+  return None
 
 
 class RadarInterface(RadarInterfaceBase):
   def __init__(self, CP):
     super().__init__(CP)
     self.updated_messages = set()
-    self.trigger_msg = RADAR_START_ADDR + RADAR_MSG_COUNT - 1
+    self.scc_object = bool(CP.flags & HyundaiFlags.SCC2_LONG) and not CP.flags & HyundaiFlags.RADAR_TRACKS
+    self.trigger_msg = 0x420 if self.scc_object else RADAR_START_ADDR + RADAR_MSG_COUNT - 1
     self.track_id = 0
 
     self.radar_off_can = CP.radarUnavailable
@@ -54,6 +60,11 @@ class RadarInterface(RadarInterfaceBase):
       errors.append("canError")
     ret.errors = errors
 
+    if self.scc_object:
+      self._update_scc_object()
+      ret.points = list(self.pts.values())
+      return ret
+
     for addr in range(RADAR_START_ADDR, RADAR_START_ADDR + RADAR_MSG_COUNT):
       msg = self.rcp.vl[f"RADAR_TRACK_{addr:x}"]
 
@@ -77,3 +88,23 @@ class RadarInterface(RadarInterfaceBase):
 
     ret.points = list(self.pts.values())
     return ret
+
+  def _update_scc_object(self):
+    # optech '롱컨' without tracks: the one object the radar's SCC follows (optech-hkg radar_interface, SCC11)
+    msg = self.rcp.vl["SCC11"]
+    if not msg["ACC_ObjStatus"]:
+      self.pts.pop(0, None)
+      return
+    d_rel = msg["ACC_ObjDist"]
+    # a new object (none before, or a jump of more than 10 m: the radar switched cars) gets a new track
+    if 0 not in self.pts or abs(self.pts[0].dRel - d_rel) > 10.:
+      self.pts[0] = car.RadarData.RadarPoint.new_message()
+      self.pts[0].trackId = self.track_id
+      self.track_id += 1
+    pt = self.pts[0]
+    pt.dRel = d_rel  # from the front of the car
+    pt.yRel = -msg["ACC_ObjLatPos"]  # in the car frame's y axis, left is negative
+    pt.vRel = msg["ACC_ObjRelSpd"]
+    pt.aRel = float('nan')
+    pt.yvRel = float('nan')
+    pt.measured = True

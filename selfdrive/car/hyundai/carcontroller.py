@@ -77,6 +77,8 @@ class CarController:
     self.lfa_8byte = bool(CP.flags & HyundaiFlags.SEND_LFA_8BYTE)
     # Kia Ray EV with the comma pedal: carrot's rules (pedal.is_ray_pedal; optech-hkg 2026-11-30)
     self.ray_pedal = hkg_pedal.is_ray_pedal(CP)
+    # optech '롱컨' (SCC 롱컨 개조): the radar's own SCC messages go on with openpilot's accel (hyundaican)
+    self.scc2_long = bool(CP.flags & HyundaiFlags.SCC2_LONG)
     self.cruise_on_prev = False
     self.sync_target = 0  # set speed to reach, in the cluster unit; 0 = nothing to do
     self.sync_start_frame = 0
@@ -139,7 +141,10 @@ class CarController:
     # *** common hyundai stuff ***
 
     # tester present - w/ no response (keeps relevant ECU disabled)
-    if self.frame % 100 == 0 and not (self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC.value) and self.CP.openpilotLongitudinalControl:
+    # optech 2026-12-03: not on the cars without SCC (no radar; the comma pedal's panda mode blocks it anyway) and not
+    # with '롱컨' (the radar keeps running)
+    if self.frame % 100 == 0 and not (self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC.value) and \
+       self.CP.openpilotLongitudinalControl and not self.non_scc and not self.scc2_long:
       # for longitudinal control, either radar or ADAS driving ECU
       addr, bus = 0x7d0, 0
       if self.CP.flags & HyundaiFlags.CANFD_HDA2.value:
@@ -230,10 +235,15 @@ class CarController:
           jerk = self.jerk_start
         else:
           jerk = 1.0
-        use_fca = self.CP.flags & HyundaiFlags.USE_FCA.value
-        can_sends.extend(hyundaican.create_acc_commands(self.packer, acc_on, accel, jerk, int(self.frame / 2),
-                                                        hud_control.leadVisible, set_speed_in_units, stopping,
-                                                        CC.cruiseControl.override, use_fca))
+        if self.scc2_long:
+          if not CS.scc2_not_modded:
+            can_sends.extend(hyundaican.create_acc_commands_scc2(self.packer, CS, acc_on, accel, jerk, int(self.frame / 2),
+                                                                 set_speed_in_units, stopping, CC.cruiseControl.override))
+        else:
+          use_fca = self.CP.flags & HyundaiFlags.USE_FCA.value
+          can_sends.extend(hyundaican.create_acc_commands(self.packer, acc_on, accel, jerk, int(self.frame / 2),
+                                                          hud_control.leadVisible, set_speed_in_units, stopping,
+                                                          CC.cruiseControl.override, use_fca))
 
       # 20 Hz LFA MFA message
       if self.frame % 5 == 0 and self.CP.flags & HyundaiFlags.SEND_LFA.value:
@@ -243,10 +253,13 @@ class CarController:
 
       # 5 Hz ACC options
       if self.frame % 20 == 0 and self.CP.openpilotLongitudinalControl and not self.non_scc:
-        can_sends.extend(hyundaican.create_acc_opt(self.packer))
+        if not self.scc2_long:
+          can_sends.extend(hyundaican.create_acc_opt(self.packer))
+        elif CS.scc13 is not None and not CS.scc2_not_modded:
+          can_sends.append(hyundaican.create_scc13_copy(self.packer, CS.scc13))  # '롱컨': the radar's FCA12 goes through
 
       # 2 Hz front radar options
-      if self.frame % 50 == 0 and self.CP.openpilotLongitudinalControl and not self.non_scc:
+      if self.frame % 50 == 0 and self.CP.openpilotLongitudinalControl and not self.non_scc and not self.scc2_long:
         can_sends.append(hyundaican.create_frt_radar_opt(self.packer))
 
     new_actuators = actuators.copy()
