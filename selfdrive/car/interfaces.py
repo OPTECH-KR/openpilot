@@ -307,7 +307,8 @@ class CarInterfaceBase(ABC):
     pass
 
   def create_common_events(self, cs_out, extra_gears=None, pcm_enable=True, allow_enable=True,
-                           enable_buttons=(ButtonType.accelCruise, ButtonType.decelCruise), cancel_disables=True):
+                           enable_buttons=(ButtonType.accelCruise, ButtonType.decelCruise), cancel_disables=True,
+                           brake_hold_disables=True):
     events = Events()
 
     if cs_out.doorOpen:
@@ -331,7 +332,9 @@ class CarInterfaceBase(ABC):
       events.add(EventName.speedTooHigh)
     if cs_out.cruiseState.nonAdaptive:
       events.add(EventName.wrongCruiseMode)
-    if cs_out.brakeHoldActive and self.CP.openpilotLongitudinalControl:
+    # optech: brake_hold_disables=False (Kia Ray EV comma pedal, as optech-hkg / apilot): the car's auto hold neither
+    # turns openpilot off nor keeps it from coming on
+    if cs_out.brakeHoldActive and self.CP.openpilotLongitudinalControl and brake_hold_disables:
       events.add(EventName.brakeHold)
     if cs_out.parkingBrake:
       events.add(EventName.parkBrake)

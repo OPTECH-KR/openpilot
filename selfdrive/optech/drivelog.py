@@ -29,8 +29,10 @@ NORMAL_EVENTS = {
   "buttonCancel", "buttonEnable", "pcmEnable", "pcmDisable", "pedalPressed", "gasPressedOverride", "steerOverride",
   "preEnableStandstill", "preLaneChangeLeft", "preLaneChangeRight", "laneChange", "resumeRequired",
   "cruisePaused", "cruiseResume", "trafficSignGreen", "trafficSignChanged", "autoHold", "trafficStopping",
-  "speedDown", "audioPrompt", "audioRefuse", "stopStop", "audioLaneChange", "audioTurn", "brakeHold",
+  "speedDown", "audioPrompt", "audioRefuse", "stopStop", "audioLaneChange", "audioTurn",
 }
+# brakeHold is written: with openpilot long the car's auto hold turns openpilot off without any alert text (2026-12-03
+# Ray EV log showed only "engage 11 -> 00 ( )")
 LAG_EVENT_MS = 100  # controlsd frame late by more than this -> event (at most every 10 s)
 
 HEADER = ("# time | v km/h | set | en act lat lon | gas brk str | angle torque | steerCmd accel | "

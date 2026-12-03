@@ -43,6 +43,8 @@ class CarInterface(CarInterfaceBase):
     self.cancel_frames = 0        # frames the CANCEL button has been held
     self.main_frames_since = 1000  # frames since the cruise (main) button was last seen pressed
     self.main_pressed_prev = False
+    from openpilot.selfdrive.car.hyundai import pedal as hkg_pedal
+    self.ray_pedal = hkg_pedal.is_ray_pedal(CP)  # Kia Ray EV comma pedal (carrot's Ray rules)
 
   @staticmethod
   def _get_params(ret, candidate, fingerprint, car_fw, experimental_long, docs):
@@ -498,8 +500,11 @@ class CarInterface(CarInterfaceBase):
     # To avoid re-engaging when openpilot cancels, check user engagement intention via buttons
     # Main button also can trigger an engagement on these cars
     allow_enable = any(btn in ENABLE_BUTTONS for btn in self.CS.cruise_buttons) or any(self.CS.main_buttons)
+    # Kia Ray EV comma pedal (optech-hkg, 2026-12-03 tester): the car's auto hold at a stop turned openpilot off (and
+    # kept 오토인게이지 waiting until the car rolled); optech-hkg ignores auto hold, so the Ray does here too
     events = self.create_common_events(ret, pcm_enable=self.CS.CP.pcmCruise and not self.cruise_rule,
-                                       allow_enable=allow_enable, cancel_disables=not self.cruise_rule)
+                                       allow_enable=allow_enable, cancel_disables=not self.cruise_rule,
+                                       brake_hold_disables=not self.ray_pedal)
     if self.cruise_rule:
       self.cruise_rule_events(ret, c, events, allow_enable)
     if self.CS.scc_bus_changed:  # optech: SCC found on the other bus; saved, applies from the next start
