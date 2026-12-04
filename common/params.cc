@@ -253,6 +253,9 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"OptechCruiseSetCurrent", PERSISTENT},
     {"OptechAutoHoldKeep", PERSISTENT},  // HKG > 오토홀드 때 오픈파일럿 유지 (2026-12-04)
     {"OptechStockSccSpeed", PERSISTENT},  // HKG > 순정 SCC 자동 감속 (카메라·커브, 2026-12-04)
+    {"AutoSyncCruiseSpeedMax", PERSISTENT},  // HKG > 가속페달 속도 맞춤 상한 (optech-hkg name, 2026-12-04)
+    {"AutoSpeedUptoRoadSpeedLimit", PERSISTENT},  // HKG > 제한속도까지 자동 올림 (optech-hkg name, 2026-12-04)
+    {"OptechFromHkg", PERSISTENT},  // "1": this device came from optech-hkg (manager.py, checked once)
     // optech-hkg menu items (토글 / OPTECH tabs)
     {"OptechDmMode", PERSISTENT},
     {"OptechLdwsCar", PERSISTENT},

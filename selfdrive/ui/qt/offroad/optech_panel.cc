@@ -643,6 +643,24 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     "openpilot이 크루즈 버튼(SET-, RES+)을 대신 눌러 1 km/h씩 맞추고, 다 맞춘 뒤에는 운전자가 버튼으로 바꾸는 대로 따릅니다.\n"
     "차의 크루즈는 30 km/h 아래로는 설정되지 않아서, 그보다 느릴 때는 30 km/h로 맞춥니다. "
     "현대·기아·제네시스에서 차의 순정 크루즈를 쓸 때만 동작합니다. 시동을 다시 걸면 적용됩니다."));
+  // AutoSyncCruiseSpeedMax / AutoSpeedUptoRoadSpeedLimit (2026-12-04, optech-hkg's names, texts and ranges):
+  // selfdrive/controls/lib/optech_speed_up.py, controlsd optech_speed_up_step, hyundai carcontroller stock_scc_raise;
+  // manager.py starts them at 0 (off), a device from optech-hkg at hkg's values (or keeps its own)
+  hkg_section("크루즈 속도 자동 올림");
+  hkg_items.append(value(hkg_tab, "AutoSyncCruiseSpeedMax", "가속페달 속도 맞춤 상한",
+    "크루즈(가감속)가 켜진 상태에서 악셀로 설정 속도보다 빨리 달리면, 설정 속도도 지금 속도로 따라 올라갑니다 "
+    "(예: 설정 50km/h에서 악셀로 80km/h까지 가면 설정 속도 80km/h). 이 값(km/h)까지만 올립니다. 0:사용 안 함\n"
+    "30km/h 이하에서는 따라 올리지 않습니다. 차의 순정 크루즈(SCC)로 달리는 차(CAN FD 차는 빼고)는 오픈파일럿이 RES+ 버튼을 대신 눌러 올립니다.\n"
+    "처음 값: 사용 안 함 (optech-hkg에서 넘어온 기기는 hkg에서 쓰던 값). 주행 중에도 몇 초 안에 적용됩니다.",
+    0, 200, 10, [](int v) { return v == 0 ? QString("사용 안 함") : QString("%1 km/h").arg(v); }));
+  hkg_items.append(value(hkg_tab, "AutoSpeedUptoRoadSpeedLimit", "제한속도까지 자동 올림",
+    "앞차가 내 설정 속도보다 빨리 갈 때, 앞차를 따라 도로 제한속도의 이 비율(%)까지 설정 속도를 자동으로 올립니다. "
+    "앞차가 없으면 올리지 않습니다. 크루즈 −로 설정 속도를 낮추면, +를 누르거나 크루즈가 꺼졌다 켜질 때까지는 자동으로 올리지 않습니다. "
+    "0:사용 안 함, 100:제한속도까지\n"
+    "도로 제한속도는 '주행' 탭 '내비 연동 방식'으로 연결한 폰 내비 앱에서 받습니다. 내비 연동이 없으면 동작하지 않습니다. "
+    "차의 순정 크루즈(SCC)로 달리는 차(CAN FD 차는 빼고)는 오픈파일럿이 RES+ 버튼을 대신 눌러 올립니다.\n"
+    "처음 값: 사용 안 함 (optech-hkg에서 넘어온 기기는 hkg에서 쓰던 값). 주행 중에도 몇 초 안에 적용됩니다.",
+    0, 200, 10, [](int v) { return v == 0 ? QString("사용 안 함") : QString("%1%").arg(v); }));
   drive->addItem(optech_section("가속 페달"));
   toggle(drive, "DisengageOnAccelerator", "가속 페달을 밟으면 끄기",
          "켜면 가속 페달을 밟는 순간 openpilot이 꺼집니다.\n"

@@ -20,7 +20,7 @@ from openpilot.selfdrive.car.car_helpers import get_car, get_startup_event, get_
 from openpilot.selfdrive.car.hyundai.values import optech_cruise_rule
 from openpilot.selfdrive.car.hyundai import pedal as hkg_pedal
 from openpilot.selfdrive.controls.lib.lateral_planner import CAMERA_OFFSET
-from openpilot.selfdrive.controls.lib.drive_helpers import VCruiseHelper, get_lag_adjusted_curvature
+from openpilot.selfdrive.controls.lib.drive_helpers import VCruiseHelper, get_lag_adjusted_curvature, V_CRUISE_MAX
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl, MIN_LATERAL_CONTROL_SPEED
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
@@ -32,6 +32,7 @@ from openpilot.selfdrive.controls.lib.events import Events, ET
 from openpilot.selfdrive.controls.lib.alertmanager import AlertManager, set_offroad_alert
 from openpilot.selfdrive.controls.lib.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.optech_signal import OptechSignal, GREEN
+from openpilot.selfdrive.controls.lib.optech_speed_up import OptechSpeedUp, NAVI_TIMEOUT
 from openpilot.system.hardware import HARDWARE, TICI
 
 SOFT_DISABLE_TIME = 3  # seconds
@@ -103,9 +104,10 @@ class Controls:
     # optech (optech-hkg): traffic light guess + green light alert, speed camera alert; optional messages on their
     # own SubMaster so a stopped speedcamd never counts as a comm issue
     self.optech_signal = OptechSignal()
-    self.optech_sm = messaging.SubMaster(['optechSpeedCam', 'longitudinalPlanExt'])
+    self.optech_sm = messaging.SubMaster(['optechSpeedCam', 'longitudinalPlanExt', 'roadLimitSpeed'])
     self.cam_active_prev = False
     self.cam_alert_end = 0
+    self.optech_speed_up = OptechSpeedUp()  # HKG > 가속페달 속도 맞춤 상한 / 제한속도까지 자동 올림 (read_optech_steer_params)
     self.read_optech_steer_params()  # optech 조향 세부 / 토크 사용자 설정 (state_control reads them again every 5 s)
     self.dp_no_gps_ctrl = self.params.get_bool("dp_no_gps_ctrl")
     self.dp_no_fan_ctrl = self.params.get_bool("dp_no_fan_ctrl")
@@ -185,6 +187,10 @@ class Controls:
     # HKG > 순정 SCC 자동 감속 (hyundai carcontroller auto_speed, as optech-hkg): the camera / curve speed for the car's
     # own SCC goes to the car controller every frame (optech_stock_scc_target)
     self.stock_scc_auto = bool(getattr(self.CI.CC, "auto_speed", False)) if self.CI.CC is not None else False
+    # HKG > 가속페달 속도 맞춤 상한 / 제한속도까지 자동 올림 (optech_speed_up.py, as optech-hkg): openpilot long sets the set
+    # speed here; for the car's own SCC (CAN, with SCC) the Hyundai car controller presses RES+ (stock_scc_raise)
+    self.speed_up_car = self.CP.carName == "hyundai"
+    self.stock_scc_raise = bool(getattr(self.CI.CC, "speed_up", False)) if self.CI.CC is not None else False
 
     if self._dp_alka:
       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.ALKA
@@ -631,6 +637,7 @@ class Controls:
 
     # optech-hkg cruise button rule: +/- do not change the set speed while speed control is paused (they bring it back)
     self.v_cruise_helper.update_v_cruise(CS, self.enabled and not self.long_paused, self.is_metric)
+    self.optech_speed_up_step(CS)  # HKG > 가속페달 속도 맞춤 상한 / 제한속도까지 자동 올림
     was_enabled = self.enabled
 
     # decrement the soft disable timer at every step, as it's reset on
@@ -782,6 +789,37 @@ class Controls:
       target = min(target, turn) if target > 0 else turn
     return target
 
+  def optech_speed_up_step(self, CS):
+    """HKG > 가속페달 속도 맞춤 상한 / 제한속도까지 자동 올림 (optech_speed_up.py, as optech-hkg). openpilot long: the set
+    speed goes up here while speed control is on (not paused). The car's own SCC (CAN, with SCC): the higher speed goes
+    to the car controller, which presses RES+ (0 = nothing). Both settings 0: nothing at all, as before."""
+    if not self.speed_up_car:
+      return
+    up = self.optech_speed_up
+    if not up.on:
+      up.hold = False
+      up.gas_prev = CS.gasPressed
+      if self.stock_scc_raise:
+        self.CI.CC.optech_raise_kph = 0.
+      return
+    navi = self.optech_sm['roadLimitSpeed']
+    navi_age = (self.optech_sm.frame - self.optech_sm.rcv_frame['roadLimitSpeed']) * DT_CTRL
+    navi_ok = self.optech_sm.rcv_frame['roadLimitSpeed'] > 0 and navi_age < NAVI_TIMEOUT
+    road_kph = float(navi.roadLimitSpeed) if navi_ok and navi.roadLimitSpeed > 0 else 0.
+    lead = self.sm['radarState'].leadOne
+    if not self.CP.pcmCruise:
+      vch = self.v_cruise_helper
+      active = self.enabled and not self.long_paused and CS.cruiseState.available and vch.v_cruise_initialized
+      new = up.update(CS, active, vch.v_cruise_kph, road_kph, lead, self.is_metric, V_CRUISE_MAX)
+      if active and new > vch.v_cruise_kph:
+        vch.v_cruise_kph = new
+        vch.v_cruise_cluster_kph = new
+    elif self.stock_scc_raise:
+      active = self.enabled and CS.cruiseState.enabled
+      car_set = CS.cruiseState.speed * CV.MS_TO_KPH
+      new = up.update(CS, active, car_set, road_kph, lead, self.is_metric, V_CRUISE_MAX)
+      self.CI.CC.optech_raise_kph = new if active and new > car_set + 0.5 else 0.
+
   def auto_hold_waits(self, CS):
     """HKG > 오토홀드 때 오픈파일럿 유지 on and the car's auto hold holds: speed control waits (no accel, no override)"""
     return self.auto_hold_keep and CS.brakeHoldActive
@@ -823,6 +861,7 @@ class Controls:
     self.optech_green_alert = self.params.get_bool("OptechGreenAlert")
     self.cam_haptic_mode = num("HapticFeedbackWhenSpeedCamera", 0)
     self.optech_cam_decel = self.params.get_bool("OptechSpeedCamDecel")  # 카메라 감속 (HKG 순정 SCC 자동 감속 uses it)
+    self.optech_speed_up.read_params(self.params)  # HKG > 가속페달 속도 맞춤 상한 / 제한속도까지 자동 올림
 
   def state_control(self, CS):
     """Given the state, this function returns a CarControl packet"""

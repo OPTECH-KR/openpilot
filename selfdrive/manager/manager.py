@@ -49,24 +49,35 @@ def optech_mark_built() -> bool:
   return True
 
 
-# settings every optech-hkg device has (hkg writes them at each start) and optech-spst does not use: a device with one
-# of them came from optech-hkg (OPTECH_HKG_LIKE_KEYS below)
+# settings every optech-hkg device has (hkg writes them at each start) and optech-spst did not have: a device with one
+# of them came from optech-hkg. Checked once, before optech-spst writes any of them itself (AutoSyncCruiseSpeedMax since
+# 2026-12-04), and kept in OptechFromHkg
 OPTECH_HKG_ONLY_KEYS = ("OptechBrakeResumeMode", "AutoResumeFromGas", "CruiseSpeedUnit", "AutoSyncCruiseSpeedMax")
-# HKG tab settings for what optech-hkg always does: HKG > 오토홀드 때 오픈파일럿 유지 (2026-12-04), HKG > 순정 SCC 자동
-# 감속 (camera / curve through the car's SET- / RES+, 2026-12-04)
-OPTECH_HKG_LIKE_KEYS = ("OptechAutoHoldKeep", "OptechStockSccSpeed")
+# HKG tab settings for what optech-hkg does, with the value a device from optech-hkg starts with (spst devices: "0",
+# off): 오토홀드 때 오픈파일럿 유지, 순정 SCC 자동 감속 (camera / curve through the car's SET- / RES+), and hkg's own
+# 가속페달 속도 맞춤 상한 (km/h) / 제한속도까지 자동 올림 (%) with hkg's defaults (a device from hkg keeps its own value)
+OPTECH_HKG_LIKE_KEYS = {"OptechAutoHoldKeep": "1", "OptechStockSccSpeed": "1",
+                        "AutoSyncCruiseSpeedMax": "120", "AutoSpeedUptoRoadSpeedLimit": "100"}
+
+
+def optech_from_hkg(params) -> bool:
+  """True for a device that came from optech-hkg (its settings stay since the params fix of 2026-12-03). Looked up
+  once - the first start with this code, before the defaults and optech_hkg_like_defaults write anything - and kept."""
+  mark = params.get("OptechFromHkg", encoding="utf8")
+  if mark not in ("0", "1"):
+    mark = "1" if any(os.path.exists(params.get_param_path(k)) for k in OPTECH_HKG_ONLY_KEYS) else "0"
+    params.put("OptechFromHkg", mark)
+  return mark == "1"
 
 
 def optech_hkg_like_defaults(params) -> None:
-  """The HKG tab settings in OPTECH_HKG_LIKE_KEYS, each set once: off on spst devices (as before); on for a device that
-  comes from optech-hkg (its settings stay since the params fix of 2026-12-03), as hkg always behaved. A value already
-  there (the user's) is never changed. Call it before the defaults are written."""
-  from_hkg = None
-  for key in OPTECH_HKG_LIKE_KEYS:
+  """The HKG tab settings in OPTECH_HKG_LIKE_KEYS, each set once: off ("0") on spst devices (as before); hkg's value on
+  a device that comes from optech-hkg, as hkg behaved. A value already there (the user's, or hkg's own) is never
+  changed. Call it before the defaults are written."""
+  from_hkg = optech_from_hkg(params)
+  for key, hkg_value in OPTECH_HKG_LIKE_KEYS.items():
     if params.get(key) is None:
-      if from_hkg is None:
-        from_hkg = any(os.path.exists(params.get_param_path(k)) for k in OPTECH_HKG_ONLY_KEYS)
-      params.put(key, "1" if from_hkg else "0")
+      params.put(key, hkg_value if from_hkg else "0")
 
 
 def optech_navi_link_migrate(params) -> None:
