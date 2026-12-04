@@ -520,16 +520,36 @@ void DevicePanel::updateCalibDescription() {
   qobject_cast<ButtonControl *>(sender())->setDescription(desc);
 }
 
+// optech-hkg 2026-12-02 (K7 HEV tester: 'c2가 차에 연결되어 있을때도 재부팅 버튼이 활성화 되어 있었으면, 운행중 재부팅이
+// 필요할때도 있어요'): while engaged the reboot is allowed when the driver holds the car: stopped with the brake pressed,
+// or in P. (A reboot drops openpilot for about a minute and the panda stops passing the camera's messages on: the car
+// must not depend on openpilot then.) Moving and engaged: still blocked.
+static bool optech_reboot_held(const UIState &s) {
+  if (s.sm->rcv_frame("carState") <= s.scene.started_frame) return false;
+  const auto cs = (*s.sm)["carState"].getCarState();
+  if (cs.getGearShifter() == cereal::CarState::GearShifter::PARK) return true;
+  return cs.getVEgo() < 0.3 && cs.getBrakePressed();
+}
+
+static bool optech_reboot_ok(const UIState &s) {
+  return !s.engaged() || optech_reboot_held(s);
+}
+
 void DevicePanel::reboot() {
-  if (!uiState()->engaged()) {
-    if (ConfirmationDialog::confirm(tr("Are you sure you want to reboot?"), tr("Reboot"), this)) {
-      // Check engaged again in case it changed while the dialog was open
-      if (!uiState()->engaged()) {
+  if (optech_reboot_ok(*uiState())) {
+    const QString msg = uiState()->engaged()
+      ? QString("약 1분 동안 조향이 꺼지고 계기판에 경고가 뜰 수 있어요. 재부팅할까요?")
+      : tr("Are you sure you want to reboot?");
+    if (ConfirmationDialog::confirm(msg, tr("Reboot"), this)) {
+      // Check again in case it changed while the dialog was open
+      if (optech_reboot_ok(*uiState())) {
         params.putBool("DoReboot", true);
+      } else {
+        ConfirmationDialog::alert("차가 움직여서 재부팅하지 않았어요. 정차한 뒤 브레이크를 밟은 채로 다시 눌러 주세요.", this);
       }
     }
   } else {
-    ConfirmationDialog::alert(tr("Disengage to Reboot"), this);
+    ConfirmationDialog::alert("주행 중에는 재부팅할 수 없어요. 차를 세우고 브레이크를 밟은 채로(또는 P 기어에서) 누르세요.", this);
   }
 }
 

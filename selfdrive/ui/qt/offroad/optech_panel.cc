@@ -891,6 +891,11 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   toggle(disp, "OptechShowGpsSpeed", "GPS 속도",
     "켜 두면(초록색) 주행 화면 설정 속도 칸 아래 작은 칸에 GPS로 잰 속도(km/h)를 초록 숫자로 보여 줍니다. 계기판 속도는 실제보다 몇 % 높게 "
     "나오므로, 실제로 몇 km/h로 달리는지 볼 때 씁니다. GPS가 안 잡히면 숫자 대신 초록 가로 막대가 나옵니다. 끄면 칸이 사라집니다. 처음 값: 꺼짐");
+  // OptechShowGapBox '차간 거리 표시' (onroad.cc drawOptechHud, optech-hkg 2026-12-02, K7 HEV tester): off = gear only
+  toggle(disp, "OptechShowGapBox", "차간 거리 표시",
+    "켜 두면(초록색) 주행 화면 오른쪽 아래 기어 칸 위에 '차간 거리' 단계(막대 3칸)를 보여 줍니다. 오픈파일럿이 속도를 조절할 때 "
+    "고른 주행 성향만큼 막대가 초록색으로 켜집니다. 차의 계기판이나 HUD에 차간 거리가 이미 나오면 꺼도 됩니다. "
+    "끄면 기어만 보입니다. 처음 값: 켜짐");
   toggle(disp, "ShowTpms", "타이어 공기압",
          "주행 화면 오른쪽 칸(차간 거리 위)에 네 바퀴의 타이어 공기압(psi)을 보여 줍니다. 위 줄이 앞바퀴(왼쪽·오른쪽), 아래 줄이 뒷바퀴입니다. "
          "현대·기아·제네시스처럼 공기압을 보내는 차에서만 나옵니다.");
