@@ -46,7 +46,11 @@ SIMULATION = "SIMULATION" in os.environ
 NOSENSOR = "NOSENSOR" in os.environ
 IGNORE_PROCESSES = {"rtshield", "uploader", "deleter", "loggerd", "logmessaged", "tombstoned",
                     "logcatd", "proclogd", "clocksd", "updated", "timezoned", "manage_athenad", "statsd", "shutdownd", 'liveNaviData', 'liveENaviData', 'liveMapData',
-                    "optech_canlog", "optech_logweb"} | \
+                    "optech_canlog", "optech_logweb",
+                    # OPTECH 2026-12-04: OPKR 7c48fc8 (12-01) added the persistent 'externalnavi', which manager.py keeps in
+                    # not_run unless OPKRNaviSelect == "7" -> processNotRunning noEntry on every engage ('시스템 오작동:
+                    # 장치를 재시작하세요'), Niro tester 12-03/12-04; desk test: with this line OPKR engages again
+                    "externalnavi"} | \
                     {k for k, v in managed_processes.items() if not v.enabled}
 
 ACTUATOR_FIELDS = set(car.CarControl.Actuators.schema.fields.keys())
