@@ -43,7 +43,11 @@ def state_thread():
   sm = messaging.SubMaster(['deviceState', 'pandaStates', 'carState', 'controlsState', 'carParams'])
   car = ''
   while True:
-    sm.update(1000)
+    # optech 2026-12-05: twice a second is enough for the page (it asks about once a second). update(1000) woke up on
+    # every carState / controlsState message (100 Hz) and used about 10 % of a core with nobody looking at the page.
+    # SubMaster sockets keep only the newest message (conflate), so nothing piles up while sleeping.
+    time.sleep(0.5)
+    sm.update(0)
     if sm.updated['carParams']:  # sent once in a while, keep the last one
       car = sm['carParams'].carFingerprint
     ds = sm['deviceState']
