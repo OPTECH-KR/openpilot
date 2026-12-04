@@ -103,7 +103,7 @@ class Controls:
     # optech (optech-hkg): traffic light guess + green light alert, speed camera alert; optional messages on their
     # own SubMaster so a stopped speedcamd never counts as a comm issue
     self.optech_signal = OptechSignal()
-    self.optech_sm = messaging.SubMaster(['optechSpeedCam'])
+    self.optech_sm = messaging.SubMaster(['optechSpeedCam', 'longitudinalPlanExt'])
     self.cam_active_prev = False
     self.cam_alert_end = 0
     self.read_optech_steer_params()  # optech 조향 세부 / 토크 사용자 설정 (state_control reads them again every 5 s)
@@ -182,6 +182,9 @@ class Controls:
     # stays; when the auto hold lets go (accelerator), speed control goes on if it was not paused (SET / RES during the
     # hold), else SET / RES bring it back as after the brake. Off: auto hold turns openpilot off (brakeHold), as before
     self.auto_hold_keep = bool(getattr(self.CI, "auto_hold_keep", False))
+    # HKG > 순정 SCC 자동 감속 (hyundai carcontroller auto_speed, as optech-hkg): the camera / curve speed for the car's
+    # own SCC goes to the car controller every frame (optech_stock_scc_target)
+    self.stock_scc_auto = bool(getattr(self.CI.CC, "auto_speed", False)) if self.CI.CC is not None else False
 
     if self._dp_alka:
       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.ALKA
@@ -764,6 +767,21 @@ class Controls:
         cloudlog.info(f"optech cruise: {'RES' if released[0] == ButtonType.accelCruise else 'SET'} -> speed control on "
                       f"at {self.v_cruise_helper.v_cruise_kph:.0f} km/h")
 
+  def optech_stock_scc_target(self, cam_active, cam):
+    """HKG > 순정 SCC 자동 감속: km/h for the car's own SCC set speed now, 0 = nothing to slow down for. The lower of
+    '카메라 감속' (speedcamd's target, only while that menu is on) and '커브 자동 감속' (the planner's vision turn speed while
+    a curve is handled; the planner runs it only while that menu is on)"""
+    target = 0.
+    if self.optech_cam_decel and cam_active and cam.targetSpeed > 0:
+      target = float(cam.targetSpeed)
+    ext = self.optech_sm['longitudinalPlanExt']
+    ext_age = (self.optech_sm.frame - self.optech_sm.rcv_frame['longitudinalPlanExt']) * DT_CTRL
+    if self.optech_sm.rcv_frame['longitudinalPlanExt'] > 0 and ext_age < 1.0 and \
+       str(ext.visionTurnControllerState) != "disabled" and ext.visionTurnSpeed > 0:
+      turn = float(ext.visionTurnSpeed) * CV.MS_TO_KPH
+      target = min(target, turn) if target > 0 else turn
+    return target
+
   def auto_hold_waits(self, CS):
     """HKG > 오토홀드 때 오픈파일럿 유지 on and the car's auto hold holds: speed control waits (no accel, no override)"""
     return self.auto_hold_keep and CS.brakeHoldActive
@@ -804,6 +822,7 @@ class Controls:
     self.optech_signal_on = self.params.get_bool("OptechSignalEnable")
     self.optech_green_alert = self.params.get_bool("OptechGreenAlert")
     self.cam_haptic_mode = num("HapticFeedbackWhenSpeedCamera", 0)
+    self.optech_cam_decel = self.params.get_bool("OptechSpeedCamDecel")  # 카메라 감속 (HKG 순정 SCC 자동 감속 uses it)
 
   def state_control(self, CS):
     """Given the state, this function returns a CarControl packet"""
@@ -1056,6 +1075,8 @@ class Controls:
       if self.cam_haptic_mode == 3:
         self.events.add(EventName.geofenceDEPRECATED)  # '앞에 과속 단속 카메라가 있어요'
     self.cam_active_prev = cam_active
+    if self.stock_scc_auto:
+      self.CI.CC.optech_auto_kph = self.optech_stock_scc_target(cam_active, cam)
     if self.sm.frame < self.cam_alert_end and self.cam_haptic_mode in (1, 2):
       pause = self.cam_alert_end - int(5.0 / DT_CTRL) < self.sm.frame < self.cam_alert_end - int(3.0 / DT_CTRL)
       if not pause:

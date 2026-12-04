@@ -658,7 +658,8 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     "● 내비 연동(TmapNda·당근내비): 폰 내비 앱(TmapNda·당근내비)이 보내는 카메라 정보를 먼저 쓰고, 앱 정보가 없을 때는 내장 카메라 DB로 채웁니다.\n"
     "● 내장 카메라 DB: 내비 앱 없이 기기 GPS와 전국 카메라 위치(약 3만 1천 대)로 찾습니다. "
     "이동식·새 카메라는 모르고, 반대 차로의 카메라에도 줄일 수 있습니다.\n"
-    "● openpilot이 가감속을 맡는 차량만 속도를 줄입니다. 차의 순정 크루즈를 쓰는 차량은 화면에 CAM 표시만 됩니다. GPS가 안 잡히면 동작하지 않습니다.");
+    "● 오픈파일럿이 가감속을 맡는 차량은 속도를 줄입니다. 차의 순정 크루즈를 쓰는 차량은 화면에 CAM 표시만 됩니다 "
+    "(현대·기아·제네시스는 HKG 탭 '순정 SCC 자동 감속'을 켜면 버튼으로 줄입니다). GPS가 안 잡히면 동작하지 않습니다.");
   cam_note->setStyleSheet("font-size: 36px; color: #E0E0E0; background-color: #333333; border-radius: 10px; padding: 20px; margin: 10px 0px;");
   drive->addItem(cam_note);
   cam_group.append(cam_note);
@@ -746,6 +747,18 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
         "악셀을 밟아 오토홀드가 풀린 뒤 SET이나 RES로 가감속을 다시 켜세요. "
         "오토홀드 중에 SET이나 RES를 눌러 두면 오토홀드가 풀리는 대로 가감속이 이어집니다.\n"
         "차의 순정 크루즈(SCC)로 달리는 차와 comma 페달 차는 해당 없습니다. "
+        "처음 값: 꺼짐 (optech-hkg에서 넘어온 기기는 켜짐). 시동을 다시 걸면 적용됩니다."));
+  // OptechStockSccSpeed (2026-12-04, as optech-hkg): selfdrive/car/hyundai/carcontroller.py stock_scc_auto_speed,
+  // controlsd optech_stock_scc_target; manager.py starts it on for a device that comes from optech-hkg
+  hkg_section("순정 SCC");
+  hkg_items.append(toggle(hkg_tab, "OptechStockSccSpeed", "순정 SCC 자동 감속 (카메라·커브)",
+        "차의 순정 크루즈(SCC)로 달릴 때도 '주행' 탭의 '카메라 감속'과 '조향' 탭의 '커브 자동 감속'을 씁니다. "
+        "오픈파일럿이 SET-·RES+ 버튼을 대신 눌러 설정 속도를 내렸다가, 카메라나 커브를 지나면 원래 설정 속도로 다시 올립니다 "
+        "(optech-hkg와 같음).\n"
+        "줄이는 중에 운전자가 +나 -를 누르면 그 속도를 그대로 두고, 그 카메라·커브를 지날 때까지 더 건드리지 않습니다. "
+        "브레이크나 CANCEL로 크루즈가 꺼지면 거기서 그만합니다. 30km/h 밑으로는 내리지 않습니다.\n"
+        "'카메라 감속'이나 '커브 자동 감속'이 꺼져 있으면 그 부분은 동작하지 않습니다. 오픈파일럿이 가감속을 맡는 차는 "
+        "해당 없습니다 (원래 줄입니다).\n"
         "처음 값: 꺼짐 (optech-hkg에서 넘어온 기기는 켜짐). 시동을 다시 걸면 적용됩니다."));
   value(speed, "StartAccelApply", "출발 가속",
         "정차 후 출발할 때 처음 가속을 몇 % 줄지 정합니다(100% = 2.0m/s²). 출발이 굼뜨면 올려 보세요. 0:차 기본값",
@@ -846,7 +859,8 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   lane_priority_speed->setProperty("optechShowIf", "dp_lat_lane_priority_mode=1");  // optech web: as updateToggles
   steer->addItem(optech_section("커브"));
   toggle(steer, "dp_mapd_vision_turn_control", "커브 자동 감속",
-         "카메라로 앞 도로의 굽은 정도를 보고 커브에 맞는 속도로 미리 줄입니다. openpilot이 가감속을 맡는 차량만 해당됩니다.");
+         "카메라로 앞 도로의 굽은 정도를 보고 커브에 맞는 속도로 미리 줄입니다. 오픈파일럿이 가감속을 맡는 차량만 해당됩니다 "
+         "(현대·기아·제네시스 순정 SCC 차는 HKG 탭 '순정 SCC 자동 감속'을 켜면 버튼으로 줄입니다).");
   steer->addItem(optech_section("조향 세부 (커브에서 덜 꺾이거나 너무 꺾일 때)"));
   value(steer, "SteerRatioApply", "조향비 고정",
         "핸들을 돌린 만큼 바퀴가 꺾이는 비율(조향비)을 고정합니다(0.1 단위, 150=15.0). 0:자동 학습값 사용. 주행 중에도 몇 초 안에 적용됩니다.",

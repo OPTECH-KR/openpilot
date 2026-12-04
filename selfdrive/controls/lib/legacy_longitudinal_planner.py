@@ -53,6 +53,9 @@ class LongitudinalPlanner:
     self.cruise_source = 'cruise'
     self.vision_turn_controller = VisionTurnController(CP)
     self.accel_controller = AccelController()
+    # optech HKG > 순정 SCC 자동 감속 on a Hyundai / Kia / Genesis on its own SCC (read at start, as the car controller)
+    self.optech_stock_scc_turn = CP.carName == "hyundai" and not CP.openpilotLongitudinalControl and \
+                                 Params().get_bool("OptechStockSccSpeed")
 
     self.CP = CP
     self.mpc = LongitudinalMpc()
@@ -118,8 +121,11 @@ class LongitudinalPlanner:
     # Prevent divergence, smooth in current v_ego
     self.v_desired_filter.x = max(0.0, self.v_desired_filter.update(v_ego))
 
+    # optech HKG > 순정 SCC 자동 감속 (OptechStockSccSpeed): on the car's own SCC openpilot's speed control is off, so the
+    # curve speed is worked out while openpilot is on (as the new planner does) for the car controller's SET- / RES+
+    turn_on = not reset_state or (self.optech_stock_scc_turn and sm['controlsState'].enabled)
     # Get acceleration and active solutions for custom long mpc.
-    self.cruise_source, a_min_sol, v_cruise_sol = self.cruise_solutions(not reset_state, self.v_desired_filter.x,
+    self.cruise_source, a_min_sol, v_cruise_sol = self.cruise_solutions(turn_on, self.v_desired_filter.x,
                                                                         self.a_desired, v_cruise, sm)
 
     accel_limits = [A_CRUISE_MIN, get_max_accel(v_ego)]

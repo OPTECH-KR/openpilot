@@ -50,17 +50,23 @@ def optech_mark_built() -> bool:
 
 
 # settings every optech-hkg device has (hkg writes them at each start) and optech-spst does not use: a device with one
-# of them came from optech-hkg (OptechAutoHoldKeep below)
+# of them came from optech-hkg (OPTECH_HKG_LIKE_KEYS below)
 OPTECH_HKG_ONLY_KEYS = ("OptechBrakeResumeMode", "AutoResumeFromGas", "CruiseSpeedUnit", "AutoSyncCruiseSpeedMax")
+# HKG tab settings for what optech-hkg always does: HKG > 오토홀드 때 오픈파일럿 유지 (2026-12-04), HKG > 순정 SCC 자동
+# 감속 (camera / curve through the car's SET- / RES+, 2026-12-04)
+OPTECH_HKG_LIKE_KEYS = ("OptechAutoHoldKeep", "OptechStockSccSpeed")
 
 
-def optech_auto_hold_keep_default(params) -> None:
-  """HKG > 오토홀드 때 오픈파일럿 유지 (OptechAutoHoldKeep, 2026-12-04), set once: off on spst devices (auto hold turns
-  openpilot off, as before); on for a device that comes from optech-hkg (its settings stay since the params fix of
-  2026-12-03), as hkg always behaved. Call it before the defaults are written."""
-  if params.get("OptechAutoHoldKeep") is None:
-    from_hkg = any(os.path.exists(params.get_param_path(k)) for k in OPTECH_HKG_ONLY_KEYS)
-    params.put("OptechAutoHoldKeep", "1" if from_hkg else "0")
+def optech_hkg_like_defaults(params) -> None:
+  """The HKG tab settings in OPTECH_HKG_LIKE_KEYS, each set once: off on spst devices (as before); on for a device that
+  comes from optech-hkg (its settings stay since the params fix of 2026-12-03), as hkg always behaved. A value already
+  there (the user's) is never changed. Call it before the defaults are written."""
+  from_hkg = None
+  for key in OPTECH_HKG_LIKE_KEYS:
+    if params.get(key) is None:
+      if from_hkg is None:
+        from_hkg = any(os.path.exists(params.get_param_path(k)) for k in OPTECH_HKG_ONLY_KEYS)
+      params.put(key, "1" if from_hkg else "0")
 
 
 def optech_navi_link_migrate(params) -> None:
@@ -217,7 +223,7 @@ def manager_init() -> None:
     params.put("OptechOffShutdown", str(off_s))
   params.put_bool("OptechHud", True)  # the OPTECH 주행 화면 is always on, as on optech-hkg (no menu item)
   optech_navi_link_migrate(params)  # before the defaults: a new install has no old 내비 연동 방식 to move
-  optech_auto_hold_keep_default(params)  # before the defaults: a new install (no keys at all) is off
+  optech_hkg_like_defaults(params)  # before the defaults: a new install (no keys at all) is off
 
   # optech 빠른 부팅 (optech-hkg): the car list imports every car brand's code - seconds on the phone, and the screen
   # waits for it - so it is made again only after a build (new code) or when it is missing
