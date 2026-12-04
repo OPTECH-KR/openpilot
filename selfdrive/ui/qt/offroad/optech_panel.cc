@@ -891,6 +891,13 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   toggle(disp, "OptechShowGpsSpeed", "GPS 속도",
     "켜 두면(초록색) 주행 화면 설정 속도 칸 아래 작은 칸에 GPS로 잰 속도(km/h)를 초록 숫자로 보여 줍니다. 계기판 속도는 실제보다 몇 % 높게 "
     "나오므로, 실제로 몇 km/h로 달리는지 볼 때 씁니다. GPS가 안 잡히면 숫자 대신 초록 가로 막대가 나옵니다. 끄면 칸이 사라집니다. 처음 값: 꺼짐");
+  // OptechLeadSource '앞차 인식 표시' (onroad.cc drawOptechHud, read while driving; optech-hkg 2026-12-04 17e082041,
+  // Niro EV tester: OPKR showed V / R). Every brand (radard's lead)
+  toggle(disp, "OptechLeadSource", "앞차 인식 표시",
+    "켜 두면(초록색) 주행 화면의 앞차 표시(주황 삼각형) 위에('레이더 물체 표시'가 켜져 있거나 아주 먼 앞차는 오른쪽 옆에) 그 앞차를 무엇으로 찾았는지 크게 보여 줍니다.\n"
+    "레이더(초록): 레이더가 앞차를 잡고 있습니다. 차의 순정 크루즈를 쓰는 차는 차의 레이더가 앞차를 잡았다는 뜻입니다.\n"
+    "카메라(회색): 카메라(주행 모델)로만 보고 있고, 레이더는 아직 잡지 못했습니다.\n"
+    "레이더가 없는 차는 늘 카메라로 나옵니다. 처음 값: 꺼짐");
   toggle(disp, "ShowTpms", "타이어 공기압",
          "주행 화면 오른쪽 칸(차간 거리 위)에 네 바퀴의 타이어 공기압(psi)을 보여 줍니다. 위 줄이 앞바퀴(왼쪽·오른쪽), 아래 줄이 뒷바퀴입니다. "
          "현대·기아·제네시스처럼 공기압을 보내는 차에서만 나옵니다.");

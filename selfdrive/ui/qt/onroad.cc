@@ -225,6 +225,8 @@ void OnroadWindow::paintEvent(QPaintEvent *event) {
 // OnroadAlerts
 // optech-hkg 2026-11-25 alert look (drawn in optech_paint_alert, after the HUD helpers further down)
 static void optech_paint_alert(QPainter &p, float w, float h, const Alert &alert, bool hold, bool blink_on);
+// the '오토 홀드' alert: drawn small at the bottom centre like the auto hold box (optech-hkg 2026-12-04, OPTECH_HOLD2_*)
+static bool optech_hold_alert(const QString &type) { return type.startsWith("brakeHold/"); }
 
 void OnroadAlerts::updateAlert(const Alert &a) {
   // a 'danger' alert blinks: repaint it every frame
@@ -593,6 +595,8 @@ void AnnotatedCameraWidget::updateState(const UIState &s) {
     optech_show_tpms = op_params.getBool("ShowTpms");
     optech_show_gps = op_params.getBool("ShowGpsInfo");
     optech_show_gps_speed = op_params.getBool("OptechShowGpsSpeed");  // 화면 > GPS 속도 (optech-hkg 2026-11-27)
+    // 화면 > 앞차 인식 표시 (optech-hkg 2026-12-04): off unless turned on (also when missing)
+    optech_show_lead_source = op_params.getBool("OptechLeadSource");
     optech_show_bsd = op_params.getBool("ShowBlindSpot");
     optech_show_conn = op_params.getBool("ShowConnInfo");
     optech_show_radar = std::atoi(op_params.get("ShowRadarInfo").c_str());
@@ -624,6 +628,7 @@ void AnnotatedCameraWidget::updateState(const UIState &s) {
     optech_lead = sm.alive("radarState") && lead.getStatus();
     optech_lead_d = lead.getDRel();
     optech_lead_v = lead.getVLead();
+    optech_lead_radar = lead.getRadar();
   }
   optech_radar_tracks = sm.alive("liveTracks") && sm["liveTracks"].getLiveTracks().size() > 1;
   // navigation app (TmapNda / 당근내비, selfdrive/optech/road_speed_limiter.py): sent about 5 times a second
@@ -650,6 +655,9 @@ void AnnotatedCameraWidget::updateState(const UIState &s) {
     optech_bump_dist = 0;
   }
   optech_msg_box = cs.getAlertSize() != cereal::ControlsState::AlertSize::NONE || car_state.getBrakeHoldActive();
+  // the auto hold box / '오토 홀드' alert sits on the road name's spot now (optech-hkg 2026-12-04): no road name meanwhile
+  optech_hold_low = cs.getAlertSize() != cereal::ControlsState::AlertSize::NONE
+                  ? optech_hold_alert(QString::fromStdString(cs.getAlertType())) : car_state.getBrakeHoldActive();
   optech_long = s.scene.longitudinal_control;
   // the top-left first box (optech-hkg 2026-11-28, names per car by the user): what kind of cruise this car has.
   // No adaptive cruise: Hyundai / Kia NON_SCC (Ray EV, Porter II EV, NO SCC trims: HyundaiFlags.NON_SCC 2048), GM cars
@@ -986,6 +994,12 @@ static int optech_fit(QPainter &p, const QString &text, int px, float max_w) {
 // optech-hkg 2026-11-27: the auto hold box and the auto hold / parking brake alerts share one size (K7 HEV tester: the
 // big '오토 홀드 작동 중' was too big -> 72, then the user "30% bigger" -> 94)
 static const float OPTECH_HOLD_FS = 94, OPTECH_HOLD_H = 143, OPTECH_HOLD_MINW = 494, OPTECH_HOLD_SIDE = 117;
+// optech-hkg 2026-12-04 83242fdf1 (user, photo with a blue box under the old one): the auto hold box and the auto hold
+// alert ('오토 홀드') only, about 2/3 the size and at the bottom centre, just above the screen edge (box ~420 x 98, bottom
+// 42 above the edge, where the road name is - the road name is left out meanwhile, optech_hold_low). The other compact
+// alerts (주차 브레이크, 신호, 후진 ...) keep the size above.
+static const float OPTECH_HOLD2_FS = 64, OPTECH_HOLD2_H = 98, OPTECH_HOLD2_MINW = 420, OPTECH_HOLD2_SIDE = 80,
+                   OPTECH_HOLD2_BOTTOM = 42;
 static void optech_paint_alert(QPainter &p, float W, float H, const Alert &alert, bool hold, bool blink_on) {
   const float cx = W / 2.f;
   const QColor green(80, 230, 60), white(255, 255, 255);
@@ -993,9 +1007,9 @@ static void optech_paint_alert(QPainter &p, float W, float H, const Alert &alert
     if (!hold) return;
     const float maxw = std::min(1300.f, W - 2 * 430.f);  // between the left and right columns
     const QString txt = "오토홀드";
-    const int fs = optech_fit(p, txt, (int)OPTECH_HOLD_FS, maxw - 60);
-    const float h = OPTECH_HOLD_H, top = H * 0.75f - h / 2;
-    const float w = std::min(maxw, std::max(OPTECH_HOLD_MINW, (float)optech_text_w(p, txt, fs) + OPTECH_HOLD_SIDE));
+    const int fs = optech_fit(p, txt, (int)OPTECH_HOLD2_FS, maxw - 60);
+    const float h = OPTECH_HOLD2_H, top = H - OPTECH_HOLD2_BOTTOM - h;
+    const float w = std::min(maxw, std::max(OPTECH_HOLD2_MINW, (float)optech_text_w(p, txt, fs) + OPTECH_HOLD2_SIDE));
     optech_box(p, cx - w / 2, top, w, h, QColor(10, 10, 10, 215), 22, 4, QColor(235, 235, 235, 230));
     optech_txt(p, cx, top + h / 2, txt, fs, green, 0, 1);
     return;
@@ -1015,14 +1029,18 @@ static void optech_paint_alert(QPainter &p, float W, float H, const Alert &alert
                                               "reverseGear/permanent", "joystickDebug/permanent"};
   bool compact = false;
   for (const char *ct : compact_types) compact = compact || alert.type.startsWith(ct);
-  const int fs1 = optech_fit(p, t1, compact ? (int)OPTECH_HOLD_FS : one_line ? (full ? 144 : 132) : (full ? 124 : 108), maxw - 60);
+  const bool hold_low = optech_hold_alert(alert.type);  // 오토 홀드: small, bottom centre (optech-hkg 2026-12-04)
+  const int fs1 = optech_fit(p, t1, hold_low ? (int)OPTECH_HOLD2_FS : compact ? (int)OPTECH_HOLD_FS
+                                  : one_line ? (full ? 144 : 132) : (full ? 124 : 108), maxw - 60);
   const int fs2 = optech_fit(p, t2, 70, maxw - 60), fs3 = 54;
   const float tw = std::max(optech_text_w(p, t1, fs1), t2.isEmpty() ? 0 : optech_text_w(p, t2, fs2));
-  const float pad = compact ? (OPTECH_HOLD_H - OPTECH_HOLD_FS * 0.95f) / 2 : 26;
+  const float pad = hold_low ? (OPTECH_HOLD2_H - OPTECH_HOLD2_FS * 0.95f) / 2
+                  : compact ? (OPTECH_HOLD_H - OPTECH_HOLD_FS * 0.95f) / 2 : 26;
   const float l1 = fs1 * 0.95f, l2 = t2.isEmpty() ? 0 : fs2 * 0.95f + 14, l3 = line3.isEmpty() ? 0 : fs3 * 0.95f + 12;
   const float h = pad + l1 + l2 + l3 + pad;
-  const float w = std::min(maxw, compact ? std::max(OPTECH_HOLD_MINW, tw + OPTECH_HOLD_SIDE) : std::max(640.f, tw + 100));
-  const float top = std::min(H * 0.75f - h / 2, H - 20.f - h), x = cx - w / 2;
+  const float w = std::min(maxw, hold_low ? std::max(OPTECH_HOLD2_MINW, tw + OPTECH_HOLD2_SIDE)
+                               : compact ? std::max(OPTECH_HOLD_MINW, tw + OPTECH_HOLD_SIDE) : std::max(640.f, tw + 100));
+  const float top = hold_low ? H - OPTECH_HOLD2_BOTTOM - h : std::min(H * 0.75f - h / 2, H - 20.f - h), x = cx - w / 2;
   QColor fill(10, 10, 10, 215), line(235, 235, 235, 230), c1 = green;
   float lw = 4;
   if (alert.status == cereal::ControlsState::AlertStatus::CRITICAL) {
@@ -1519,6 +1537,10 @@ void AnnotatedCameraWidget::drawOptechHud(QPainter &p) {
     }
   }
 
+  // radar objects ('레이더 물체 표시') under the lead mark, its label and info, as optech-hkg draws them (ui_draw_radar_info
+  // before drawOptechHud; 2026-12-04: a car in the next lane half covered the '앞차 인식 표시' label)
+  drawOptechRadar(p);
+
   // ======================= lead: amber triangle + info under it (the info steps aside while a message box is up) ======
   if (optech_lead) {
     const QPointF &v = uiState()->scene.lead_vertices[0];
@@ -1529,6 +1551,21 @@ void AnnotatedCameraWidget::drawOptechHud(QPainter &p) {
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(239, 159, 39));
     p.drawPolygon(tri);
+    // '앞차 인식 표시' (OptechLeadSource, optech-hkg 2026-12-04 17e082041, Niro EV tester; OPKR showed V / R): what found
+    // this lead, big and bold above the mark - '레이더' (green) when radard matched a radar point (for stock SCC cars the
+    // SCC radar's own lead), '카메라' (grey) when only the driving model sees it
+    if (optech_show_lead_source) {
+      const float tag_w = 170, tag_h = 66;
+      float tag_x = x, tag_top = y - 6 - 14 - tag_h;
+      // a far lead sits near the horizon: above it the label would touch the turn info box (bottom ~470), so it goes
+      // beside the mark instead (clear of the info box below, which starts at y + 44). spst: also while '레이더 물체
+      // 표시' is on (ShowRadarInfo, on by default here): the lead's own radar speed box sits just above the mark and
+      // half covered the label (.10 photo 2026-12-04; optech-hkg draws the label over that box instead)
+      if (tag_top < 480 || optech_show_radar > 0) { tag_x = x + 28 + 14 + tag_w / 2; tag_top = y + 36 - tag_h; }
+      optech_box(p, tag_x - tag_w / 2, tag_top, tag_w, tag_h,
+                 optech_lead_radar ? QColor(24, 140, 64, 235) : QColor(80, 80, 80, 220), 14, 3, white);
+      optech_txt(p, tag_x, tag_top + tag_h / 2, optech_lead_radar ? "레이더" : "카메라", 46, white, 0, 1);
+    }
   }
   if (optech_lead && !optech_msg_box) {
     const QPointF &v = uiState()->scene.lead_vertices[0];
@@ -1547,7 +1584,6 @@ void AnnotatedCameraWidget::drawOptechHud(QPainter &p) {
     }
   }
 
-  drawOptechRadar(p);
   drawOptechRight(p);
 
   // rear side warning (cars with blind spot monitoring), from 30 km/h
@@ -1862,6 +1898,7 @@ void AnnotatedCameraWidget::drawLead(QPainter &painter, const cereal::RadarState
 }
 
 void AnnotatedCameraWidget::drawRoadName(QPainter &p) {
+  if (optech_hold_low) return;  // the auto hold box is on this spot (optech-hkg 2026-12-04)
   p.setFont(InterFont(55, QFont::Bold));
   drawText(p, rect().center().x(), rect().bottom() - 20, roadName, 200);
 }
