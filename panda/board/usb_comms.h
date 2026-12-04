@@ -24,7 +24,8 @@ int get_health_pkt(void *dat) {
   health->can_rx_errs_pkt = can_rx_errs;
   health->can_send_errs_pkt = can_send_errs;
   health->can_fwd_errs_pkt = can_fwd_errs;
-  health->gmlan_send_errs_pkt = gmlan_send_errs;
+  // optech 2026-12-04: no GMLAN on a comma two -> when the panda joined an MDPS 저속개조 (safety_mdps_probe.h)
+  health->gmlan_send_errs_pkt = (gmlan_send_errs != 0U) ? gmlan_send_errs : mdps_probe_report();
   health->car_harness_status_pkt = car_harness_status;
   health->usb_power_mode_pkt = usb_power_mode;
   health->safety_mode_pkt = (uint8_t)(current_safety_mode);

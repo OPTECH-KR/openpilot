@@ -45,8 +45,20 @@ LOG_DIR = "/data/optech_canlog" if RECORD_ALWAYS else "/data/drivelog"
 HKG_MDPS_FLAGS = 1048576 | 8388608  # values.HyundaiFlags.MDPS_BUS1 | MDPS_OBD (not imported: keep this file light)
 PANDA_FIELDS = ("uptime", "safetyModel", "safetyParam", "controlsAllowed", "ignitionLine", "ignitionCan", "heartbeatLost",
                 "faultStatus", "harnessStatus", "pandaType", "powerSaveEnabled", "usbPowerMode", "canSendErrs",
-                "canFwdErrs", "canRxErrs", "safetyRxInvalid", "safetyTxBlocked")
+                "canFwdErrs", "canRxErrs", "safetyRxInvalid", "safetyTxBlocked", "gmlanSendErrs")
 PANDA_COUNTERS = ("uptime", "canSendErrs", "canFwdErrs", "canRxErrs", "safetyRxInvalid", "safetyTxBlocked")
+MDPS_JOIN_HOW = {0: "none", 1: "fast", 2: "obd-after-ems", 3: "harness-bus1"}
+
+
+def mdps_join(v):
+  """12-04: the panda's own MDPS 저속개조 report (panda safety_mdps_probe.h mdps_probe_report, sent in
+  pandaState.gmlanSendErrs - a comma two has no GMLAN). None for an older panda / a GMLAN error count."""
+  if not isinstance(v, int) or not (v >> 31) & 1:
+    return None
+  first, delay = (v >> 12) & 4095, v & 4095
+  flags = [n for b, n in ((27, "car"), (26, "obdCarbus"), (25, "obdOther"), (24, "obdLines")) if (v >> b) & 1]
+  return {"how": MDPS_JOIN_HOW.get((v >> 28) & 7, "?"), "firstMdps_s": None if first == 0 else first / 100.,
+          "joinAfter_s": None if delay == 4095 else delay / 100., "flags": flags}
 
 
 def phone_uptime():
@@ -124,6 +136,9 @@ def panda_dict(ps):
     d["faults"] = [str(x) for x in ps.faults]
   except Exception:  # noqa: BLE001
     pass
+  join = mdps_join(d.get("gmlanSendErrs"))
+  if join is not None:
+    d["mdpsJoin"] = join
   return d
 
 

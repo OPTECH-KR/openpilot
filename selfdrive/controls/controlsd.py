@@ -227,6 +227,21 @@ class Controls:
     if self.ray_pedal and Params().get_bool(AUTO_ENGAGE_PARAM):
       self.enableAutoEngage = 1
     self.ray_gas_prev = False
+    # K5 JF 2016-2019 with openpilot long (2026-12-04 tester, SCC2 long mod): gas with speed control off, see update
+    from selfdrive.car.hyundai.values import CAR as HKG_CAR
+    self.k5jf_long = self.CP.carName == "hyundai" and self.CP.carFingerprint == HKG_CAR.KIA_K5_JF and \
+                     self.CP.openpilotLongitudinalControl
+    # MDPS 저속개조 (2026-12-04, Niro HEV tester; OPKR's way, its canlogs: steering 3.5-40 km/h with the cruise main
+    # only, SET never pressed). Stock SCC cars already engage steering only on the cruise main's rising edge
+    # (interfaces.py pcmEnable) - but only at that instant: main pressed in P / during calibration, or any disengage
+    # later (R gear, a fault) left steering off until the main was pressed again. Here, like OPKR: while the main is
+    # on, steering comes back by itself 0.5 s after nothing blocks it. The driver's CANCEL (long press) or main off
+    # stops that until the next main off -> on.
+    from selfdrive.car.hyundai.values import HyundaiFlags
+    self.mdps_main_engage = self.CP.carName == "hyundai" and bool(self.CP.flags & HyundaiFlags.MDPS_BUS1.value)
+    self.mdps_main_armed = False
+    self.mdps_main_prev = False
+    self.mdps_main_wait = 0
     self.right_lane_visible = False
     self.left_lane_visible = False
 
@@ -603,6 +618,18 @@ class Controls:
 
     self.current_alert_types = [ET.PERMANENT]
 
+    # MDPS 저속개조: the cruise main turning on arms steering-only engage; main off or the driver's CANCEL disarms it
+    if self.mdps_main_engage:
+      main_on = CS.cruiseState.available
+      if main_on and not self.mdps_main_prev:
+        self.mdps_main_armed = True
+      elif not main_on:
+        self.mdps_main_armed = False
+      if EventName.buttonCancel in self.events.names and self.mdps_main_armed:
+        self.mdps_main_armed = False
+        diag_write("cruise: MDPS 저속개조 - CANCEL -> steering stays off until the cruise main is turned off and on")
+      self.mdps_main_prev = main_on
+
     # ENABLED, SOFT DISABLING, PRE ENABLING, OVERRIDING
     if self.state != State.disabled:
       # user and immediate disable always have priority in a non-disabled state
@@ -664,12 +691,23 @@ class Controls:
         self.autoEngageCounter -= 1
       elif self.autoEngageCounter == 0 and self.enableAutoEngage>0:
         autoEngage = True
+      # MDPS 저속개조: main on -> steering on 0.5 s after nothing blocks it (D, calibration done, ...); waits silently
+      # while something does, so no '사용 불가' alert keeps popping up
+      mdps_main = False
+      if self.mdps_main_armed and not self.events.any(ET.NO_ENTRY) and not self.events.any(ET.ENABLE):
+        self.mdps_main_wait += 1
+        mdps_main = self.mdps_main_wait >= int(0.5 / DT_CTRL)
+      else:
+        self.mdps_main_wait = 0
+      if mdps_main:
+        autoEngage = True
       if self.events.any(ET.ENABLE) or autoEngage:
         if self.events.any(ET.NO_ENTRY):
           self.current_alert_types.append(ET.NO_ENTRY)
 
         else:
           self.enableAutoEngage = 0
+          self.mdps_main_wait = 0
           if self.events.any(ET.PRE_ENABLE):
             self.state = State.preEnabled
           elif self.events.any(ET.OVERRIDE_LATERAL) or self.events.any(ET.OVERRIDE_LONGITUDINAL):
@@ -687,6 +725,9 @@ class Controls:
           # cruise control on = it keeps the speed, steering only
           if self.ray_pedal and ((autoEngage and not self.events.any(ET.ENABLE)) or CS.cruiseState.enabled):
             self.cruise_helper.longActiveUser = 0
+          if mdps_main:
+            self.cruise_helper.longActiveUser = 0  # the main button: steering only (SET / RES add speed control)
+            diag_write(f"cruise: MDPS 저속개조 - cruise main on -> steering back on by itself ({CS.vEgo * 3.6:.0f} km/h)")
           diag_write(f"cruise: engaged, {'steering + speed control' if self.cruise_helper.longActiveUser > 0 else 'steering only'} "
                      f"({'openpilot long' if self.CP.openpilotLongitudinalControl else 'stock SCC'}, car SCC "
                      f"{'on' if CS.cruiseState.enabled else 'off'}, {CS.vEgo * 3.6:.0f} km/h)")
@@ -740,6 +781,12 @@ class Controls:
     CC.longActive = longActiveEnabled and not longOverrideFlag# and not CS.brakeHoldActive
     #CC.longOverride = longActiveEnabled and longOverrideFlag
     CC.longOverride = CC.longEnabled and longOverrideFlag
+    # optech 2026-12-04 (K5 JF 2016 tester, SCC2 long mod): with speed control off (steering only) the gas still made
+    # an 'override' and the car's ESC got SCC12 ACCMode 2: its ACC came on with every press of the gas (the drive
+    # record's car SCC on/off, 125 times with the gas) and the old ESC braked against the driver. Speed control off
+    # = nothing to override: the SCC messages stay as with the foot off the gas. AUTO HOLD keeps its own handling.
+    if self.k5jf_long and longActiveUser <= 0 and not CS.brakeHoldActive:
+      CC.longOverride = False
 
     if not CC.longEnabled:
       self.cruise_helper.longActiveUser = 0
