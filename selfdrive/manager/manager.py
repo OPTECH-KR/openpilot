@@ -340,7 +340,11 @@ def manager_thread() -> None:
   params = Params()
 
   ignore: List[str] = []
-  if params.get("DongleId", encoding='utf8') in (None, UNREGISTERED_DONGLE_ID):
+  # optech 2026-12-05: an all-zero id ('000000', left by other forks; dp keeps the old id while
+  # dp_device_enable_comma_registration is off) is no comma registration either. comma closed athena's connection at once
+  # and athenad reconnected about 50 times a minute (12-15 % CPU, mobile data), so it does not run, as when unregistered
+  dongle_id = params.get("DongleId", encoding='utf8')
+  if dongle_id in (None, UNREGISTERED_DONGLE_ID) or set(dongle_id) <= {"0"}:
     ignore += ["manage_athenad", "uploader"]
   if os.getenv("NOBOARD") is not None:
     ignore.append("pandad")

@@ -589,7 +589,10 @@ def get_logs_to_send_sorted() -> List[str]:
 
 
 def log_handler(end_event: threading.Event) -> None:
-  if PC:
+  # optech 2026-12-05: the C2's Python 3.8 has no os.getxattr (xattr_cache), so get_logs_to_send_sorted failed before
+  # last_scan was set and this loop retried at once, about 20 exceptions a second into swaglog (athenad 12-15 % CPU,
+  # /data/log full of tracebacks). Without it the sent mark cannot be kept, so no log forwarding at all
+  if PC or not hasattr(os, "getxattr"):
     return
 
   log_files = []
@@ -652,6 +655,9 @@ def log_handler(end_event: threading.Event) -> None:
 
 def stat_handler(end_event: threading.Event) -> None:
   while not end_event.is_set():
+    if not os.path.isdir(STATS_DIR):  # optech 2026-12-05: no statsd on the C2 = no /data/stats (was an exception each loop)
+      end_event.wait(10)
+      continue
     last_scan = 0.
     curr_scan = time.monotonic()
     try:
