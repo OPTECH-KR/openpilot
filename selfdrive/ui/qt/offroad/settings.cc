@@ -1064,12 +1064,54 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   optech_web_choice(brake_resume_btn, "OptechBrakeResumeMode", brake_resume_names, {"0", "1", "2"});
   cruiseToggles->addItem(brake_resume_btn);
   // OptechGasResume (cruise_helper): brake, then straight onto the gas also brings speed control back (driver feedback)
-  cruiseToggles->addItem(new ParamControl("OptechGasResume", "악셀로 다시 켜기",
+  ParamControl *gas_resume = new ParamControl("OptechGasResume", "악셀로 다시 켜기",
     "켜 두면(초록색) 브레이크로 꺼진 가감속이, 악셀을 밟고 있을 때도 다시 켜집니다. "
-    "시속 30km 이상에서 악셀을 0.5초 넘게 밟고 있으면, 그때 속도로 켜집니다. "
+    "아래 '악셀로 켜지는 속도'(처음 값 시속 30km) 이상에서 악셀을 0.5초 넘게 밟고 있으면, "
+    "아래 '악셀로 켜질 때 속도'(처음 값: 그때 속도)로 켜집니다. "
     "악셀을 더 밟아 빨라지면 설정 속도도 따라 올라갑니다 (속도 탭 '가속페달 속도 맞춤 상한'까지). "
     "핸들을 많이 꺾었거나 빨간 신호 앞에서는 켜지지 않고, 크루즈 버튼으로 직접 끈 뒤에도 켜지지 않습니다.",
-    ROAD_ICON, this));
+    ROAD_ICON, this);
+  cruiseToggles->addItem(gas_resume);
+  // OptechGasResumeSpeed / OptechGasResumeTarget (cruise_helper, read while driving; 2026-12-03 Niro EV tester: from 70 km/h
+  // and back to the set speed from before braking, as he had changed OPKR). Shown only while '악셀로 다시 켜기' is on
+  {
+    auto gr_speed_btn = new ButtonControl("", "선택",
+      "'악셀로 다시 켜기'가 켜져 있을 때, 이 속도(km/h) 이상에서 악셀을 밟고 있어야 다시 켜집니다. "
+      "이보다 느릴 때는 악셀을 밟아도 꺼진 채로 있습니다. 처음 값 30.");
+    const QList<int> gr_speeds = {30, 40, 50, 60, 70, 80, 90, 100};
+    QStringList gr_names;
+    for (int v : gr_speeds) gr_names << QString("%1km/h").arg(v);
+    auto gr_index = [=]() {
+      const int i = gr_speeds.indexOf(std::atoi(Params().get("OptechGasResumeSpeed").c_str()));
+      return i < 0 ? 0 : i;
+    };
+    auto gr_refresh = [=]() { gr_speed_btn->setTitle("악셀로 켜지는 속도: " + gr_names[gr_index()]); };
+    QObject::connect(gr_speed_btn, &ButtonControl::clicked, [=]() {
+      const QString sel = MultiOptionDialog::getSelection("악셀로 켜지는 속도", gr_names, gr_names[gr_index()], this);
+      if (sel.isEmpty()) return;
+      Params().put("OptechGasResumeSpeed", std::to_string(gr_speeds[gr_names.indexOf(sel)]));
+      gr_refresh();
+    });
+    gr_refresh();
+    choice_refresh.append(gr_refresh);
+    optech_web_choice(gr_speed_btn, "OptechGasResumeSpeed", gr_names, optech_int_values(gr_speeds));
+    ButtonControl *gr_target = choice("OptechGasResumeTarget", "악셀로 켜질 때 속도",
+      "'악셀로 다시 켜기'로 가감속이 다시 켜질 때의 설정 속도입니다.\n"
+      "그때 속도(처음 값): 악셀을 밟고 달리던 그 속도로 켜집니다.\n"
+      "브레이크 전 설정 속도: 브레이크를 밟기 전에 쓰던 설정 속도로 켜집니다. "
+      "그 속도가 지금보다 빠르면 악셀을 떼도 그 속도까지 다시 가속합니다. "
+      "지금보다 느리면, 악셀을 밟고 있는 동안 속도 탭 '가속페달 속도 맞춤 상한'에 따라 설정 속도가 지금 속도로 올라갈 수 있습니다.",
+      {"그때 속도", "브레이크 전 설정 속도"});
+    const QList<QWidget*> gr_items = {gr_speed_btn, gr_target};
+    for (auto w : gr_items) w->setProperty("optechShowIf", "OptechGasResume>0");  // optech web: as below
+    QObject::connect(gas_resume, &ToggleControl::toggleFlipped, [=](bool on) {
+      for (auto w : gr_items) w->setVisible(on);
+    });
+    for (auto w : gr_items) cruiseToggles->addItem(w);
+    // only after they are in the list (a parentless widget shown on its own crashes the C2 EGLFS, see 카메라 감속)
+    const bool gr_shown = Params().getBool("OptechGasResume");
+    for (auto w : gr_items) w->setVisible(gr_shown);
+  }
   cruiseToggles->addItem(choice("SoftHoldMode", "소프트홀드",
     "정차 후 브레이크를 떼도 차를 멈춘 상태로 잡아 주는 기능입니다.\n"
     "사용 안 함(처음 값) / 사용 / SCC와 함께 사용 (일부 차량은 전자식 주차 브레이크가 걸릴 수 있음)",
@@ -1411,6 +1453,12 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   dispToggles->addItem(new ParamControl("OptechShowGapBox", "차간 거리 표시",
     "켜 두면(초록색) 주행 화면 오른쪽 아래 기어 칸 위에 차간 거리 단계(막대 4칸)를 보여 줍니다. "
     "차의 계기판이나 HUD에 차간 거리가 이미 나오면 꺼도 됩니다. 끄면 기어만 보입니다.", SHELL_ICON, this));
+  // OptechLeadSource (paint.cc drawOptechHud, read while driving; 2026-12-03 Niro EV tester: OPKR showed V / R)
+  dispToggles->addItem(new ParamControl("OptechLeadSource", "앞차 인식 표시",
+    "켜 두면(초록색) 주행 화면의 앞차 표시(주황 삼각형) 위에(아주 먼 앞차는 오른쪽 옆에) 그 앞차를 무엇으로 찾았는지 크게 보여 줍니다.\n"
+    "레이더(초록): 레이더가 앞차를 잡고 있습니다. 순정 크루즈(SCC)를 쓰는 차는 차의 SCC 레이더가 앞차를 잡았다는 뜻입니다.\n"
+    "카메라(회색): 카메라(주행 모델)로만 보고 있고, 레이더는 아직 잡지 못했습니다.\n"
+    "레이더가 없는 차는 늘 카메라로 나옵니다. 처음 값: 꺼짐", SHELL_ICON, this));
   dispToggles->addItem(new ParamControl("ShowBlindSpot", "후측방(BSD) 경고", "켜 두면(초록색) 옆 차로 뒤쪽에 차가 있을 때 도로 양옆(앞차 정보 옆)에 노란 차량 표시가 뜹니다. 그쪽으로 방향지시등을 켜면 그 표시가 깜빡입니다. 시속 30km 이상에서만 보이고, 차에 후측방 감지(BSD)가 있어야 합니다.", SHELL_ICON, this));
   // ShowRadarInfo '레이더 물체 표시' (paint.cc ui_draw_radar_info): 0 off, 1 moving objects + speed,
   // 2 also how far to the side, 3 also stopped objects (amber "정지")
