@@ -1097,6 +1097,7 @@ static void optech_turn_arrow(const UIState* s, float x, float y, float S, int k
 }
 
 static bool optech_alert_up();  // defined after the alert globals
+static bool optech_hold_alert_up();  // 오토 홀드 / 소프트 오토홀드 alert up (defined with the hold box sizes)
 
 // the device has a battery (a phone used as the device; the comma two has none): read once from the kernel
 static bool optech_has_battery() {
@@ -1615,6 +1616,20 @@ static void drawOptechHud(const UIState* s) {
             nvgBeginPath(s->vg);
             nvgMoveTo(s->vg, x, y - 6); nvgLineTo(s->vg, x + 28, y + 36); nvgLineTo(s->vg, x - 28, y + 36); nvgClosePath(s->vg);
             nvgFillColor(s->vg, nvgRGBA(239, 159, 39, 255)); nvgFill(s->vg);
+            // '앞차 인식 표시' (OptechLeadSource, 2026-12-03 Niro EV tester; OPKR showed V / R): what found this lead, big
+            // and bold above the mark - '레이더' (green) when radard matched a radar point (for stock SCC cars the SCC
+            // radar's own lead), '카메라' (grey) when only the driving model sees it
+            if (s->show_lead_source) {
+                const bool by_radar = lead.getRadar();
+                const float tag_w = 170, tag_h = 66;
+                float tag_x = x, tag_top = y - 6 - 14 - tag_h;
+                // a far lead sits near the horizon: above it the label would touch the turn info box (bottom ~470, 200 m on
+                // .246), so it goes beside the mark instead (clear of the info box below, which starts at y + 44)
+                if (tag_top < 480) { tag_x = x + 28 + 14 + tag_w / 2; tag_top = y + 36 - tag_h; }
+                carrot_round_box(s, tag_x - tag_w / 2, tag_top, tag_w, tag_h,
+                                 by_radar ? nvgRGBA(24, 140, 64, 235) : nvgRGBA(80, 80, 80, 220), COLOR_WHITE, 14, 3);
+                optech_text_vc(s, tag_x, tag_top + tag_h / 2, by_radar ? "레이더" : "카메라", 46, COLOR_WHITE, NVG_ALIGN_CENTER);
+            }
             const float d = lead.getDRel(), vl = std::max(0.f, lead.getVLead() * unit), ve = car_state.getVEgo();
             char l1[32], l2[32], l3[32];
             snprintf(l1, sizeof(l1), "%s %.0fm", "거리", d);
@@ -1730,7 +1745,11 @@ static void drawOptechHud(const UIState* s) {
             const size_t colon = rn.find(':');
             if (colon != std::string::npos) rn = rn.substr(0, colon);
             while (!rn.empty() && rn.back() == ' ') rn.pop_back();
-            if (activeNDA > 0 && !rn.empty()) {
+            // the auto hold / soft hold box sits on this spot now (2026-12-04): no road name while it shows
+            const bool hold_box_low = optech_hold_alert_up() ||
+                (!optech_alert_up() && (car_state.getBrakeHoldActive() ||
+                                        sm["carControl"].getCarControl().getHudControl().getSoftHold()));
+            if (activeNDA > 0 && !rn.empty() && !hold_box_low) {
                 optech_text_vc(s, s->fb_w / 2.f, s->fb_h - 62, rn.c_str(), 58, nvgRGBA(255, 255, 255, 215), NVG_ALIGN_CENTER);
             }
         }
@@ -3016,6 +3035,14 @@ void ui_draw(UIState *s, int w, int h) {
 // auto hold / soft hold box and the auto hold / parking brake / soft hold alerts: one size for all of them
 // (K7 HEV tester 72 / 110 / 380 / 90, then user 2026-11-27 "30% bigger")
 static const float OPTECH_HOLD_FS = 94, OPTECH_HOLD_H = 143, OPTECH_HOLD_MINW = 494, OPTECH_HOLD_SIDE = 117;
+// auto hold / soft hold only (user 2026-12-04, photo with a blue box under the old one): about 2/3 the size and at the
+// bottom centre, just above the screen edge (box ~420 x 98, bottom 42 above the edge, where the road name is - the road
+// name is left out meanwhile). The other compact alerts (주차 브레이크, 신호, 후진 ...) keep the size above.
+static const float OPTECH_HOLD2_FS = 64, OPTECH_HOLD2_H = 98, OPTECH_HOLD2_MINW = 420, OPTECH_HOLD2_SIDE = 80,
+                   OPTECH_HOLD2_BOTTOM = 42;
+static bool optech_hold_alert_up() {
+    return optech_alert_up() && (alert.type.startsWith("brakeHold/") || alert.type.startsWith("autoHold/"));
+}
 
 // optech HUD alert (user 2026-11-25: the bare yellow letters were hard to read, ran into the lead car info and did
 // not match the HUD): a rounded box low in the middle (3/4 of the screen height, like the picture the user sent; the
@@ -3038,8 +3065,11 @@ static void optech_draw_alert(UIState* s) {
                                                 "trafficSignChanged/", "reverseGear/permanent", "joystickDebug/permanent"};
     bool compact = false;
     for (const char* ct : compact_types) compact = compact || alert.type.startsWith(ct);
-    float fs1 = compact ? OPTECH_HOLD_FS : one_line ? (full ? 144 : 132) : (full ? 124 : 108), fs2 = 70, fs3 = 54;
-    const float pad = compact ? (OPTECH_HOLD_H - OPTECH_HOLD_FS * 0.95f) / 2 : 26;
+    const bool hold_low = optech_hold_alert_up();  // 오토 홀드 / 소프트 오토홀드: small, bottom centre (2026-12-04)
+    float fs1 = hold_low ? OPTECH_HOLD2_FS : compact ? OPTECH_HOLD_FS : one_line ? (full ? 144 : 132) : (full ? 124 : 108),
+          fs2 = 70, fs3 = 54;
+    const float pad = hold_low ? (OPTECH_HOLD2_H - OPTECH_HOLD2_FS * 0.95f) / 2
+                    : compact ? (OPTECH_HOLD_H - OPTECH_HOLD_FS * 0.95f) / 2 : 26;
     // user 2026-11-27: long lines (openpilot Unavailable, Calibration in Progress: 40%) shrank too much in a 1060 wide
     // box -> up to 1420 wide (x 250..1670: the left column ends above the box, the right one starts at 1710)
     const float maxw = std::min(1420.f, s->fb_w - 2 * 250.f);
@@ -3051,8 +3081,12 @@ static void optech_draw_alert(UIState* s) {
     if (w2 > maxw - 60) { fs2 *= (maxw - 60) / w2; w2 = maxw - 60; }
     tw = std::max(w1, w2);
     const float l1 = fs1 * 0.95f, l2 = t2.empty() ? 0 : fs2 * 0.95f + 14, l3 = line3 ? fs3 * 0.95f + 12 : 0;
-    const float h = pad + l1 + l2 + l3 + pad, w = std::min(maxw, compact ? std::max(OPTECH_HOLD_MINW, tw + OPTECH_HOLD_SIDE) : std::max(640.f, tw + 100));
-    const float cx = s->fb_w / 2.f, top = std::min(s->fb_h * 0.75f - h / 2, s->fb_h - 20.f - h), x = cx - w / 2;  // low, like the user's picture
+    const float h = pad + l1 + l2 + l3 + pad,
+                w = std::min(maxw, hold_low ? std::max(OPTECH_HOLD2_MINW, tw + OPTECH_HOLD2_SIDE)
+                                 : compact ? std::max(OPTECH_HOLD_MINW, tw + OPTECH_HOLD_SIDE) : std::max(640.f, tw + 100));
+    const float cx = s->fb_w / 2.f, x = cx - w / 2,
+                top = hold_low ? s->fb_h - OPTECH_HOLD2_BOTTOM - h
+                               : std::min(s->fb_h * 0.75f - h / 2, s->fb_h - 20.f - h);  // low, like the user's picture
     const bool blink_on = (s->sm->frame % 12) < 7;
     // normal (information, e.g. auto hold): like the other fork's AUTO HOLD box the user liked - see-through dark box,
     // light outline, green first line, white second line. Take action / danger: filled orange / blinking red, white
@@ -3080,17 +3114,17 @@ static void optech_draw_hold(UIState* s) {
     // the same look as a normal alert: see-through dark box, light outline, green letters. In Korean, the wording the
     // alerts already use (user 2026-11-25: "not in English, Korean as before - only the place")
     // K7 HEV tester 2026-11-27: '오토 홀드 작동 중' was too big -> '오토홀드', about half the size (72);
-    // user 2026-11-27: then 30% bigger again (OPTECH_HOLD_FS 94)
+    // user 2026-11-27: then 30% bigger again (OPTECH_HOLD_FS 94); user 2026-12-04: smaller, at the bottom centre (HOLD2)
     const char* txt = auto_hold ? "오토홀드" : "소프트 오토홀드";
-    float fs = OPTECH_HOLD_FS;
-    const float h = OPTECH_HOLD_H, cx = s->fb_w / 2.f, top = s->fb_h * 0.75f - h / 2;
+    float fs = OPTECH_HOLD2_FS;
+    const float h = OPTECH_HOLD2_H, cx = s->fb_w / 2.f, top = s->fb_h - OPTECH_HOLD2_BOTTOM - h;
     const float maxw = std::min(1300.f, s->fb_w - 2 * 430.f);  // between the left and right columns
     float tb[4];
     nvgFontFace(s->vg, BOLD);
     nvgFontSize(s->vg, fs);
     nvgTextBounds(s->vg, 0, 0, txt, NULL, tb);
     if (tb[2] - tb[0] > maxw - 60) fs *= (maxw - 60) / (tb[2] - tb[0]);
-    const float w = std::min(maxw, std::max(OPTECH_HOLD_MINW, tb[2] - tb[0] + OPTECH_HOLD_SIDE));
+    const float w = std::min(maxw, std::max(OPTECH_HOLD2_MINW, tb[2] - tb[0] + OPTECH_HOLD2_SIDE));
     carrot_round_box(s, cx - w / 2, top, w, h, nvgRGBA(10, 10, 10, 215), nvgRGBA(235, 235, 235, 230), 22, 4);
     optech_text_vc(s, cx, top + h / 2, txt, fs, nvgRGBA(80, 230, 60, 255), NVG_ALIGN_CENTER);
 }

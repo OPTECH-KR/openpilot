@@ -111,7 +111,7 @@ def manager_init() -> None:
     ("OpkrPrebuiltOn", "1"),
     ("OpkrHotspotOnBoot", "0"),
     ("OPKRTimeZone", "Asia/Seoul"),    
-    ("AutoCurveSpeedCtrlUse", "1"),
+    ("AutoCurveSpeedCtrlUse", "2"),  # 당근 방식, as the menu text says (2026-12-02, same as optech-hkg a7901e372)
     ("CarrotTurnAccel", "0"),
     ("CarrotRadar", "0"),
     ("CarrotCutInPredecel", "0"),
@@ -125,7 +125,7 @@ def manager_init() -> None:
     ("AutoTurnControlSpeedTurn", "20"),
     ("AutoTurnControlTurnEnd", "3"),
     ("AutoLaneChangeSpeed", "30"),
-    ("AutoNaviSpeedCtrl", "1"),
+    ("AutoNaviSpeedCtrl", "0"),  # 카메라 감속 off on a new install (2026-12-02, same as optech-hkg)
     ("AutoNaviSpeedCtrlMode", "0"),
     ("AutoNaviSpeedCtrlStart", "22"),
     ("AutoNaviSpeedCtrlEnd", "6"),
@@ -136,6 +136,9 @@ def manager_init() -> None:
     ("OptechSignalEnable", "1"),  # 주행 > 신호등 > 신호등 사용 (HUD traffic light + green light alert)
     ("OptechGreenAlert", "1"),   # 주행 > 신호등 > 초록불 알림 (StarPilot green light alert)
     ("OptechGasResume", "0"),    # 주행 > 브레이크 > 악셀로 다시 켜기 (off: the driver turns it on)
+    ("OptechGasResumeSpeed", "30"),  # 주행 > 브레이크 > 악셀로 켜지는 속도 (km/h, 2026-12-03 Niro EV tester; 30 = as before)
+    ("OptechGasResumeTarget", "0"),  # 주행 > 브레이크 > 악셀로 켜질 때 속도 (0 지금 속도 = as before, 1 브레이크 전 설정 속도)
+    ("OptechLeadSource", "0"),  # 화면 > 앞차 인식 표시 (레이더 / 카메라 by the lead, 2026-12-03 Niro EV tester; off = as before)
     ("OptechOffShutdown", "0"),  # 고급 > 시동 끈 뒤 꺼짐 (seconds, 0 off)
     ("OptechSettingsTimeout", "180"),  # 화면 > 화면 유지 시간 (seconds, -1 항상)
     ("OptechDriveDim", "0"),  # 화면 > 주행 중 밝기 (%, 0 off)
@@ -222,7 +225,7 @@ def manager_init() -> None:
     ("PathCostApply", "100"),
     ("HapticFeedbackWhenSpeedCamera", "0"),       
     ("MaxAngleFrames", "89"),       
-    ("SoftHoldMode", "1"),       
+    ("SoftHoldMode", "0"),  # 사용 안 함, as the menu text says (2026-12-02, same as optech-hkg)
     ("ApplyModelDistOrder", "30"),       
     ("TrafficStopAdjustRatio", "90"),       
     ("SteeringRateCost", "700"),       

@@ -199,6 +199,7 @@ public:
   int show_path_end = 1;
   int show_steer_mode = 0;
   bool show_device_stat = true;
+  bool show_lead_source = false;  // OptechLeadSource: '레이더' / '카메라' by the lead (OPTECH HUD), off unless turned on
   bool show_gps_info = true;
   bool show_conn_info = true;
   int  show_lane_info = 2;

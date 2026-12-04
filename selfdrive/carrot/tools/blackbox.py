@@ -21,6 +21,7 @@ import re
 import time
 
 import cereal.messaging as messaging
+from selfdrive.carrot.tools.drivelog import device_max_temp
 
 LOG_DIR = "/data/drivelog"
 SUFFIX = ".bb.gz"
@@ -41,7 +42,7 @@ SECRET = re.compile(r"(key|token|ssh|serial|imei|dongle|passw|secret|account|ema
 
 SERVICES = ("carState", "controlsState", "carControl", "lateralPlan", "longitudinalPlan", "modelV2", "radarState",
             "liveParameters", "liveTorqueParameters", "liveCalibration", "liveLocationKalman", "gpsLocationExternal",
-            "roadLimitSpeed", "deviceState", "carEvents")
+            "roadLimitSpeed", "deviceState", "carEvents", "peripheralState")
 
 # model indexes: lane lines / road edges at X_IDXS 0, 8, 15 = 0, 12, 42 m; path at T_IDXS 10, 15 = 1.0, 2.2 s
 X_I = (0, 8, 15)
@@ -80,8 +81,9 @@ COLS = (
   "gf", "lat_", "lon_", "gs", "gb", "ga",
   # navigation link (road_speed_limiter)
   "na", "nsrc", "rl", "camL", "camD", "turn", "turnD", "hw",
-  # device
-  "cpu", "tmp",
+  # device; fan (2026-12-01, Ray tester 'sudden loud noise while driving'): fan % thermald asks for, the fan's rpm
+  # from the panda, and the hottest of CPU / memory / GPU (what the fan follows; tmp is the CPU only)
+  "cpu", "tmp", "fan", "rpm", "tmax",
 )
 
 
@@ -404,8 +406,12 @@ class BlackBox:
     if ds is not None:
       cpu = sum(ds.cpuUsagePercent) // len(ds.cpuUsagePercent) if len(ds.cpuUsagePercent) else 0
       out += [str(cpu), f(max(ds.cpuTempC), 0) if len(ds.cpuTempC) else ""]
+      out += [str(ds.fanSpeedPercentDesired)]
     else:
-      out += blanks(2)
+      out += blanks(3)
+    per = L.get("peripheralState")
+    out += [str(per.fanSpeedRpm)] if per is not None else blanks(1)
+    out += [f(device_max_temp(ds), 0)] if ds is not None else blanks(1)
 
     ev = L.get("carEvents")
     if ev is not None:
