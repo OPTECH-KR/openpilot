@@ -1120,6 +1120,31 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   cruiseToggles->addItem(choice("LongControlActiveSound", "크루즈 알림음", "크루즈가 켜지고 꺼질 때 나는 알림음 크기입니다. 처음 값: 작게",
     {"끄기", "작게", "크게"}, 1));
   cruiseToggles->addItem(new CValueControl("CruiseSpeedUnit", "버튼 한 번에 바뀌는 속도", "크루즈 속도 버튼을 한 번 누를 때 바뀌는 속도(km/h)입니다.", ROAD_ICON, 1, 20, 1));
+  // PrevCruiseGap (cruise_helper longCruiseGap 1..4, read at start; the steering wheel GAP button cycles and saves it).
+  // From optech-hkg-dev ea45f2de6 (2026-12-01, made there for the Kia Ray EV without a GAP button)
+  {
+    auto gap_btn = new ButtonControl("", "선택",
+      "롱컨(오픈파일럿이 가감속)일 때 앞차와 떨어지는 거리입니다. 핸들의 차간 거리 버튼으로 바꾸는 값과 같고, "
+      "버튼으로 바꾸면 여기에도 그 값이 보입니다. 핸들에 차간 거리 버튼이 없는 차는 여기서 고르세요. "
+      "여기서 바꾸면 다음 시동부터 적용됩니다. "
+      "순정 SCC로 달릴 때는 차의 차간 거리 설정을 따릅니다. 처음 값: 4단계");
+    const QStringList gap_names = {"1단계 (가장 가깝게)", "2단계", "3단계", "4단계 (가장 멀게)"};
+    auto gap_index = []() {
+      const int v = std::atoi(Params().get("PrevCruiseGap").c_str());
+      return (v < 1 || v > 4) ? 3 : v - 1;
+    };
+    auto gap_refresh = [=]() { gap_btn->setTitle("차간 거리: " + gap_names[gap_index()]); };
+    QObject::connect(gap_btn, &ButtonControl::clicked, [=]() {
+      const QString sel = MultiOptionDialog::getSelection("차간 거리", gap_names, gap_names[gap_index()], this);
+      if (sel.isEmpty()) return;
+      Params().put("PrevCruiseGap", std::to_string(gap_names.indexOf(sel) + 1));
+      gap_refresh();
+    });
+    gap_refresh();
+    choice_refresh.append(gap_refresh);
+    optech_web_choice(gap_btn, "PrevCruiseGap", gap_names, {"1", "2", "3", "4"});
+    cruiseToggles->addItem(gap_btn);
+  }
   // optech: same camera items as optech-spst - 내장 카메라 DB / 카메라 감속 (on/off) / 내비 연동 방식 (hkg only).
   // 내비 연동 방식 (OptechNaviLinkMode, user 2026-11-25) names the phone app: 0 사용 안 함, 1 TmapNda, 2 당근내비 (it was
   // 0 / 1 APM / 2 APM + 순정 / 3 NDA; manager.py moves old values at boot). AutoNaviSpeedCtrl stays the internal switch

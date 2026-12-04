@@ -757,8 +757,8 @@ EVENTS: Dict[int, Dict[str, Union[Alert, AlertCallbackType]]] = {
   },
 
   EventName.espDisabled: {
-    ET.SOFT_DISABLE: soft_disable_alert("Electronic Stability Control Disabled"),
-    ET.NO_ENTRY: NoEntryAlert("Electronic Stability Control Disabled", alert_text_1="openpilot Unavailable"),
+    ET.SOFT_DISABLE: soft_disable_alert("ESC(차체 자세 제어)가 꺼져 있어요"),
+    ET.NO_ENTRY: NoEntryAlert("ESC(차체 자세 제어)가 꺼져 있어요"),
   },
 
   EventName.lowBattery: {
