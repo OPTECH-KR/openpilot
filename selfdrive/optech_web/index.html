@@ -283,23 +283,31 @@ async function loadTools() {
 
   const b = el('div', 'card'); b.append(el('h2', '', '브랜치 바꾸기'));
   b.append(el('div', 'small', '지금: ' + (st.branch || '-') + '. 바꾸면 받은 뒤 자동으로 다시 켜지고, 켤 때 몇 분 빌드해요. 설정값은 그대로 남아요.'));
-  const o1 = el('label', 'opt'), r1 = el('input'); r1.type = 'radio'; r1.name = 'br'; r1.checked = true; o1.append(r1, document.createTextNode(' ' + st.other_branch));
+  // OPTECH's own branches (정식판 / 개발판, the one in use left out by the server), then 기타
+  const opts = (st.optech_branches || []).map(ob => {
+    const o = el('label', 'opt'), r = el('input'); r.type = 'radio'; r.name = 'br';
+    o.append(r, document.createTextNode(' ' + ob.name + ' (' + ob.label + ')'));
+    return {o, r, name: ob.name};
+  });
   const o2 = el('label', 'opt'), r2 = el('input'); r2.type = 'radio'; r2.name = 'br'; o2.append(r2, document.createTextNode(' 기타 (주소 직접 입력)'));
-  const f = el('div'); f.hidden = true;
+  if (opts.length) opts[0].r.checked = true; else r2.checked = true;
+  const f = el('div'); f.hidden = !r2.checked;
   const gid = el('input'); gid.type = 'text'; gid.value = 'OPTECH-KR'; gid.placeholder = 'GitHub 아이디';
   const repo = el('input'); repo.type = 'text'; repo.value = 'openpilot'; repo.placeholder = '저장소 이름';
   const br = el('input'); br.type = 'text'; br.value = st.branch || ''; br.placeholder = '브랜치 이름';
   f.append(el('div', 'small', 'github.com/[아이디]/[저장소].git -b [브랜치]'), gid, repo, br);
-  r1.onchange = r2.onchange = () => f.hidden = !r2.checked;
+  for (const x of opts) x.r.onchange = () => f.hidden = !r2.checked;
+  r2.onchange = () => f.hidden = !r2.checked;
   const go = el('button', 'btn', '바꾸기'); go.disabled = !st.can_change;
   go.onclick = async () => {
-    const body = r1.checked ? {choice: 'other'} : {choice: 'custom', id: gid.value, repo: repo.value, branch: br.value};
-    const name = r1.checked ? st.other_branch : br.value;
+    const pick = opts.find(x => x.r.checked);
+    const body = pick ? {choice: 'optech', branch: pick.name} : {choice: 'custom', id: gid.value, repo: repo.value, branch: br.value};
+    const name = pick ? pick.name : br.value;
     if (!confirm(name + ' 브랜치로 바꿀까요?')) return;
     go.disabled = true; go.textContent = '확인 중...';
     const r = await tool('branch', body); go.disabled = false; go.textContent = '바꾸기';
   };
-  b.append(o1, o2, f, go); s.append(b);
+  b.append(...opts.map(x => x.o), o2, f, go); s.append(b);
 
   const g = el('div', 'card'); g.append(el('h2', '', '되돌리기'));
   g.append(el('div', 'small', '이전 버전: ' + (st.prev || '없음') + '. 마지막 업데이트나 브랜치 바꾸기 전으로 돌아갑니다.'));
