@@ -140,12 +140,29 @@ function loadShot() { $('shot').src = '/api/screen?t=' + Date.now(); }
 // ---------------- 기록 ----------------
 async function loadFiles() {
   const f = await api('/api/files'), s = $('files'); s.innerHTML = '';
-  const a = el('div', 'card'); a.append(el('h2', '', '주행 기록 (' + f.drivelog.length + ')'));
-  a.append(el('div', 'small', '주행할 때마다 자동으로 남는 기록입니다. 문제가 있으면 이 파일을 보내 주세요.'));
-  if (f.drivelog.length) { const z = el('a', 'btn', '모두 받기 (zip)'); z.href = '/files/drivelog.zip'; a.append(z); }
-  for (const x of f.drivelog) {
-    const r = el('div', 'file'); r.append(el('span', '', when(x.mtime) + '  ·  ' + size(x.size)));
-    const l = el('a', '', '받기'); l.href = '/files/drivelog/' + encodeURIComponent(x.name); r.append(l); a.append(r);
+  const drives = f.drivelog.filter(x => /^[0-9]/.test(x.name));  // diag.txt / crash-*.txt are in "모두 받기" only
+  const a = el('div', 'card'); a.append(el('h2', '', '주행 기록 (' + drives.length + ')'));
+  a.append(el('div', 'small', '주행할 때마다 자동으로 남는 기록입니다. 문제가 있으면 "모두 받기" 파일 하나만 보내 주세요. ' +
+    '모든 주행의 주행 기록과 상세 기록, 진단 기록이 전부 들어 있어요. 주행마다 "받기"는 그 주행의 기록만 묶여 있어요. ' +
+    '상세 기록에는 GPS 위치(좌표)와 그때의 설정 값이 들어 있어요.'));
+  const detail = new Map((f.detail || []).map(x => [x.name, x.size]));
+  const total = f.drivelog.reduce((n, x) => n + x.size, 0) + (f.detail || []).reduce((n, x) => n + x.size, 0);
+  if (f.drivelog.length) {
+    const z = el('a', 'btn', '모두 받기 (zip, ' + size(total) + ')'); z.href = '/files/drivelog.zip'; a.append(z);
+    const del = el('button', 'btn red', '모두 삭제');
+    del.onclick = async () => {
+      if (!confirm('모든 주행 기록과 상세 기록, 진단 기록을 지울까요? 되돌릴 수 없어요. 먼저 "모두 받기"로 받아 두었는지 확인하세요.')) return;
+      const r = await api('/api/files/delete_all', {});
+      toast(r.msg, 6000);
+      loadFiles();
+    };
+    a.append(del);
+  }
+  for (const x of drives) {
+    const n = x.size + (detail.get(x.name.replace(/\.txt$/, '.bb.gz')) || 0);
+    const r = el('div', 'file'); r.append(el('span', '', when(x.mtime) + '  ·  ' + size(n)));
+    const l = el('a', '', '받기'); l.href = '/files/drive/' + encodeURIComponent(x.name); r.append(l);
+    a.append(r);
   }
   if (!f.drivelog.length) a.append(el('div', 'small', '아직 기록이 없어요.'));
   s.append(a);

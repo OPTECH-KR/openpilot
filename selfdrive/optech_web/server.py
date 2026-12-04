@@ -19,7 +19,6 @@ import re
 import subprocess
 import threading
 import time
-import zipfile
 
 from flask import Flask, Response, jsonify, request, send_file
 
@@ -255,7 +254,8 @@ def list_dir(d, ext):
 
 @app.route('/api/files')
 def api_files():
-  return jsonify(drivelog=list_dir(DRIVELOG_DIR, '.txt'), videos=list_dir(VIDEO_DIR, '.mp4'))
+  return jsonify(drivelog=list_dir(DRIVELOG_DIR, '.txt'), detail=list_dir(DRIVELOG_DIR, '.bb.gz'),
+                 videos=list_dir(VIDEO_DIR, '.mp4'))
 
 
 def safe_path(d, name):
@@ -271,26 +271,54 @@ def file_drivelog(name):
   return send_file(p, as_attachment=True) if p else (Response("없는 파일이에요", status=404))
 
 
+def send_zip_file(names, download_name):
+  """logserver.write_zip (2026-11-29, user: "주행 기록이랑 상세 기록 전부 하나로"): the zip is built on disk, not in
+  memory (all detail records can be hundreds of MB), sent in 1 MB pieces and removed when the download ends."""
+  from selfdrive.optech.logserver import write_zip
+  tmp = write_zip(names)
+  size = os.path.getsize(tmp)
+
+  def pieces():
+    try:
+      with open(tmp, 'rb') as fh:
+        while True:
+          b = fh.read(1 << 20)
+          if not b:
+            break
+          yield b
+    finally:
+      try:
+        os.remove(tmp)
+      except OSError:
+        pass
+  return Response(pieces(), mimetype='application/zip',
+                  headers={'Content-Disposition': f'attachment; filename="{download_name}"', 'Content-Length': str(size)})
+
+
 @app.route('/files/drivelog.zip')
 def file_drivelog_zip():
-  buf = io.BytesIO()
-  with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
-    for f in list_dir(DRIVELOG_DIR, '.txt'):
-      # a zip can't hold a time before 1980: z.write() of a file last written while the clock was at 1970 raised
-      # ValueError -> 'Internal Server Error' for the whole download (2026-11-28, Soul EV tester; logserver.py had
-      # this fix since 11-24). Such a file goes in dated 1980-01-01; one file that can't be read is skipped.
-      p = os.path.join(DRIVELOG_DIR, f['name'])
-      try:
-        t = time.localtime(os.path.getmtime(p))
-        info = zipfile.ZipInfo(f['name'], date_time=tuple(t[:6]) if t.tm_year >= 1980 else (1980, 1, 1, 0, 0, 0))
-        info.compress_type = zipfile.ZIP_DEFLATED
-        with open(p, 'rb') as fh:
-          z.writestr(info, fh.read())
-      except (OSError, ValueError):
-        pass
-  buf.seek(0)
-  return send_file(buf, mimetype='application/zip', as_attachment=True,
-                   download_name=time.strftime('drivelog_%Y%m%d_%H%M.zip'))
+  """Everything: every drive record and detail record, diag.txt, crash tracebacks (logserver.all_names)."""
+  from selfdrive.optech.logserver import all_names
+  return send_zip_file(all_names(), time.strftime('optech_drivelog_%Y%m%d-%H%M.zip'))
+
+
+@app.route('/api/files/delete_all', methods=['POST'])
+def files_delete_all():
+  """'모두 삭제' (user 2026-11-29): every record in /data/drivelog except the drive running now (logserver.delete_all).
+  Same rule as the settings: car off, or gear P with openpilot off."""
+  if not can_change():
+    return change_refused()
+  from selfdrive.optech.logserver import delete_all, delete_result_text
+  return jsonify(ok=True, msg=delete_result_text(*delete_all()))
+
+
+@app.route('/files/drive/<name>')
+def file_drive_zip(name):
+  """One drive: its record + detail record + crash tracebacks of that time + diag.txt (logserver.drive_names)."""
+  from selfdrive.optech.logserver import drive_names, log_files
+  if name not in log_files()[0]:
+    return Response("없는 파일이에요", status=404)
+  return send_zip_file(drive_names(name), 'optech_drive_' + name[:-4] + '.zip')
 
 
 @app.route('/files/videos/<name>')
