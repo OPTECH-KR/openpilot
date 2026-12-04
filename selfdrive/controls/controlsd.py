@@ -2,7 +2,6 @@
 import os
 import math
 import time
-from typing import SupportsFloat
 
 from cereal import car, log
 from openpilot.common.numpy_fast import clip
@@ -1116,7 +1115,9 @@ class Controls:
     # Ensure no NaNs/Infs
     for p in ACTUATOR_FIELDS:
       attr = getattr(actuators, p)
-      if not isinstance(attr, SupportsFloat):
+      # optech 2026-12-04: plain number check (as optech-hkg). isinstance(attr, typing.SupportsFloat) took 0.58 ms per
+      # frame on the C2's Python 3.8 (9 fields); same answer for every field (floats yes, longControlState enum no)
+      if not isinstance(attr, (int, float)):
         continue
 
       if not math.isfinite(attr):
