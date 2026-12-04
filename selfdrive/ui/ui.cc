@@ -646,6 +646,7 @@ void ui_update_params(UIState *s) {
   case 30:
       s->show_steer_mode = std::atoi(params.get("ShowSteerMode").c_str());;
       s->show_device_stat = std::atoi(params.get("ShowDeviceState").c_str());;
+      s->show_lead_source = params.getBool("OptechLeadSource");  // off unless turned on (also when missing)
       s->show_gps_info = std::atoi(params.get("ShowGpsInfo").c_str());
       s->show_conn_info = std::atoi(params.get("ShowConnInfo").c_str());;
       break;

@@ -529,9 +529,12 @@ static int hyundai_fwd_hook(int bus_num, CANPacket_t *to_fwd) {
   // MDPS 저속개조: the MDPS (bus 1) is cut from the car, so what the car and the camera send goes to it too, and what it
   // sends goes to the car and the camera. The car's CLU11 is held back from it while openpilot sends its own (speed shown
   // as 60 km/h at low speed); if openpilot stops sending, the car's goes through again.
+  // 2026-12-03: held back for 0.4 s after openpilot's last one, like OPKR (20 of the car's 50 Hz CLU11). It was 0.1 s:
+  // openpilot's CLU11 on a C2 comes irregularly (desk test: 9 - 44 a second instead of 50), so in a longer gap the car's
+  // real low speed reached the MDPS between the 60 km/h ones - an MDPS 저속개조 refuses to steer below 60 km/h.
   if (hyundai_mdps_bus1 && !mdps_probe_loop()) {
     if (bus_num == 0) {
-      bool op_clu11 = (addr == 1265) && (now - last_ts_clu11_mdps_from_op < 100000);
+      bool op_clu11 = (addr == 1265) && (now - last_ts_clu11_mdps_from_op < 400000);
       if (!op_clu11) {
         bus_fwd = (bus_fwd == 2) ? 12 : 1;  // 12: to bus 1 and 2
       }

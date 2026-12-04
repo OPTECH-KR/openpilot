@@ -110,6 +110,7 @@ class CarController:
     self.jerkStartLimit = 1.0
     self.speedCameraHapticEndFrame = 0
     self.hapticFeedbackWhenSpeedCamera = 0
+    self.hudBlinkMode = 0  # OptechHudBlink: 0 'AUTO' + lane icon blink at a speed camera, 1 'AUTO' only, 2 none
     self.maxAngleFrames = MAX_ANGLE_FRAMES
     self.softHoldMode = 1
     self.blinking_signal = False #아이콘 깜박이용 1Hz
@@ -239,6 +240,10 @@ class CarController:
     if self.frame % 100 == 0:
       self.jerkStartLimit = float(int(Params().get("JerkStartLimit", encoding="utf8"))) * 0.1
       self.hapticFeedbackWhenSpeedCamera = int(Params().get("HapticFeedbackWhenSpeedCamera", encoding="utf8"))
+      try:
+        self.hudBlinkMode = int(Params().get("OptechHudBlink", encoding="utf8") or 0)
+      except ValueError:
+        self.hudBlinkMode = 0
       self.maxAngleFrames = int(Params().get("MaxAngleFrames", encoding="utf8"))
       self.softHoldMode = int(Params().get("SoftHoldMode", encoding="utf8"))
       self.steerDeltaUp = int(Params().get("SteerDeltaUp", encoding="utf8"))
@@ -467,7 +472,7 @@ class CarController:
         # the HDA icon / 'AUTO' set speed blinks while slowing for a speed camera; not while stopped (tester 2026-11-26:
         # at a red light 41 m before a 70 camera the cluster kept blinking 80 at 0 km/h), steady green then
         blink = self.blinking_signal and CS.out.vEgo > OPTECH_STOPPED_MS
-        can_sends.append(hyundaican.create_lfahda_mfc(self.packer, CC, blink))
+        can_sends.append(hyundaican.create_lfahda_mfc(self.packer, CC, blink, self.hudBlinkMode))
       elif self.frame % 5 == 0 and self.lfa_8byte:
         can_sends.append(hyundaican.create_lfahda_mfc_8byte(CC.latActive))
 

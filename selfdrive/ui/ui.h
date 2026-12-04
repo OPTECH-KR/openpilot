@@ -199,6 +199,7 @@ public:
   int show_path_end = 1;
   int show_steer_mode = 0;
   bool show_device_stat = true;
+  bool show_lead_source = false;  // OptechLeadSource: '레이더' / '카메라' by the lead (OPTECH HUD), off unless turned on
   bool show_gps_info = true;
   bool show_conn_info = true;
   int  show_lane_info = 2;
@@ -206,7 +207,10 @@ public:
   int show_gap_info = 1;
   int show_dm_info = -1;
   int show_radar_info = 0;
-  int show_mode = 1;
+  // 7 = optech 주행 화면 (every device, forced by manager.py). Was 1: ShowHudMode is first read ~0.5 s after the
+  // onroad view starts (ui_update_params case 10), so the old APILOT HUD drew meanwhile and popped a big "MANUAL"
+  // (K7 tester 2026-12-04)
+  int show_mode = 7;
   float show_z_offset = 1.22;
   int show_path_mode = 0;
   int show_path_color = 14;

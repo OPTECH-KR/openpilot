@@ -1605,6 +1605,20 @@ static void drawOptechHud(const UIState* s) {
             nvgBeginPath(s->vg);
             nvgMoveTo(s->vg, x, y - 6); nvgLineTo(s->vg, x + 28, y + 36); nvgLineTo(s->vg, x - 28, y + 36); nvgClosePath(s->vg);
             nvgFillColor(s->vg, nvgRGBA(239, 159, 39, 255)); nvgFill(s->vg);
+            // '앞차 인식 표시' (OptechLeadSource, 2026-12-03 Niro EV tester; OPKR showed V / R): what found this lead, big
+            // and bold above the mark - '레이더' (green) when radard matched a radar point (for stock SCC cars the SCC
+            // radar's own lead), '카메라' (grey) when only the driving model sees it
+            if (s->show_lead_source) {
+                const bool by_radar = lead.getRadar();
+                const float tag_w = 170, tag_h = 66;
+                float tag_x = x, tag_top = y - 6 - 14 - tag_h;
+                // a far lead sits near the horizon: above it the label would touch the turn info box (bottom ~470, 200 m on
+                // .246), so it goes beside the mark instead (clear of the info box below, which starts at y + 44)
+                if (tag_top < 480) { tag_x = x + 28 + 14 + tag_w / 2; tag_top = y + 36 - tag_h; }
+                carrot_round_box(s, tag_x - tag_w / 2, tag_top, tag_w, tag_h,
+                                 by_radar ? nvgRGBA(24, 140, 64, 235) : nvgRGBA(80, 80, 80, 220), COLOR_WHITE, 14, 3);
+                optech_text_vc(s, tag_x, tag_top + tag_h / 2, by_radar ? "레이더" : "카메라", 46, COLOR_WHITE, NVG_ALIGN_CENTER);
+            }
             const float d = lead.getDRel(), vl = std::max(0.f, lead.getVLead() * unit), ve = car_state.getVEgo();
             char l1[32], l2[32], l3[32];
             snprintf(l1, sizeof(l1), "%s %.0fm", "거리", d);
