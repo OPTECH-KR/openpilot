@@ -251,6 +251,7 @@ class Panda:
   FLAG_HYUNDAI_NON_SCC_PEDAL = 512  # optech: ... with a comma pedal for the speed
   FLAG_HYUNDAI_NON_SCC_PEDAL_STRONG = 1024  # optech: ... Ray EV strong pedal scaling
   FLAG_HYUNDAI_NON_SCC_NO_TCS = 2048  # optech: ... no TCS13 (Porter II EV)
+  FLAG_HYUNDAI_OPTECH_RESUME = 4096  # optech: HKG > 브레이크 후 다시 켜기 / 악셀로 다시 켜기 (CAN with SCC)
 
   FLAG_TESLA_POWERTRAIN = 1
   FLAG_TESLA_LONG_CONTROL = 2

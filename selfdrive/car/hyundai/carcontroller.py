@@ -11,6 +11,7 @@ from openpilot.selfdrive.car.hyundai import pedal as hkg_pedal
 from openpilot.selfdrive.car.hyundai import hyundaicanfd, hyundaican
 from openpilot.selfdrive.car.hyundai.hyundaicanfd import CanBus
 from openpilot.selfdrive.car.hyundai.values import HyundaiFlags, Buttons, CarControllerParams, CANFD_CAR, CAR
+from openpilot.selfdrive.controls.lib import optech_brake_resume
 
 VisualAlert = car.CarControl.HUDControl.VisualAlert
 LongCtrlState = car.CarControl.Actuators.LongControlState
@@ -20,6 +21,13 @@ LongCtrlState = car.CarControl.Actuators.LongControlState
 MAX_ANGLE = 85
 MAX_ANGLE_FRAMES = 89
 MAX_ANGLE_CONSECUTIVE_FRAMES = 2
+
+# optech HKG > 브레이크 후 다시 켜기 (optech-hkg carcontroller): when RES / SET may turn the car's SCC back on (res_allowed)
+RES_MIN_KPH = 30.0       # no lead: from this speed
+RES_LEAD_MIN_KPH = 5.0   # with a lead: once moving (at a standstill the car refuses)
+RES_TRY_S = 3.0          # the SCC still off after this long -> stop pressing ...
+RES_RETRY_KPH = 5.0      # ... until the speed is this much higher, a lead shows up,
+RES_HOLD_S = 15.0        # ... or this long has passed
 
 
 def process_hud_alert(enabled, fingerprint, hud_control):
@@ -77,6 +85,8 @@ class CarController:
     self.lfa_8byte = bool(CP.flags & HyundaiFlags.SEND_LFA_8BYTE)
     # Kia Ray EV with the comma pedal: carrot's rules (pedal.is_ray_pedal; optech-hkg 2026-11-30)
     self.ray_pedal = hkg_pedal.is_ray_pedal(CP)
+    # optech '롱컨' (SCC 롱컨 개조): the radar's own SCC messages go on with openpilot's accel (hyundaican)
+    self.scc2_long = bool(CP.flags & HyundaiFlags.SCC2_LONG)
     self.cruise_on_prev = False
     self.sync_target = 0  # set speed to reach, in the cluster unit; 0 = nothing to do
     self.sync_start_frame = 0
@@ -84,6 +94,46 @@ class CarController:
     self.sync_wait = 10
     self.sync_alive = 0
     self.sync_alive_frame = 0
+    # optech HKG > 순정 SCC 자동 감속 (OptechStockSccSpeed, 2026-12-04, as optech-hkg): on the car's own SCC (CAN, with
+    # SCC), openpilot's camera / curve slow-down moves the car's set speed with SET- / RES+ (stock_scc_auto_speed).
+    # Read at start (restart to apply); controlsd hands over the speed in optech_auto_kph (0 = none)
+    self.auto_speed = not CP.openpilotLongitudinalControl and not self.non_scc and CP.carFingerprint not in CANFD_CAR \
+                      and Params().get_bool("OptechStockSccSpeed")
+    self.optech_auto_kph = 0.
+    self.auto_active = False  # the set speed is (being) moved for a camera / curve
+    self.auto_driver = 0  # the driver's set speed to go back to, in the cluster unit
+    self.auto_suppress = False  # the driver's own button during it: no more until the camera / curve is passed
+    self.auto_back_frame = 0  # since when it is going back to the driver's set speed
+    self.auto_raising = False  # going up toward a higher curve speed (all the way, not stopping 1 short)
+    # optech HKG > 가속페달 속도 맞춤 상한 / 제한속도까지 자동 올림 (2026-12-04, as optech-hkg) on the car's own SCC (CAN,
+    # with SCC): controlsd (selfdrive/controls/lib/optech_speed_up.py) hands the higher set speed in optech_raise_kph
+    # (km/h, 0 = none; both settings 0 = always 0) and stock_scc_raise presses RES+ up to it
+    self.speed_up = not CP.openpilotLongitudinalControl and not self.non_scc and CP.carFingerprint not in CANFD_CAR
+    self.optech_raise_kph = 0.
+    self.raise_target = 0  # set speed to reach, in the cluster unit; 0 = nothing to do
+    self.raise_frame = 0  # when the car's set speed last went up toward raise_target (or it was set)
+    self.raise_last_set = 0  # the car's set speed then
+    self.raise_given_up = 0  # a target the car did not go toward for 5 s: not tried again until a higher one or a new start
+    # optech HKG > 브레이크 후 다시 켜기 / 악셀로 다시 켜기 (2026-12-04, as optech-hkg) on the car's own SCC (CAN, with SCC):
+    # controlsd (selfdrive/controls/lib/optech_brake_resume.py) hands the button in optech_resume (1 RES: the set speed
+    # from before braking, 2 SET: the current speed, 0 nothing) and stock_scc_resume presses it. Only when the panda got
+    # HYUNDAI_PARAM_OPTECH_RESUME at this start (it lets the button through after a brake pause only)
+    self.brake_resume = not CP.openpilotLongitudinalControl and not self.non_scc and CP.carFingerprint not in CANFD_CAR \
+                        and optech_brake_resume.resume_car(CP)
+    self.optech_resume = 0
+    self.res_try_frame = -1  # frame of the first press of the current try (-1: not trying)
+    self.res_hold = False    # the car did not take it for RES_TRY_S: wait for a better chance
+    self.res_hold_kph = 0.
+    self.res_hold_lead = False
+    self.res_hold_frame = 0
+    self.resume_press_frame = -1000  # last frame openpilot pressed RES / SET to turn the SCC back on
+    # optech HKG > 카메라 구간 HUD 깜박임 (OptechHudBlink, 2026-12-04, as optech-hkg) on cars that get openpilot's
+    # LFAHDA_MFC (SEND_LFA): controlsd hands optech_hda (0 nothing, 1 '카메라 감속' handles the speed, 2 slowing for a
+    # camera; hyundaican.optech_hda_values). hud_blink: the menu (0 AUTO + lane icon, 1 AUTO only, 2 no blink,
+    # 3 사용 안 함 = the message as before), read every 5 s. cluster_kph: km/h per cluster unit (controlsd reads it)
+    self.optech_hda = 0
+    self.hud_blink = 3
+    self.cluster_kph = 1.
 
   def update(self, CC, CS, now_nanos):
     actuators = CC.actuators
@@ -114,6 +164,7 @@ class CarController:
     # HUD messages
     sys_warning, sys_state, left_lane_warning, right_lane_warning = process_hud_alert(CC.enabled, self.car_fingerprint,
                                                                                       hud_control)
+    self.cluster_kph = 1. if CS.is_metric else CV.MPH_TO_KPH
     # optech '과속 단속 알림' 1 핸들 진동 / 2 계기판 표시 (optech-hkg): controlsd sets both lane departs together for it
     if self.frame % 500 == 0:
       try:
@@ -124,6 +175,12 @@ class CarController:
         self.jerk_start = min(max(int(Params().get("JerkStartLimit", encoding="utf8") or 10), 1), 50) * 0.1
       except ValueError:
         self.jerk_start = 1.0
+      try:
+        self.hud_blink = int(Params().get("OptechHudBlink", encoding="utf8") or 3)
+      except ValueError:
+        self.hud_blink = 3
+      if self.hud_blink not in (0, 1, 2, 3):
+        self.hud_blink = 3
       if self.pedal:
         self.pedal_max = hkg_pedal.max_cap(self.CP)
     if hud_control.leftLaneDepart and hud_control.rightLaneDepart and self.cam_haptic in (1, 2):
@@ -139,7 +196,10 @@ class CarController:
     # *** common hyundai stuff ***
 
     # tester present - w/ no response (keeps relevant ECU disabled)
-    if self.frame % 100 == 0 and not (self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC.value) and self.CP.openpilotLongitudinalControl:
+    # optech 2026-12-03: not on the cars without SCC (no radar; the comma pedal's panda mode blocks it anyway) and not
+    # with '롱컨' (the radar keeps running)
+    if self.frame % 100 == 0 and not (self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC.value) and \
+       self.CP.openpilotLongitudinalControl and not self.non_scc and not self.scc2_long:
       # for longitudinal control, either radar or ADAS driving ECU
       addr, bus = 0x7d0, 0
       if self.CP.flags & HyundaiFlags.CANFD_HDA2.value:
@@ -195,7 +255,11 @@ class CarController:
       if not self.CP.openpilotLongitudinalControl:
         buttons = self.create_button_messages(CC, CS, use_clu11=True)
         sync = self.set_speed_sync(CC, CS) if not self.non_scc else []  # optech: SCC cars only
-        can_sends.extend(buttons if (buttons or CC.cruiseControl.cancel or CC.cruiseControl.resume) else sync)
+        auto = self.stock_scc_auto_speed(CC, CS) if self.auto_speed else []  # (never while sync has a target)
+        up = self.stock_scc_raise(CC, CS) if self.speed_up else []  # (never while sync / auto are at work)
+        res = self.stock_scc_resume(CC, CS) if self.brake_resume else []  # (only while the car's SCC is off)
+        can_sends.extend(buttons if (buttons or CC.cruiseControl.cancel or CC.cruiseControl.resume) else
+                         (res or sync or auto or up))
 
       # optech: comma pedal (cars without SCC): openpilot's accel becomes the accelerator (StarPilot Ray EV pedal model,
       # 25 Hz). Porter II EV: the car's own cruise control is cancelled while openpilot is engaged. Kia Ray EV (carrot,
@@ -230,23 +294,34 @@ class CarController:
           jerk = self.jerk_start
         else:
           jerk = 1.0
-        use_fca = self.CP.flags & HyundaiFlags.USE_FCA.value
-        can_sends.extend(hyundaican.create_acc_commands(self.packer, acc_on, accel, jerk, int(self.frame / 2),
-                                                        hud_control.leadVisible, set_speed_in_units, stopping,
-                                                        CC.cruiseControl.override, use_fca))
+        if self.scc2_long:
+          if not CS.scc2_not_modded:
+            can_sends.extend(hyundaican.create_acc_commands_scc2(self.packer, CS, acc_on, accel, jerk, int(self.frame / 2),
+                                                                 set_speed_in_units, stopping, CC.cruiseControl.override))
+        else:
+          use_fca = self.CP.flags & HyundaiFlags.USE_FCA.value
+          can_sends.extend(hyundaican.create_acc_commands(self.packer, acc_on, accel, jerk, int(self.frame / 2),
+                                                          hud_control.leadVisible, set_speed_in_units, stopping,
+                                                          CC.cruiseControl.override, use_fca))
 
       # 20 Hz LFA MFA message
       if self.frame % 5 == 0 and self.CP.flags & HyundaiFlags.SEND_LFA.value:
-        can_sends.append(hyundaican.create_lfahda_mfc(self.packer, CC.enabled))
+        # 카메라 구간 HUD 깜박임: 1 Hz, the first half shown; never blinking while stopped (optech-hkg OPTECH_STOPPED_MS)
+        blink = self.frame % 100 >= 50 and CS.out.vEgo > 3.0 / 3.6
+        hda = hyundaican.optech_hda_values(self.optech_hda, blink, self.hud_blink)
+        can_sends.append(hyundaican.create_lfahda_mfc(self.packer, CC.enabled, optech_hda=hda))
       elif self.frame % 5 == 0 and self.lfa_8byte:
         can_sends.append(hyundaican.create_lfahda_mfc_8byte(CC.latActive))
 
       # 5 Hz ACC options
       if self.frame % 20 == 0 and self.CP.openpilotLongitudinalControl and not self.non_scc:
-        can_sends.extend(hyundaican.create_acc_opt(self.packer))
+        if not self.scc2_long:
+          can_sends.extend(hyundaican.create_acc_opt(self.packer))
+        elif CS.scc13 is not None and not CS.scc2_not_modded:
+          can_sends.append(hyundaican.create_scc13_copy(self.packer, CS.scc13))  # '롱컨': the radar's FCA12 goes through
 
       # 2 Hz front radar options
-      if self.frame % 50 == 0 and self.CP.openpilotLongitudinalControl and not self.non_scc:
+      if self.frame % 50 == 0 and self.CP.openpilotLongitudinalControl and not self.non_scc and not self.scc2_long:
         can_sends.append(hyundaican.create_frt_radar_opt(self.packer))
 
     new_actuators = actuators.copy()
@@ -267,7 +342,9 @@ class CarController:
     The panda allows SET- / RES+ only while engaged (safety_hyundai.h)."""
     cruise_on = CS.out.cruiseState.enabled
     to_unit = CV.MS_TO_KPH if CS.is_metric else CV.MS_TO_MPH
-    if cruise_on and not self.cruise_on_prev and self.set_current_speed:
+    # (not when openpilot's own RES / SET turned it back on after the brake: 브레이크 후 다시 켜기 chose that speed)
+    resumed = (self.frame - self.resume_press_frame) * DT_CTRL < 1.
+    if cruise_on and not self.cruise_on_prev and self.set_current_speed and not resumed:
       v = CS.out.vEgoCluster if CS.out.vEgoCluster > 0.1 else CS.out.vEgo
       speed = v * to_unit
       if speed >= (10 if CS.is_metric else 6):  # driving, not starting from a stop
@@ -288,17 +365,168 @@ class CarController:
     if driver_button:  # still holding the button that engaged
       return []
 
+    if self.press_now():
+      button = Buttons.SET_DECEL if set_speed > self.sync_target else Buttons.RES_ACCEL
+      return [hyundaican.create_clu11(self.packer, self.frame, CS.clu11, button, self.CP.carFingerprint, CS.camera_scc,
+                                      next_counter=True)]
+    return []
+
+  def press_now(self):
+    """optech-hkg / apilot button timing: a press (one CLU11 per frame) for 4-8 frames, then let go for 8-15 frames.
+    True on the frames to send the button."""
     if self.frame - self.sync_button_frame > self.sync_wait:
       if self.frame - self.sync_alive_frame > self.sync_alive:  # pressed long enough: let go and wait
         self.sync_wait = randint(8, 15)
         self.sync_button_frame = self.frame
+        return False
+      return True
+    self.sync_alive = randint(4, 8)
+    self.sync_alive_frame = self.frame
+    return False
+
+  def stock_scc_auto_speed(self, CC, CS):
+    """optech HKG > 순정 SCC 자동 감속 (OptechStockSccSpeed, as optech-hkg's stock SCC button speed control): while the
+    car's own SCC drives, openpilot's 카메라 감속 / 커브 자동 감속 speed (controlsd -> optech_auto_kph, km/h) moves the
+    car's set speed down with SET- and, once the camera / curve is passed, back up with RES+ to the driver's set speed
+    from before. Never below 30 km/h (20 mph, the SCC's lowest). The driver's own cruise button during it ends it: the
+    set speed stays where the driver put it, and nothing more until this camera / curve is passed. The SCC going off
+    (brake, CANCEL) or openpilot off ends it where it is. Going back up stops trying after 15 s (e.g. the car's own HDA
+    keeps a lower speed). No button while the driver presses one, the accelerator or the brake."""
+    to_unit = CV.MS_TO_KPH if CS.is_metric else CV.MS_TO_MPH
+    min_set = 30 if CS.is_metric else 20
+    car_set = int(round(CS.out.cruiseState.speed * to_unit))
+    target = self.optech_auto_kph * (1. if CS.is_metric else CV.KPH_TO_MPH) if self.optech_auto_kph > 0 else 0.
+    want = max(int(round(target)), min_set) if target > 0 else 0  # 0 = no camera / curve now
+    driver_button = CS.cruise_buttons[-1] != Buttons.NONE
+    if not want:
+      self.auto_suppress = False
+    if not (CS.out.cruiseState.enabled and CC.enabled):
+      self.auto_active = False
+      return []
+    if self.auto_active and driver_button:
+      self.auto_active = False
+      self.auto_suppress = True
+    if not self.auto_active:
+      if not want or want >= car_set or self.auto_suppress or driver_button or self.sync_target:
+        return []
+      self.auto_active = True
+      self.auto_driver = car_set
+      self.auto_back_frame = 0
+      self.auto_raising = False
+
+    if want:
+      self.auto_back_frame = 0
+      desired = min(want, self.auto_driver)
+      if desired <= car_set:
+        self.auto_raising = False
+      elif not self.auto_raising and desired - car_set < 2 and desired < self.auto_driver:
+        desired = car_set  # a curve speed moving up by 1: not worth a press (once going up, it goes all the way)
       else:
-        button = Buttons.SET_DECEL if set_speed > self.sync_target else Buttons.RES_ACCEL
-        return [hyundaican.create_clu11(self.packer, self.frame, CS.clu11, button, self.CP.carFingerprint, CS.camera_scc,
-                                        next_counter=True)]
+        self.auto_raising = True
     else:
-      self.sync_alive = randint(4, 8)
-      self.sync_alive_frame = self.frame
+      if not self.auto_back_frame:
+        self.auto_back_frame = self.frame
+      desired = self.auto_driver
+      if car_set == desired or (self.frame - self.auto_back_frame) * DT_CTRL > 15.:
+        self.auto_active = False  # back at the driver's set speed (or given up)
+        return []
+    if car_set == desired or driver_button or CS.out.gasPressed or CS.out.brakePressed or self.sync_target:
+      return []
+    if self.press_now():
+      button = Buttons.SET_DECEL if car_set > desired else Buttons.RES_ACCEL
+      return [hyundaican.create_clu11(self.packer, self.frame, CS.clu11, button, self.CP.carFingerprint, CS.camera_scc,
+                                      next_counter=True)]
+    return []
+
+  def stock_scc_raise(self, CC, CS):
+    """optech HKG > 가속페달 속도 맞춤 상한 / 제한속도까지 자동 올림 on the car's own SCC (as optech-hkg, whose stock SCC set
+    speed follows openpilot's): the higher set speed from controlsd (optech_raise_kph, km/h) goes to the car with RES+
+    (the same button timing as set_speed_sync), also while the accelerator is pressed (the set speed climbs with the car).
+    It is kept until the car's set speed is there, so letting go of the accelerator still finishes it. The driver's cruise
+    button, the brake, the SCC or openpilot off end it; 5 s without the car's set speed going up (e.g. its highest set
+    speed) gives it up until a higher speed comes (a long way up, 50 -> 100, takes about 10 s of presses).
+    During 순정 SCC 자동 감속 (a camera / curve) it becomes the set speed to go back to after the camera / curve."""
+    to_unit = CV.MS_TO_KPH if CS.is_metric else CV.MS_TO_MPH
+    car_set = int(round(CS.out.cruiseState.speed * to_unit))
+    want = int(self.optech_raise_kph * (1. if CS.is_metric else CV.KPH_TO_MPH) + 1e-6) if self.optech_raise_kph > 0 else 0
+    driver_button = CS.cruise_buttons[-1] != Buttons.NONE
+    if not want:
+      self.raise_given_up = 0
+    if not (CS.out.cruiseState.enabled and CC.enabled) or driver_button or CS.out.brakePressed:
+      self.raise_target = 0
+      self.raise_given_up = 0
+      return []
+    if want > max(self.raise_target, self.raise_given_up, car_set):
+      self.raise_target = want
+      self.raise_frame = self.frame
+      self.raise_last_set = car_set
+    if not self.raise_target:
+      return []
+    if self.auto_active:  # 순정 SCC 자동 감속 is lowering it: go back up to this speed after the camera / curve
+      self.auto_driver = max(self.auto_driver, self.raise_target)
+      self.raise_target = 0
+      return []
+    if car_set >= self.raise_target:
+      self.raise_target = 0
+      return []
+    if car_set > self.raise_last_set or self.sync_target:  # going up (or waiting for set_speed_sync): not stuck
+      self.raise_last_set = car_set
+      self.raise_frame = self.frame
+    if (self.frame - self.raise_frame) * DT_CTRL > 5.:
+      self.raise_given_up = self.raise_target
+      self.raise_target = 0
+      return []
+    if self.sync_target:
+      return []
+    if self.press_now():
+      return [hyundaican.create_clu11(self.packer, self.frame, CS.clu11, Buttons.RES_ACCEL, self.CP.carFingerprint,
+                                      CS.camera_scc, next_counter=True)]
+    return []
+
+  def res_allowed(self, CS, lead):
+    """optech-hkg optech_res_allowed: may RES / SET go to the car now to turn its SCC back on? Only when the car can take
+    it - from 30 km/h, or 5 km/h behind a lead, never while braking: every refused press shows '스마트 크루즈 컨트롤
+    작동조건이 아님' on the cluster. Still off after 3 s of presses: wait until 5 km/h faster, a lead shows up or 15 s."""
+    v_kph = CS.out.vEgo * CV.MS_TO_KPH
+    if CS.out.brakePressed or not (v_kph >= RES_MIN_KPH or (lead and v_kph >= RES_LEAD_MIN_KPH)):
+      self.res_try_frame = -1
+      return False
+    if self.res_hold:
+      if v_kph >= self.res_hold_kph + RES_RETRY_KPH or (lead and not self.res_hold_lead) or \
+         (self.frame - self.res_hold_frame) * DT_CTRL >= RES_HOLD_S:
+        self.res_hold = False
+      else:
+        return False
+    if self.res_try_frame < 0:
+      self.res_try_frame = self.frame
+    elif (self.frame - self.res_try_frame) * DT_CTRL >= RES_TRY_S:
+      self.res_try_frame = -1
+      self.res_hold, self.res_hold_kph, self.res_hold_lead, self.res_hold_frame = True, v_kph, lead, self.frame
+      return False
+    return True
+
+  def stock_scc_resume(self, CC, CS):
+    """optech HKG > 브레이크 후 다시 켜기 / 악셀로 다시 켜기 on the car's own SCC (as optech-hkg): after the driver's brake
+    took the SCC off while openpilot steers on, controlsd hands the button (optech_resume: RES_ACCEL for the set speed
+    from before braking, SET_DECEL for the current speed) and it is pressed (set_speed_sync timing) until the SCC is on,
+    as long as the car can take it (res_allowed). Not while the driver presses a cruise button, nor without the SCC
+    standby (cruise main on). The panda lets these through only after a brake pause (HYUNDAI_PARAM_OPTECH_RESUME)."""
+    if CS.out.cruiseState.enabled or not CC.enabled:
+      self.res_try_frame = -1
+      self.res_hold = False
+      return []
+    btn = self.optech_resume
+    if btn not in (Buttons.RES_ACCEL, Buttons.SET_DECEL) or not CS.out.cruiseState.available:
+      self.res_try_frame = -1
+      return []
+    if CS.cruise_buttons[-1] != Buttons.NONE:  # the driver's own button
+      return []
+    if not self.res_allowed(CS, CC.hudControl.leadVisible):
+      return []
+    if self.press_now():
+      self.resume_press_frame = self.frame
+      return [hyundaican.create_clu11(self.packer, self.frame, CS.clu11, btn, self.CP.carFingerprint, CS.camera_scc,
+                                      next_counter=True)]
     return []
 
   def create_button_messages(self, CC: car.CarControl, CS: car.CarState, use_clu11: bool):

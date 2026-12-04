@@ -242,6 +242,13 @@ static const QStringList BRAND_HIDDEN = {"COMMA", "mock"};
 // Hyundai / Kia / Genesis come from dp_car_list "hkg_menu" (selfdrive/car/hyundai/car_menu.py): normal CAN cars only,
 // already in menu order (model family, then year), with optech-hkg names. The cars are not sorted again here.
 static const QStringList HKG_BRANDS = {"HYUNDAI", "KIA", "GENESIS"};
+// the menu tabs (the web page uses the same names). 'HKG' (user 2026-12-04: Hyundai, Kia and Genesis all use it, so not
+// '현대') holds every setting that only works on those cars; its button shows only for them (and while the car is not known)
+static const QStringList OPTECH_TAB_NAMES = {"시작", "주행", "속도", "조향", "화면", "고급", "HKG"};
+static const int HKG_TAB = 6;
+// 주행 > 과속 단속 알림 (HapticFeedbackWhenSpeedCamera = index in CAM_HAPTIC_NAMES); 차선 경고 1·2 are Hyundai / Kia / Genesis only
+static const QStringList CAM_HAPTIC_NAMES = {"사용 안 함", "차선 경고 1", "차선 경고 2", "화면 알림"};
+static const QStringList CAM_HAPTIC_NAMES_OTHER = {"사용 안 함", "화면 알림"};
 
 // dp_car_list = {"cars": [...], "hkg_menu": [{"car", "brand", "name"}, ...]} written by the manager at every start
 static QJsonObject carList() {
@@ -415,13 +422,13 @@ OptechValueControl *OptechPanel::value(ListWidget *list, const QString &param, c
 }
 
 ButtonControl *OptechPanel::choice(ListWidget *list, const QString &param, const QString &title, const QString &desc,
-                                   const QStringList &names) {
+                                   const QStringList &names, std::function<QStringList()> offered) {
   ButtonControl *btn = new ButtonControl("", "선택", desc);
   const std::string key = param.toStdString();
   auto current = [=]() { return names[std::clamp(std::atoi(params.get(key).c_str()), 0, (int)names.size() - 1)]; };
   auto refresh = [=]() { btn->setTitle(title + ": " + current()); };
   QObject::connect(btn, &ButtonControl::clicked, [=]() {
-    const QString sel = MultiOptionDialog::getSelection(title, names, current(), this);
+    const QString sel = MultiOptionDialog::getSelection(title, offered ? offered() : names, current(), this);
     if (sel.isEmpty()) return;
     params.put(key, std::to_string(names.indexOf(sel)));
     refresh();
@@ -447,7 +454,7 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   // tab buttons (same names and colors as optech-hkg)
   QHBoxLayout *tab_layout = new QHBoxLayout();
   tab_layout->setSpacing(10);
-  const QStringList tab_names = {"시작", "주행", "속도", "조향", "화면", "고급"};
+  const QStringList &tab_names = OPTECH_TAB_NAMES;
   for (int i = 0; i < tab_names.size(); i++) {
     QPushButton *btn = new QPushButton(tab_names[i]);
     btn->setObjectName(QString("tab_btn_%1").arg(i));
@@ -464,6 +471,17 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   }
   ListWidget *start = tab_lists[0], *drive = tab_lists[1], *speed = tab_lists[2];
   ListWidget *steer = tab_lists[3], *disp = tab_lists[4], *adv = tab_lists[5];
+  ListWidget *hkg_tab = tab_lists[HKG_TAB];
+
+  // ======== HKG (Hyundai / Kia / Genesis only; filled by the tabs below in this order, every item in hkg_items) ========
+  QLabel *hkg_intro = optech_note("현대·기아·제네시스 차에서만 쓰는 설정입니다.");
+  hkg_tab->addItem(hkg_intro);
+  hkg_items.append(hkg_intro);
+  auto hkg_section = [=](const QString &name) {
+    QLabel *s = optech_section(name);
+    hkg_tab->addItem(s);
+    hkg_items.append(s);
+  };
 
   // ======== 시작 ========
   car_btn = new QPushButton();
@@ -609,20 +627,83 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     "● SET(-) / RES(+): 가감속을 켭니다. SET은 지금 속도로, RES는 이전 설정 속도로 켜지고, 켜져 있을 때는 설정 속도를 바꿉니다. "
     "openpilot 가감속을 쓰는 차는 조향도 같이 켜집니다. 순정 SCC 차는 차의 크루즈가 켜지고, 아래 '켤 때 지금 속도로 설정'이 켜져 있으면 RES로 켜도 지금 속도로 맞춥니다.\n"
     "● CANCEL: 짧게 누르면 가감속만 꺼지고 조향은 남습니다 (SET / RES로 다시 켜기). 0.4초 넘게 누르면 모두 꺼집니다.\n"
-    "● 브레이크: 가감속만 꺼지고 조향은 남습니다. 다시 켤 때는 SET이나 RES를 누르세요.\n"
+    "● 브레이크: 가감속만 꺼지고 조향은 남습니다. 다시 켤 때는 SET이나 RES를 누르세요 "
+    "(아래 '브레이크 후 다시 켜기'·'악셀로 다시 켜기'로 저절로 다시 켜지게 할 수 있습니다).\n"
     "comma 페달을 단 레이 EV·포터 II EV는 예전 그대로 SET / RES로 켜고, CANCEL이나 브레이크로 모두 꺼집니다.");
   hkg_button_note->setWordWrap(true);
   hkg_button_note->setStyleSheet("font-size: 36px; color: #E0E0E0; background-color: #333333; border-radius: 10px; "
                                  "padding: 20px; margin: 10px 0px;");
   hkg_button_note->setProperty("optechNote", true);
-  drive->addItem(hkg_button_note);
+  // HKG tab (was on 주행 until 2026-12-04)
+  hkg_section("크루즈 버튼");
+  hkg_tab->addItem(hkg_button_note);
   hkg_items.append(hkg_button_note);
   // Hyundai / Kia / Genesis with the car's own cruise: selfdrive/car/hyundai/carcontroller.py set_speed_sync
-  hkg_items.append(toggle(drive, "OptechCruiseSetCurrent", "켤 때 지금 속도로 설정",
+  hkg_items.append(toggle(hkg_tab, "OptechCruiseSetCurrent", "켤 때 지금 속도로 설정",
     "달리는 중에 크루즈를 켜면, 차의 크루즈가 예전 설정 속도(예: 60)로 갑자기 빨라지지 않게 설정 속도를 지금 속도로 맞춥니다. "
     "openpilot이 크루즈 버튼(SET-, RES+)을 대신 눌러 1 km/h씩 맞추고, 다 맞춘 뒤에는 운전자가 버튼으로 바꾸는 대로 따릅니다.\n"
     "차의 크루즈는 30 km/h 아래로는 설정되지 않아서, 그보다 느릴 때는 30 km/h로 맞춥니다. "
     "현대·기아·제네시스에서 차의 순정 크루즈를 쓸 때만 동작합니다. 시동을 다시 걸면 적용됩니다."));
+  // OptechBrakeResumeMode / OptechGasResume / OptechGasResumeSpeed / OptechGasResumeTarget (2026-12-04, optech-hkg's
+  // names, texts and choices): selfdrive/controls/lib/optech_brake_resume.py, controlsd optech_brake_resume_step,
+  // hyundai carcontroller stock_scc_resume, panda HYUNDAI_PARAM_OPTECH_RESUME (set at the start while one is on);
+  // manager.py starts 브레이크 후 다시 켜기 at 다시 켜지 않음 (2), a device from optech-hkg at hkg's 현재 속도로 (1)
+  hkg_section("브레이크 후 다시 켜기");
+  hkg_items.append(choice(hkg_tab, "OptechBrakeResumeMode", "브레이크 후 다시 켜기",
+    "조향+가감속을 쓰는 중에 브레이크를 밟았다 뗐을 때 가감속을 어떻게 다시 켤지 고릅니다.\n"
+    "다시 켜지 않음: 지금처럼 꺼진 채로 있고, RES(+)나 SET(-)을 눌러야 다시 켜집니다.\n"
+    "현재 속도로: 브레이크로 줄인 그 속도로 다시 켜집니다 (시속 30km 미만에서 앞차를 따라갈 때는 원래 설정 속도). "
+    "브레이크로 속도를 줄이면 줄인 속도가 유지됩니다.\n"
+    "원래 설정 속도로: 브레이크를 밟기 전의 설정 속도로 다시 가속합니다.\n"
+    "브레이크를 뗐을 때 시속 10km 이상이거나 10m 안에 앞차가 있으면 켜집니다. CANCEL이나 크루즈 버튼으로 직접 끈 뒤에는 켜지지 않습니다. "
+    "차의 순정 크루즈(SCC)로 달리는 차는 오픈파일럿이 RES(+)나 SET(-)을 대신 눌러 켭니다 (시속 30km부터, 앞차가 있으면 5km부터). "
+    "'스마트 크루즈 컨트롤 작동조건이 아님' 메시지가 자주 뜨면 '다시 켜지 않음'을 고르세요.\n"
+    "CAN FD 차, comma 페달 차, 순정 크루즈(SCC)가 없는 차는 해당 없습니다.\n"
+    "처음 값: 다시 켜지 않음 (optech-hkg에서 넘어온 기기는 hkg에서 쓰던 값, 없으면 현재 속도로). "
+    "'다시 켜지 않음'에서 바꾸면 시동을 다시 건 뒤부터 동작합니다.",
+    {"원래 설정 속도로", "현재 속도로", "다시 켜지 않음"}));
+  ParamControl *gas_resume = toggle(hkg_tab, "OptechGasResume", "악셀로 다시 켜기",
+    "켜 두면 브레이크로 꺼진 가감속이, 악셀을 밟고 있을 때도 다시 켜집니다. "
+    "아래 '악셀로 켜지는 속도'(처음 값 시속 30km) 이상에서 악셀을 0.5초 넘게 밟고 있으면, "
+    "아래 '악셀로 켜질 때 속도'(처음 값: 그때 속도)로 켜집니다. "
+    "악셀을 더 밟아 빨라지면 설정 속도도 따라 올라갑니다 (아래 '가속페달 속도 맞춤 상한'까지). "
+    "핸들을 많이 꺾었거나 빨간 신호 앞('주행' 탭 신호등 사용이 켜져 있을 때)에서는 켜지지 않고, "
+    "CANCEL이나 크루즈 버튼으로 직접 끈 뒤에도 켜지지 않습니다.\n"
+    "'브레이크 후 다시 켜기'와 같은 차만 해당됩니다. 처음 값: 꺼짐. 켜면 시동을 다시 건 뒤부터 동작합니다.");
+  hkg_items.append(gas_resume);
+  hkg_gas_items.append(value(hkg_tab, "OptechGasResumeSpeed", "악셀로 켜지는 속도",
+    "'악셀로 다시 켜기'가 켜져 있을 때, 이 속도 이상에서 악셀을 밟고 있어야 다시 켜집니다. "
+    "이보다 느릴 때는 악셀을 밟아도 꺼진 채로 있습니다. 처음 값 30km/h.",
+    30, 100, 10, [](int v) { return QString("%1 km/h").arg(v); }));
+  hkg_gas_items.append(choice(hkg_tab, "OptechGasResumeTarget", "악셀로 켜질 때 속도",
+    "'악셀로 다시 켜기'로 가감속이 다시 켜질 때의 설정 속도입니다.\n"
+    "그때 속도(처음 값): 악셀을 밟고 달리던 그 속도로 켜집니다.\n"
+    "브레이크 전 설정 속도: 브레이크를 밟기 전에 쓰던 설정 속도로 켜집니다. "
+    "그 속도가 지금보다 빠르면 악셀을 떼도 그 속도까지 다시 가속합니다. "
+    "지금보다 느리면, 악셀을 밟고 있는 동안 아래 '가속페달 속도 맞춤 상한'에 따라 설정 속도가 지금 속도로 올라갈 수 있습니다.",
+    {"그때 속도", "브레이크 전 설정 속도"}));
+  for (auto w : hkg_gas_items) w->setVisible(params.getBool("OptechGasResume"));
+  QObject::connect(gas_resume, &ToggleControl::toggleFlipped, [=](bool on) {
+    for (auto w : hkg_gas_items) w->setVisible(on);
+  });
+  // AutoSyncCruiseSpeedMax / AutoSpeedUptoRoadSpeedLimit (2026-12-04, optech-hkg's names, texts and ranges):
+  // selfdrive/controls/lib/optech_speed_up.py, controlsd optech_speed_up_step, hyundai carcontroller stock_scc_raise;
+  // manager.py starts them at 0 (off), a device from optech-hkg at hkg's values (or keeps its own)
+  hkg_section("크루즈 속도 자동 올림");
+  hkg_items.append(value(hkg_tab, "AutoSyncCruiseSpeedMax", "가속페달 속도 맞춤 상한",
+    "크루즈(가감속)가 켜진 상태에서 악셀로 설정 속도보다 빨리 달리면, 설정 속도도 지금 속도로 따라 올라갑니다 "
+    "(예: 설정 50km/h에서 악셀로 80km/h까지 가면 설정 속도 80km/h). 이 값(km/h)까지만 올립니다. 0:사용 안 함\n"
+    "30km/h 이하에서는 따라 올리지 않습니다. 차의 순정 크루즈(SCC)로 달리는 차(CAN FD 차는 빼고)는 오픈파일럿이 RES+ 버튼을 대신 눌러 올립니다.\n"
+    "처음 값: 사용 안 함 (optech-hkg에서 넘어온 기기는 hkg에서 쓰던 값). 주행 중에도 몇 초 안에 적용됩니다.",
+    0, 200, 10, [](int v) { return v == 0 ? QString("사용 안 함") : QString("%1 km/h").arg(v); }));
+  hkg_items.append(value(hkg_tab, "AutoSpeedUptoRoadSpeedLimit", "제한속도까지 자동 올림",
+    "앞차가 내 설정 속도보다 빨리 갈 때, 앞차를 따라 도로 제한속도의 이 비율(%)까지 설정 속도를 자동으로 올립니다. "
+    "앞차가 없으면 올리지 않습니다. 크루즈 −로 설정 속도를 낮추면, +를 누르거나 크루즈가 꺼졌다 켜질 때까지는 자동으로 올리지 않습니다. "
+    "0:사용 안 함, 100:제한속도까지\n"
+    "도로 제한속도는 '주행' 탭 '내비 연동 방식'으로 연결한 폰 내비 앱에서 받습니다. 내비 연동이 없으면 동작하지 않습니다. "
+    "차의 순정 크루즈(SCC)로 달리는 차(CAN FD 차는 빼고)는 오픈파일럿이 RES+ 버튼을 대신 눌러 올립니다.\n"
+    "처음 값: 사용 안 함 (optech-hkg에서 넘어온 기기는 hkg에서 쓰던 값). 주행 중에도 몇 초 안에 적용됩니다.",
+    0, 200, 10, [](int v) { return v == 0 ? QString("사용 안 함") : QString("%1%").arg(v); }));
   drive->addItem(optech_section("가속 페달"));
   toggle(drive, "DisengageOnAccelerator", "가속 페달을 밟으면 끄기",
          "켜면 가속 페달을 밟는 순간 openpilot이 꺼집니다.\n"
@@ -638,7 +719,8 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     "● 내비 연동(TmapNda·당근내비): 폰 내비 앱(TmapNda·당근내비)이 보내는 카메라 정보를 먼저 쓰고, 앱 정보가 없을 때는 내장 카메라 DB로 채웁니다.\n"
     "● 내장 카메라 DB: 내비 앱 없이 기기 GPS와 전국 카메라 위치(약 3만 1천 대)로 찾습니다. "
     "이동식·새 카메라는 모르고, 반대 차로의 카메라에도 줄일 수 있습니다.\n"
-    "● openpilot이 가감속을 맡는 차량만 속도를 줄입니다. 차의 순정 크루즈를 쓰는 차량은 화면에 CAM 표시만 됩니다. GPS가 안 잡히면 동작하지 않습니다.");
+    "● 오픈파일럿이 가감속을 맡는 차량은 속도를 줄입니다. 차의 순정 크루즈를 쓰는 차량은 화면에 CAM 표시만 됩니다 "
+    "(현대·기아·제네시스는 HKG 탭 '순정 SCC 자동 감속'을 켜면 버튼으로 줄입니다). GPS가 안 잡히면 동작하지 않습니다.");
   cam_note->setStyleSheet("font-size: 36px; color: #E0E0E0; background-color: #333333; border-radius: 10px; padding: 20px; margin: 10px 0px;");
   drive->addItem(cam_note);
   cam_group.append(cam_note);
@@ -653,15 +735,26 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
         "카메라 앞과 구간단속 안에서 제한 속도의 몇 %로 달릴지 정합니다. "
         "100이면 제한 속도 그대로(단속 100km/h → 100km/h), 105면 5% 더 빠르게 (100km/h → 105km/h). 단속 기준을 넘지 않게 주의하세요.",
         90, 120, 1, [](int v) { return QString("%1%").arg(v); }));
+  // OptechCamTargetBlink (2026-12-04, spst, every brand): onroad.cc drawOptechHud set speed box, 1 Hz while slowing
+  cam_group.append(toggle(drive, "OptechCamTargetBlink", "감속목표 깜박임",
+        "과속카메라 앞에서 속도를 줄이는 동안, 주행 화면 왼쪽 위 설정속도 상자의 아래 칸('감속목표'와 줄이는 속도)을 "
+        "1초에 한 번씩 노란색으로 깜박여 알려 줍니다. 모든 차에 해당됩니다.\n"
+        "꺼 두면 지금처럼 깜박이지 않고 노란 글자로만 보입니다. 처음 값: 꺼짐."));
   // '과속 단속 알림' text as it really works (like optech-hkg 651c76673): controlsd sets both lane departs for 3 s, pauses
   // 2 s, 3 s again; the Hyundai carcontroller sends that as the car's lane departure warning (value 1 or 2). 3: alert.
-  cam_group.append(choice(drive, "HapticFeedbackWhenSpeedCamera", "과속 단속 알림",
+  // 2026-12-04: '차선 경고 1·2' are offered only for Hyundai / Kia / Genesis (and while the car is not known, as the HKG
+  // tab); other cars choose between 사용 안 함 and 화면 알림 (a value saved before still shows and can be changed)
+  cam_haptic_btn = choice(drive, "HapticFeedbackWhenSpeedCamera", "과속 단속 알림",
         "과속 단속 카메라 앞에서 감속을 시작할 때 알려 주는 방법입니다.\n"
         "사용 안 함(처음 값): 알리지 않고 속도만 줄입니다.\n"
         "차선 경고 1·2: 현대·기아·제네시스만 - 차의 차선 이탈 경고를 3초씩 두 번 켭니다. 계기판에 경고가 뜨고 경고음이 나며, 핸들 진동이 있는 차는 핸들도 떨립니다. "
         "1과 2는 차마다 경고 모양이 조금 다릅니다.\n"
         "화면 알림: 모든 차 - 주행 화면에 '앞에 과속 단속 카메라가 있어요' 알림을 띄웁니다.",
-        {"사용 안 함", "차선 경고 1", "차선 경고 2", "화면 알림"}));
+        CAM_HAPTIC_NAMES, [=]() {
+          const QString b = currentBrand();
+          return (b.isEmpty() || HKG_BRANDS.contains(b)) ? CAM_HAPTIC_NAMES : CAM_HAPTIC_NAMES_OTHER;
+        });
+  cam_group.append(cam_haptic_btn);
   // 내비 연동 방식 (OptechNaviLinkMode, same as optech-hkg since 2026-11-25) names the phone app: 0 사용 안 함, 1 TmapNda
   // (NDA 843 + carrot 7706), 2 당근내비 (carrot 7706). manager.py moves the old values (0 / 1 APM / 2 APM + 순정 / 3 NDA) once.
   cam_group.append(choice(drive, "OptechNaviLinkMode", "내비 연동 방식",
@@ -704,11 +797,51 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   speed->addItem(optech_section("출발·정지 (출발이 굼뜨거나 정지가 거칠 때)"));
   toggle(speed, "dp_long_use_krkeegen_tune", "정체 구간 출발 보조",
          "막히는 길에서 앞차가 출발할 때 조금 더 빨리 가속을 시작합니다. (krkeegan 튠)");
-  // optech-hkg '출발·정지' (same names and ranges): controls/lib/longcontrol.py, long_mpc.py, hyundai/carcontroller.py
-  value(speed, "JerkStartLimit", "재출발 가속",
+  // optech-hkg '출발·정지' (same names and ranges): controls/lib/longcontrol.py, long_mpc.py, hyundai/carcontroller.py.
+  // 재출발 가속 is read by the Hyundai carcontroller only: HKG tab since 2026-12-04 (was here)
+  hkg_section("출발");
+  hkg_items.append(value(hkg_tab, "JerkStartLimit", "재출발 가속",
         "멈췄다가 다시 출발할 때 얼마나 빨리 속도를 붙일지 정합니다(0.1 단위, 처음 값 1.0). 높이면 빠르게, 낮추면 부드럽게 출발합니다. "
-        "출발 뒤 1.5초 동안 적용되고 2.5초까지 평소 값으로 돌아갑니다. 현대·기아·제네시스만 해당됩니다.",
-        1, 50, 1, [](int v) { return QString::number(v / 10.0, 'f', 1); });
+        "출발 뒤 1.5초 동안 적용되고 2.5초까지 평소 값으로 돌아갑니다. openpilot이 가감속을 맡을 때만 동작합니다.",
+        1, 50, 1, [](int v) { return QString::number(v / 10.0, 'f', 1); }));
+  // OptechAutoHoldKeep (2026-12-04, as optech-hkg): selfdrive/car/hyundai/interface.py auto_hold_keep, controlsd;
+  // manager.py starts it on for a device that comes from optech-hkg
+  hkg_section("정차");
+  hkg_items.append(toggle(hkg_tab, "OptechAutoHoldKeep", "오토홀드 때 오픈파일럿 유지",
+        "오픈파일럿이 가감속을 맡는 차에서 정차 중 차의 오토홀드(AUTO HOLD)가 걸리면, 꺼 두면 지금처럼 오픈파일럿이 조향까지 모두 꺼집니다.\n"
+        "켜 두면 오토홀드가 차를 잡고 있는 동안 가감속만 쉬고 조향은 켜진 채로 있습니다 (optech-hkg와 같음). "
+        "악셀을 밟아 오토홀드가 풀린 뒤 SET이나 RES로 가감속을 다시 켜세요. "
+        "오토홀드 중에 SET이나 RES를 눌러 두면 오토홀드가 풀리는 대로 가감속이 이어집니다.\n"
+        "차의 순정 크루즈(SCC)로 달리는 차와 comma 페달 차는 해당 없습니다. "
+        "처음 값: 꺼짐 (optech-hkg에서 넘어온 기기는 켜짐). 시동을 다시 걸면 적용됩니다."));
+  // OptechStockSccSpeed (2026-12-04, as optech-hkg): selfdrive/car/hyundai/carcontroller.py stock_scc_auto_speed,
+  // controlsd optech_stock_scc_target; manager.py starts it on for a device that comes from optech-hkg
+  hkg_section("순정 SCC");
+  hkg_items.append(toggle(hkg_tab, "OptechStockSccSpeed", "순정 SCC 자동 감속 (카메라·커브)",
+        "차의 순정 크루즈(SCC)로 달릴 때도 '주행' 탭의 '카메라 감속'과 '조향' 탭의 '커브 자동 감속'을 씁니다. "
+        "오픈파일럿이 SET-·RES+ 버튼을 대신 눌러 설정 속도를 내렸다가, 카메라나 커브를 지나면 원래 설정 속도로 다시 올립니다 "
+        "(optech-hkg와 같음).\n"
+        "줄이는 중에 운전자가 +나 -를 누르면 그 속도를 그대로 두고, 그 카메라·커브를 지날 때까지 더 건드리지 않습니다. "
+        "브레이크나 CANCEL로 크루즈가 꺼지면 거기서 그만합니다. 30km/h 밑으로는 내리지 않습니다.\n"
+        "'카메라 감속'이나 '커브 자동 감속'이 꺼져 있으면 그 부분은 동작하지 않습니다. 오픈파일럿이 가감속을 맡는 차는 "
+        "해당 없습니다 (원래 줄입니다).\n"
+        "처음 값: 꺼짐 (optech-hkg에서 넘어온 기기는 켜짐). 시동을 다시 걸면 적용됩니다."));
+  // OptechHudBlink (2026-12-04, optech-hkg's name, texts and first three choices; 사용 안 함 = 3 is spst's own):
+  // selfdrive/car/hyundai/carcontroller.py optech_hda, hyundaican.optech_hda_values, controlsd optech_hda_level;
+  // manager.py starts it at 사용 안 함 (3), a device from optech-hkg at hkg's value (or hkg's 0)
+  hkg_section("과속카메라");
+  hkg_items.append(choice(hkg_tab, "OptechHudBlink", "카메라 구간 HUD 깜박임",
+        "'주행' 탭의 '카메라 감속'으로 오픈파일럿이 속도를 조절하는 동안 차 HUD·계기판에 고속도로 주행 보조(HDA)의 'AUTO' 표시를 켜 두고, "
+        "과속카메라 앞에서 속도를 줄이는 동안 깜박여 알려 줍니다 (optech-hkg와 같음).\n"
+        "AUTO와 차선 그림: 'AUTO' 글자와 두 줄 차선 그림이 함께 깜박입니다.\n"
+        "AUTO만: 'AUTO' 글자만 깜박이고 차선 그림은 켜진 채로 있습니다.\n"
+        "깜박이지 않음: 깜박이지 않고 켜진 채로 있습니다 (화면의 카메라 표시와 속도 줄이기는 그대로).\n"
+        "사용 안 함: 지금처럼 HDA 표시를 켜지 않습니다.\n"
+        "'카메라 감속'이 켜져 있고 오픈파일럿이 가감속을 맡고 있을 때만 켜집니다. 차의 순정 크루즈(SCC)로 달리는 차는 "
+        "위 '순정 SCC 자동 감속'도 켜져 있어야 합니다. 차 HUD·계기판에 HDA 표시가 나오는 차만 해당되고 (CAN FD 차는 해당 없음), "
+        "멈춰 있을 때는 깜박이지 않습니다.\n"
+        "처음 값: 사용 안 함 (optech-hkg에서 넘어온 기기는 hkg에서 쓰던 값). 주행 중에도 몇 초 안에 적용됩니다.",
+        {"AUTO와 차선 그림", "AUTO만", "깜박이지 않음", "사용 안 함"}));
   value(speed, "StartAccelApply", "출발 가속",
         "정차 후 출발할 때 처음 가속을 몇 % 줄지 정합니다(100% = 2.0m/s²). 출발이 굼뜨면 올려 보세요. 0:차 기본값",
         0, 100, 10, [](int v) { return v == 0 ? QString("차 기본값") : QString("%1%").arg(v); });
@@ -808,7 +941,8 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   lane_priority_speed->setProperty("optechShowIf", "dp_lat_lane_priority_mode=1");  // optech web: as updateToggles
   steer->addItem(optech_section("커브"));
   toggle(steer, "dp_mapd_vision_turn_control", "커브 자동 감속",
-         "카메라로 앞 도로의 굽은 정도를 보고 커브에 맞는 속도로 미리 줄입니다. openpilot이 가감속을 맡는 차량만 해당됩니다.");
+         "카메라로 앞 도로의 굽은 정도를 보고 커브에 맞는 속도로 미리 줄입니다. 오픈파일럿이 가감속을 맡는 차량만 해당됩니다 "
+         "(현대·기아·제네시스 순정 SCC 차는 HKG 탭 '순정 SCC 자동 감속'을 켜면 버튼으로 줄입니다).");
   steer->addItem(optech_section("조향 세부 (커브에서 덜 꺾이거나 너무 꺾일 때)"));
   value(steer, "SteerRatioApply", "조향비 고정",
         "핸들을 돌린 만큼 바퀴가 꺾이는 비율(조향비)을 고정합니다(0.1 단위, 150=15.0). 0:자동 학습값 사용. 주행 중에도 몇 초 안에 적용됩니다.",
@@ -891,16 +1025,22 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   toggle(disp, "OptechShowGpsSpeed", "GPS 속도",
     "켜 두면(초록색) 주행 화면 설정 속도 칸 아래 작은 칸에 GPS로 잰 속도(km/h)를 초록 숫자로 보여 줍니다. 계기판 속도는 실제보다 몇 % 높게 "
     "나오므로, 실제로 몇 km/h로 달리는지 볼 때 씁니다. GPS가 안 잡히면 숫자 대신 초록 가로 막대가 나옵니다. 끄면 칸이 사라집니다. 처음 값: 꺼짐");
+  // OptechShowGapBox '차간 거리 표시' (onroad.cc drawOptechHud, optech-hkg 2026-12-02, K7 HEV tester): off = gear only
+  toggle(disp, "OptechShowGapBox", "차간 거리 표시",
+    "켜 두면(초록색) 주행 화면 오른쪽 아래 기어 칸 위에 '차간 거리' 단계(막대 3칸)를 보여 줍니다. 오픈파일럿이 속도를 조절할 때 "
+    "고른 주행 성향만큼 막대가 초록색으로 켜집니다. 차의 계기판이나 HUD에 차간 거리가 이미 나오면 꺼도 됩니다. "
+    "끄면 기어만 보입니다. 처음 값: 켜짐");
   // OptechLeadSource '앞차 인식 표시' (onroad.cc drawOptechHud, read while driving; optech-hkg 2026-12-04 17e082041,
-  // Niro EV tester: OPKR showed V / R). Every brand (radard's lead)
+  // Niro EV tester: OPKR showed V / R). Every brand (radard's lead), so here and not on the HKG tab
   toggle(disp, "OptechLeadSource", "앞차 인식 표시",
     "켜 두면(초록색) 주행 화면의 앞차 표시(주황 삼각형) 위에('레이더 물체 표시'가 켜져 있거나 아주 먼 앞차는 오른쪽 옆에) 그 앞차를 무엇으로 찾았는지 크게 보여 줍니다.\n"
     "레이더(초록): 레이더가 앞차를 잡고 있습니다. 차의 순정 크루즈를 쓰는 차는 차의 레이더가 앞차를 잡았다는 뜻입니다.\n"
     "카메라(회색): 카메라(주행 모델)로만 보고 있고, 레이더는 아직 잡지 못했습니다.\n"
     "레이더가 없는 차는 늘 카메라로 나옵니다. 처음 값: 꺼짐");
-  toggle(disp, "ShowTpms", "타이어 공기압",
+  // only the Hyundai carstate sends the pressures: shown only for Hyundai / Kia / Genesis (2026-12-04), kept on this tab
+  hkg_items.append(toggle(disp, "ShowTpms", "타이어 공기압",
          "주행 화면 오른쪽 칸(차간 거리 위)에 네 바퀴의 타이어 공기압(psi)을 보여 줍니다. 위 줄이 앞바퀴(왼쪽·오른쪽), 아래 줄이 뒷바퀴입니다. "
-         "현대·기아·제네시스처럼 공기압을 보내는 차에서만 나옵니다.");
+         "현대·기아·제네시스처럼 공기압을 보내는 차에서만 나옵니다."));
   toggle(disp, "ShowGpsInfo", "GPS 상태",
          "주행 화면 왼쪽 위(연결 표시 아래)에 'GPS'와 신호 세기(막대 4칸)를 보여 줍니다. 초록: 잡힘, 빨강: 안 잡힘(막대도 모두 꺼짐). "
          "폰을 기기로 쓰면 그 왼쪽에 같은 크기의 배터리 칸이 함께 나옵니다. GPS는 시동이 켜져 있을 때만 동작합니다.");
@@ -1080,7 +1220,9 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   adv->addItem(drivelog_btn);
   ButtonControl *drivelog_get_btn = new ButtonControl("주행 기록 내려받기", "QR 보기",
     "주행 기록을 폰으로 받아 카카오톡 등으로 보낼 수 있습니다. 누르면 QR 코드가 뜨고, 폰으로 찍으면 기록 목록이 열립니다. "
-    "기록에는 켜짐·꺼짐, 경고, 오류와 1초마다의 주행 상태가 들어 있고, 위치(좌표)는 들어 있지 않습니다. "
+    "기록에는 켜짐·꺼짐, 경고, 오류와 1초마다의 주행 상태가 들어 있습니다. "
+    "함께 받는 상세 기록에는 0.1초마다 핸들·조향 명령·차선 위치·앞차·학습값과 GPS 위치(좌표), 그리고 그때의 OPTECH 설정 값이 들어 있어 "
+    "어디서 어떤 설정으로 무슨 일이 있었는지 분석할 수 있습니다. "
     "폰이 이 기기와 같은 와이파이나 핫스팟에 연결돼 있어야 합니다.");
   QObject::connect(drivelog_get_btn, &ButtonControl::clicked, [=]() {
     const QStringList urls = optech_log_page_urls();
@@ -1099,18 +1241,19 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   toggle(adv, "dp_car_dashcam_mode_removal", "대시캠 모드 해제 (위험)",
          "주행 중 '대시캠 모드'가 뜨면 이것을 켜서 openpilot 제어를 강제로 켭니다. 대시캠 모드는 보통 완전히 지원되지 않는 차량이라는 뜻입니다.\n본인 책임으로 사용하세요. 재부팅해야 적용됩니다.");
 
-  brand_note = optech_note("차종이 정해지면(직접 고르거나 한 번 시동을 걸어 자동 인식되면) 그 브랜드 전용 설정이 여기에 나옵니다. "
-                           "차종을 모르는 동안에는 현대·기아·제네시스 설정을 보여 줍니다.");
+  brand_note = optech_note("차종이 정해지면(직접 고르거나 한 번 시동을 걸어 자동 인식되면) 토요타·폭스바겐 같은 브랜드 전용 설정이 여기에 나옵니다. "
+                           "현대·기아·제네시스 설정은 HKG 탭에 있고, 차종을 모르는 동안에도 보입니다.");
   adv->addItem(brand_note);
-  QLabel *hkg_section = optech_section("현대 / 기아 / 제네시스 전용");
-  adv->addItem(hkg_section);
-  hkg_items.append(hkg_section);
-  hkg_items.append(toggle(adv, "dp_hkg_min_steer_speed_bypass", "저속 조향 허용",
+  // '현대 / 기아 / 제네시스 전용' was a section here until 2026-12-04: now on the HKG tab
+  hkg_section("조향 · 크루즈 장치");
+  hkg_items.append(toggle(hkg_tab, "dp_hkg_min_steer_speed_bypass", "저속 조향 허용",
          "차가 정한 최저 조향 속도보다 느릴 때도 openpilot이 조향합니다(0 km/h까지).\n"
          "차에 따라 MDPS 개조가 필요할 수 있어요. 재부팅해야 적용됩니다."));
-  hkg_items.append(toggle(adv, "OptechHkgCameraScc", "크루즈(SCC)가 카메라 쪽에 있음",
-         "차의 크루즈(SCC) 신호가 레이더가 아니라 카메라 쪽에서 나오는 차입니다. 주행 중 openpilot이 스스로 알아내서 켜 주니 보통은 그대로 두세요.\n"
-         "차를 바꿨는데 켜져 있으면 끄세요. 켜져 있으면 openpilot 가감속은 쓸 수 없고 차의 크루즈가 속도를 맡습니다. 시동을 다시 걸어야 적용됩니다."));
+  hkg_items.append(toggle(hkg_tab, "OptechHkgCameraScc", "크루즈(SCC)가 카메라 쪽에 있음",
+         "차의 크루즈(SCC) 신호가 레이더 쪽이 아니라 카메라 쪽 선에서 오는 차입니다 (롱컨 배선 개조를 한 차 등). "
+         "주행 중 오픈파일럿이 스스로 알아내서 켜 주니 보통은 그대로 두세요.\n"
+         "이것만 켜져 있으면 차의 크루즈가 속도를 맡습니다. 오픈파일럿이 속도를 맡게 하려면 토글 탭의 '롱컨 (SCC 개조 차량)'을 켜세요.\n"
+         "차를 바꿨는데 켜져 있으면 끄세요. 시동을 다시 걸어야 적용됩니다."));
   QLabel *toyota_section = optech_section("토요타 / 렉서스 전용");
   adv->addItem(toyota_section);
   toyota_items.append(toyota_section);
@@ -1172,8 +1315,25 @@ void OptechPanel::updateBrandItems() {
   for (auto w : toyota_items) w->setVisible(toyota);
   for (auto w : vag_items) w->setVisible(vag);
   // Hyundai / Kia / Genesis items also while the car is not known yet (as the 토글 page's LDWS 차량)
-  for (auto w : hkg_items) w->setVisible(brand.isEmpty() || HKG_BRANDS.contains(brand));
+  const bool hkg_car = brand.isEmpty() || HKG_BRANDS.contains(brand);
+  for (auto w : hkg_items) w->setVisible(hkg_car);
+  // 악셀로 다시 켜기 details: only while it is on (the web shows them under the same condition, on these cars only)
+  const bool gas_resume = params.getBool("OptechGasResume");
+  for (auto w : hkg_gas_items) {
+    w->setVisible(hkg_car && gas_resume);
+    w->setProperty("optechShowIf", hkg_car ? "OptechGasResume=1" : "");
+  }
   for (auto w : non_hkg_items) w->setVisible(!HKG_BRANDS.contains(brand));
+  // the HKG tab only for those cars; other cars leave it if it was open (its items are hidden, so the web has no HKG tab)
+  if (tab_btns.size() > HKG_TAB) {
+    tab_btns[HKG_TAB]->setVisible(hkg_car);
+    if (!hkg_car && current_tab == HKG_TAB) showTab(0);
+  }
+  // 과속 단속 알림: the web offers the same choices as the menu (choice() offered)
+  if (cam_haptic_btn) {
+    optech_web_choice(cam_haptic_btn, "HapticFeedbackWhenSpeedCamera", hkg_car ? CAM_HAPTIC_NAMES : CAM_HAPTIC_NAMES_OTHER,
+                      hkg_car ? optech_index_values(CAM_HAPTIC_NAMES.size()) : QStringList{"0", "3"});
+  }
   const bool bolt_cc = QString::fromStdString(params.get("dp_car_assigned")).trimmed() == BOLT_CC_CAR;
   for (auto w : bolt_items) w->setVisible(bolt_cc);
   // cars without SCC: the chosen car, else the one detected at the last start (a trim without SCC is also switched to
@@ -1197,7 +1357,7 @@ void OptechPanel::updateBrandItems() {
 // optech web: write the menu's items for the web page (see optech_web_walk); a temp file then a rename, so the
 // server never reads a half-written list
 void OptechPanel::exportWebMeta() {
-  static const QStringList tab_names = {"시작", "주행", "속도", "조향", "화면", "고급"};
+  const QStringList &tab_names = OPTECH_TAB_NAMES;
   QJsonArray items;
   for (int i = 0; i < tab_lists.size() && i < tab_names.size(); i++) {
     QString section;

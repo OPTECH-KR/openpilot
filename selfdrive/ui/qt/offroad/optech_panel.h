@@ -80,15 +80,18 @@ private:
   QLabel *non_scc_note = nullptr;            // the trims without SCC (… NO SCC)
   QList<QWidget *> cam_group;      // 과속카메라: shown while 카메라 감속 is on
   QList<QWidget *> torque_values;  // 토크 가속 / 마찰 계수: shown while 토크 사용자 설정 is on
+  QList<QWidget *> hkg_gas_items;  // HKG > 악셀로 켜지는 속도 / 악셀로 켜질 때 속도: shown while 악셀로 다시 켜기 is on
   ToggleControl *dm_icon = nullptr;
   QLabel *brand_note = nullptr;
 
   ParamControl *toggle(ListWidget *list, const QString &param, const QString &title, const QString &desc);
   OptechValueControl *value(ListWidget *list, const QString &param, const QString &title, const QString &desc,
                             int min, int max, int step, std::function<QString(int)> format);
-  // one of several named choices (optech-hkg style): title "이름: 지금 값", button 선택 opens the list; stores the index
+  // one of several named choices (optech-hkg style): title "이름: 지금 값", button 선택 opens the list; stores the index.
+  // `offered` (optional): the names the list offers right now (e.g. fewer for some brands); the index stays the one in names
   ButtonControl *choice(ListWidget *list, const QString &param, const QString &title, const QString &desc,
-                        const QStringList &names);
+                        const QStringList &names, std::function<QStringList()> offered = nullptr);
+  ButtonControl *cam_haptic_btn = nullptr;  // 과속 단속 알림: '차선 경고 1·2' only for Hyundai / Kia / Genesis
   QList<std::function<void()>> choice_refresh;  // re-read on showEvent (the drive screen buttons change some of them)
   QString currentBrand();
   void updateCarButton();

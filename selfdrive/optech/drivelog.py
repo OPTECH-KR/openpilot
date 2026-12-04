@@ -7,6 +7,9 @@ Runs while onroad (started by manager) and writes /data/drivelog/<date>-<time>.t
   * an event line right away when engage state or the alert text changes, a fault event appears or clears
     (canError, steerUnavailable, commIssue, radarFault, ...), controlsd lags, or a process stops
   * python process crashes write their traceback to crash-<time>-<name>.txt (selfdrive/manager/process.py)
+  * next to it the detail record <date>-<time>.bb.gz (blackbox.py, optech-hkg 2026-11-29 -> spst 2026-12-04): 10 rows a
+    second of everything the report tool (tools/drive_report.py on the PC) needs, the settings, the car params and the
+    GPS position
 
 Only the newest message of each service is read (conflated sockets, 10 checks per second),
 so the CPU cost stays small. The newest KEEP_FILES files are kept.
@@ -459,6 +462,13 @@ def main():
       except OSError:
         pass
 
+  # imported here, not at the top: a problem in the detail record must never stop the drive log itself
+  try:
+    from selfdrive.optech import blackbox
+    blackbox.cleanup()
+  except Exception:  # noqa: BLE001
+    blackbox = None
+
   start_mono = time.monotonic()
   path = free_path(datetime.datetime.now())
   name_unset = not clock_ok()  # named 1970...: renamed once the clock is set (DriveLog.gps_clock or network time)
@@ -470,8 +480,17 @@ def main():
       log.event("gps source: " + ("phone" if Params().get("GpsSource", encoding="utf8") == "1" else "panda/uno"))
     except Exception:  # noqa: BLE001
       pass
-    errors = 0
+    # the detail record of the same drive (blackbox.py, 10 rows a second), next to this file
+    try:
+      bb = blackbox.BlackBox(path[:-4] + blackbox.SUFFIX) if blackbox is not None else None
+      if bb is None:
+        log.event("detail record not started: blackbox.py could not be loaded")
+    except Exception as e:  # noqa: BLE001
+      bb = None
+      log.event(f"detail record not started: {type(e).__name__}: {e}")
+    errors = bb_errors = 0
     next_sync = time.monotonic() + 5.
+    next_tick = time.monotonic()
     while True:
       try:
         log.step()
@@ -479,6 +498,13 @@ def main():
         errors += 1
         if errors <= 5:
           log.event(f"drivelog error: {type(e).__name__}: {e}")
+      if bb is not None:
+        try:
+          bb.step()
+        except Exception as e:  # noqa: BLE001  (the detail record must never stop the drive log)
+          bb_errors += 1
+          if bb_errors <= 5:
+            log.event(f"detail record error: {type(e).__name__}: {e}")
       if time.monotonic() >= next_sync:  # a power cut at ignition off otherwise leaves the last minutes as zeros
         next_sync = time.monotonic() + 5.
         try:
@@ -488,7 +514,11 @@ def main():
         if name_unset and clock_ok():
           name_unset = False
           path = rename_for_clock(log, path, start_mono)
-      time.sleep(0.1)
+          if bb is not None:
+            bb.rename(path[:-4] + blackbox.SUFFIX)
+      # 10 times a second, whatever the work above took (the detail record has one row per tick)
+      next_tick = max(next_tick + 0.1, time.monotonic() - 0.05)
+      time.sleep(max(0., next_tick - time.monotonic()))
 
 
 if __name__ == "__main__":

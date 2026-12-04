@@ -5,7 +5,9 @@ from openpilot.selfdrive.car.hyundai.hyundaicanfd import CanBus
 from openpilot.selfdrive.car.hyundai.values import HyundaiFlags, CAR, DBC, CANFD_CAR, CAMERA_SCC_CAR, CANFD_RADAR_SCC_CAR, \
                                          CANFD_UNSUPPORTED_LONGITUDINAL_CAR, EV_CAR, HYBRID_CAR, LEGACY_SAFETY_MODE_CAR, \
                                          UNSUPPORTED_LONGITUDINAL_CAR, Buttons, NON_SCC_CAR, NON_SCC_VARIANT
-from openpilot.selfdrive.car.hyundai.values import is_camera_scc, CAMERA_SCC_PARAM, optech_cruise_rule
+from openpilot.selfdrive.controls.lib import optech_brake_resume
+from openpilot.selfdrive.car.hyundai.values import is_camera_scc, CAMERA_SCC_PARAM, optech_cruise_rule, SCC2_LONG_PARAM, \
+                                                   RADAR_TRACKS_PARAM
 from openpilot.selfdrive.car.hyundai.radar_interface import RADAR_START_ADDR
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.car import create_button_events, get_safety_config
@@ -45,6 +47,12 @@ class CarInterface(CarInterfaceBase):
     self.main_pressed_prev = False
     from openpilot.selfdrive.car.hyundai import pedal as hkg_pedal
     self.ray_pedal = hkg_pedal.is_ray_pedal(CP)  # Kia Ray EV comma pedal (carrot's Ray rules)
+    # HKG > 오토홀드 때 오픈파일럿 유지 (OptechAutoHoldKeep, 2026-12-04, as optech-hkg): openpilot long with the cruise
+    # button rule, not the comma pedal cars (the Ray ignores auto hold already, the Porter keeps its own mode). On, the
+    # car's auto hold neither turns openpilot off nor keeps it from coming on; controlsd pauses speed control while it
+    # holds (the SCC messages say off, as hkg). Off (the default on spst): auto hold turns openpilot off, as before
+    self.auto_hold_keep = self.cruise_rule and CP.openpilotLongitudinalControl and not CP.enableGasInterceptor and \
+                          Params().get_bool("OptechAutoHoldKeep")
 
   @staticmethod
   def _get_params(ret, candidate, fingerprint, car_fw, experimental_long, docs):
@@ -391,14 +399,35 @@ class CarInterface(CarInterfaceBase):
     else:
       ret.longitudinalTuning.kpV = [0.5]
       ret.longitudinalTuning.kiV = [0.0]
-      # optech: SCC on the camera side (remembered from an earlier drive)
-      if candidate not in CAMERA_SCC_CAR and Params().get_bool(CAMERA_SCC_PARAM):
+      # optech 토글 '롱컨 (SCC 개조 차량)' (optech-hkg SccConnectedBus2, 2026-12-03): the radar wired to the camera side
+      # and openpilot doing the speed through it. Not on the cars whose camera does the SCC or without SCC, and not
+      # with the old 0.8.13.1 model (no openpilot long there, as for 'openpilot 가감속 제어')
+      scc2_long = candidate not in CAMERA_SCC_CAR and not (ret.flags & HyundaiFlags.NON_SCC) and \
+                  params.get_bool(SCC2_LONG_PARAM) and not params.get_bool("dp_0813")
+      # optech: SCC on the camera side (remembered from an earlier drive, or '롱컨')
+      if candidate not in CAMERA_SCC_CAR and (params.get_bool(CAMERA_SCC_PARAM) or scc2_long):
         ret.flags |= HyundaiFlags.CAMERA_SCC.value
       ret.experimentalLongitudinalAvailable = candidate not in UNSUPPORTED_LONGITUDINAL_CAR and not is_camera_scc(ret)
+      if scc2_long:
+        ret.flags |= HyundaiFlags.SCC2_LONG.value
     if ret.flags & HyundaiFlags.NON_SCC:  # no SCC to command: steering with the car's regular cruise control
       ret.experimentalLongitudinalAvailable = False
     ret.openpilotLongitudinalControl = experimental_long and ret.experimentalLongitudinalAvailable
+    if ret.flags & HyundaiFlags.SCC2_LONG:
+      ret.openpilotLongitudinalControl = True  # '롱컨' turns it on ('openpilot 가감속 제어' is not offered then)
     ret.pcmCruise = not ret.openpilotLongitudinalControl
+
+    # optech: where the lead comes from. comma: the radar's tracks on bus 1 when the car's DBC has a radar. Also with
+    # '레이더 트랙 사용' (Mando radars asked for them at the start, radar_tracks.py) and openpilot long. '롱컨' without
+    # tracks: the radar's own SCC11 object (radar_interface, as optech-hkg). Otherwise the camera finds the lead
+    tracks_seen = RADAR_START_ADDR in fingerprint[1]
+    optech_tracks = tracks_seen and candidate not in CANFD_CAR and ret.openpilotLongitudinalControl and \
+                    not (ret.flags & HyundaiFlags.NON_SCC) and params.get_bool(RADAR_TRACKS_PARAM)
+    if (tracks_seen and DBC[ret.carFingerprint]["radar"] is not None) or optech_tracks:
+      ret.flags |= HyundaiFlags.RADAR_TRACKS.value
+    ret.radarUnavailable = not (ret.flags & (HyundaiFlags.RADAR_TRACKS | HyundaiFlags.SCC2_LONG))
+    if ret.flags & HyundaiFlags.SCC2_LONG and not ret.flags & HyundaiFlags.RADAR_TRACKS:
+      ret.radarTimeStep = 0.02  # the radar's SCC11 comes at 50 Hz
 
     # optech: Ray EV / Porter II EV with a comma pedal (the car's menu switch on and the pedal box seen at the start):
     # openpilot does the speed through the accelerator (pedal.py), SET / RES engage, no brake (regen only)
@@ -467,6 +496,14 @@ class CarInterface(CarInterfaceBase):
       ret.flags |= HyundaiFlags.ALT_LIMITS.value
       ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_ALT_LIMITS
 
+    # optech HKG > 브레이크 후 다시 켜기 / 악셀로 다시 켜기 (2026-12-04, as optech-hkg): the panda may let openpilot bring
+    # the speed control back after the driver's brake (safety_hyundai_common.h HYUNDAI_PARAM_OPTECH_RESUME). CAN with SCC
+    # under the cruise button rule only (not CAN FD, not the cars without SCC), and only while one of the two menus is on
+    # (read here at the start: restart to apply). Without it the panda and openpilot are as before
+    if candidate not in CANFD_CAR and not (ret.flags & HyundaiFlags.NON_SCC) and optech_cruise_rule(ret) and \
+       optech_brake_resume.wanted(params):
+      ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_OPTECH_RESUME
+
     ret.centerToFront = ret.wheelbase * 0.4
 
     # mdps, smart mdps
@@ -477,13 +514,19 @@ class CarInterface(CarInterfaceBase):
 
   @staticmethod
   def init(CP, logcan, sendcan):
-    # optech: no SCC radar to switch off on the cars without SCC (the pedal ones run openpilot long without one)
+    # optech: no SCC radar to switch off on the cars without SCC (the pedal ones run openpilot long without one);
+    # '롱컨' (SCC 롱컨 개조) keeps the radar running: openpilot sends its SCC messages with the accel written in
     if CP.openpilotLongitudinalControl and not (CP.flags & HyundaiFlags.CANFD_CAMERA_SCC.value) and \
-       not (CP.flags & HyundaiFlags.NON_SCC.value):
+       not (CP.flags & HyundaiFlags.NON_SCC.value) and not (CP.flags & HyundaiFlags.SCC2_LONG.value):
       addr, bus = 0x7d0, 0
       if CP.flags & HyundaiFlags.CANFD_HDA2.value:
         addr, bus = 0x730, CanBus(CP).ECAN
       disable_ecu(logcan, sendcan, bus=bus, addr=addr, com_cont_req=b'\x28\x83\x01')
+
+    # optech '레이더 트랙 사용': after the radar is switched off, as optech-hkg / carrot (Mando radars, CAN cars with SCC)
+    if CP.carFingerprint not in CANFD_CAR and not (CP.flags & HyundaiFlags.NON_SCC.value):
+      from openpilot.selfdrive.car.hyundai.radar_tracks import radar_tracks_init
+      radar_tracks_init(CP, logcan, sendcan)
 
     # for blinkers
     if CP.flags & HyundaiFlags.ENABLE_BLINKERS:
@@ -504,10 +547,12 @@ class CarInterface(CarInterfaceBase):
     # kept 오토인게이지 waiting until the car rolled); optech-hkg ignores auto hold, so the Ray does here too
     events = self.create_common_events(ret, pcm_enable=self.CS.CP.pcmCruise and not self.cruise_rule,
                                        allow_enable=allow_enable, cancel_disables=not self.cruise_rule,
-                                       brake_hold_disables=not self.ray_pedal)
+                                       brake_hold_disables=not (self.ray_pedal or self.auto_hold_keep))
     if self.cruise_rule:
       self.cruise_rule_events(ret, c, events, allow_enable)
-    if self.CS.scc_bus_changed:  # optech: SCC found on the other bus; saved, applies from the next start
+    if self.CS.scc2_not_modded:  # optech: '롱컨' on a car without the harness mod; switched off for the next start
+      events.add(EventName.invalidGiraffeHondaDEPRECATED)
+    elif self.CS.scc_bus_changed:  # optech: SCC found on the other bus; saved, applies from the next start
       events.add(EventName.dataNeededDEPRECATED)
 
     # low speed steer alert hysteresis logic (only for cars with steer cut off above 10 m/s)

@@ -595,8 +595,12 @@ void AnnotatedCameraWidget::updateState(const UIState &s) {
     optech_show_tpms = op_params.getBool("ShowTpms");
     optech_show_gps = op_params.getBool("ShowGpsInfo");
     optech_show_gps_speed = op_params.getBool("OptechShowGpsSpeed");  // 화면 > GPS 속도 (optech-hkg 2026-11-27)
+    // 화면 > 차간 거리 표시 (optech-hkg 2026-12-02): on unless turned off (a missing value keeps it on)
+    optech_show_gap_box = op_params.get("OptechShowGapBox") != "0";
     // 화면 > 앞차 인식 표시 (optech-hkg 2026-12-04): off unless turned on (also when missing)
     optech_show_lead_source = op_params.getBool("OptechLeadSource");
+    // 주행 > 과속카메라 > 감속목표 깜박임 (2026-12-04): off unless turned on (also when missing)
+    optech_cam_target_blink = op_params.getBool("OptechCamTargetBlink");
     optech_show_bsd = op_params.getBool("ShowBlindSpot");
     optech_show_conn = op_params.getBool("ShowConnInfo");
     optech_show_radar = std::atoi(op_params.get("ShowRadarInfo").c_str());
@@ -704,6 +708,34 @@ void AnnotatedCameraWidget::updateState(const UIState &s) {
   } else {
     optech_cam_limit = 0;
     optech_cam_target = 0;
+  }
+  // optech-hkg 2026-12-02 (K7 HEV tester: '과속경고가 정지 상태에서는 꺼져요, 과속구간 통과시까지 안 꺼지면 좋겠어요'):
+  // the built-in camera DB (speedcam_db.py MIN_SPEED 2.0 m/s) forgets a point camera when the car (nearly) stops, so
+  // the sign went out at every red light before a camera. Screen only - the slowdown (optech_cam_target, planner) sees
+  // the same data as before: slower than 2.5 m/s (9 km/h) the last sign stays, its distance counted down with the
+  // car's own speed, until the car moves again (the live data takes over) or the camera is 15 m behind (passed).
+  {
+    const double now = millis_since_boot() / 1000.;
+    const double dt = now - optech_cam_held_t;
+    optech_cam_held_t = now;
+    const float v = std::max(0.f, car_state.getVEgo());
+    if (dt > 2.0) optech_cam_held_limit = 0;  // first frame of a drive: nothing from the last one
+    if (optech_cam_limit > 0) {
+      optech_cam_held_limit = optech_cam_limit;
+      optech_cam_held_dist0 = optech_cam_held_dist = optech_cam_dist;
+      optech_cam_held_section = optech_cam_section;
+    } else if (optech_cam_held_limit > 0 && v < 2.5f) {
+      optech_cam_held_dist -= v * dt;
+      if (optech_cam_held_dist0 > 0 && optech_cam_held_dist < -15.f) {
+        optech_cam_held_limit = 0;
+      } else {
+        optech_cam_limit = optech_cam_held_limit;
+        optech_cam_dist = optech_cam_held_dist0 > 0 ? std::max(1.f, optech_cam_held_dist) : 0.f;
+        optech_cam_section = optech_cam_held_section;
+      }
+    } else {
+      optech_cam_held_limit = 0;
+    }
   }
   optech_gps_alive = sm.alive("gpsLocationExternal");
   if (optech_gps_alive) {
@@ -1150,14 +1182,17 @@ void AnnotatedCameraWidget::drawOptechRight(QPainter &p) {
   // N amber, P grey). spst: the steps are openpilot's 주행 성향 (1-3) with openpilot speed control; the car's own gap
   // setting is not read here, so with the car's cruise they stay dark. optech-hkg dropped the steps on 2026-11-27;
   // the user keeps them in spst (2026-11-27: "spst는 다시 넣어 줘")
+  // optech-hkg 2026-12-02 (K7 HEV tester: '차간거리는 HUD에 표시가 되어서 on/off 버튼이 있으면'): 화면 '차간 거리 표시'
+  // (OptechShowGapBox, default on) off leaves only the gear tile, in a shorter box
   {
     top += boxh + gap;
-    const float gh = 230;
+    const bool gap_on = optech_show_gap_box;
+    const float gh = gap_on ? 230 : 150;
     optech_box(p, rx, top, colw, gh, QColor(0, 0, 0, 140), 14, 3, white);
-    optech_txt(p, rcx, top + 28, "차간 거리", 34, white, 0, 1);
+    if (gap_on) optech_txt(p, rcx, top + 28, "차간 거리", 34, white, 0, 1);
     const int segs = 3, lit = optech_long ? std::clamp(optech_personality, 0, 2) + 1 : 0;
     const float gl = rx + 14, gr = rx + colw - 14, sgap = 6, segw = (gr - gl - (segs - 1) * sgap) / segs, segh = 30, segy = top + 54;
-    for (int i = 0; i < segs; i++) {
+    for (int i = 0; gap_on && i < segs; i++) {
       p.setPen(QPen(i < lit ? white : QColor(255, 255, 255, 110), 2));
       p.setBrush(i < lit ? QColor(120, 220, 60) : QColor(255, 255, 255, 30));
       p.drawRoundedRect(QRectF(gl + i * (segw + sgap), segy, segw, segh), 6, 6);
@@ -1166,7 +1201,7 @@ void AnnotatedCameraWidget::drawOptechRight(QPainter &p) {
     if (optech_gear == "D" || optech_gear == "S" || optech_gear == "L" || optech_gear == "E") gfill = QColor(40, 150, 20);
     else if (optech_gear == "R") gfill = QColor(226, 60, 60);
     else if (optech_gear == "N") gfill = QColor(220, 140, 20);
-    const float ts = 120, tcy = top + 100 + ts / 2;
+    const float ts = 120, tcy = gap_on ? top + 100 + ts / 2 : top + gh / 2;
     optech_box(p, rcx - ts / 2, tcy - ts / 2, ts, ts, gfill, 16, 4, white);
     optech_txt(p, rcx, tcy, optech_gear, 96, white, 0, 1);
   }
@@ -1373,9 +1408,18 @@ void AnnotatedCameraWidget::drawOptechHud(QPainter &p) {
     place(col_y + h / 2, 89, hold_lab_y, hold_y);
     optech_txt(p, cx0, set_lab_y, "설정속도", lab_fs, txt, 0, 1);
     optech_txt(p, cx0, set_y, set_s, fs_set, txt, 0, 1);
-    optech_txt(p, cx0, hold_lab_y, "감속목표", lab_fs, amber, 0, 1);
+    // 감속목표 깜박임 (OptechCamTargetBlink, 2026-12-04, every brand): while slowing, the lower half turns amber with
+    // dark text for half of every second (1 Hz, by the clock: the same pace whatever the frame rate)
+    const bool lit = slowing && optech_cam_target_blink && (uint64_t)millis_since_boot() % 1000 < 500;
+    if (lit) {
+      p.setPen(Qt::NoPen);
+      p.setBrush(amber);
+      p.drawRoundedRect(QRectF(lx + 7, col_y + h / 2 + 8, w - 14, h / 2 - 15), 12, 12);
+    }
+    const QColor hold_c = lit ? dark : amber;
+    optech_txt(p, cx0, hold_lab_y, "감속목표", lab_fs, hold_c, 0, 1);
     if (slowing) {
-      optech_txt(p, cx0, hold_y, hold_s, fs_hold, amber, 0, 1);
+      optech_txt(p, cx0, hold_y, hold_s, fs_hold, hold_c, 0, 1);
     } else {
       const float bar_w = 84, bar_h = 18;
       p.setPen(Qt::NoPen);

@@ -76,6 +76,11 @@ class HyundaiFlags(IntFlag):
   # Kia Ray EV (optech-hkg 2026-11-29, carrot rlogs of a tester's Ray): its camera's LFAHDA_MFC is 8 bytes. Like carrot,
   # openpilot sends its own 8-byte one (LFA icon) and sets the cluster's LKA icon in LKAS11 (1 ready / 2 on)
   SEND_LFA_8BYTE = 32768
+  # optech '롱컨' (optech-hkg SccConnectedBus2, 2026-12-03): SCC 롱컨 개조 - the radar is wired to the camera side (bus 2)
+  # and stays on; openpilot does the speed by sending the radar's own SCC messages with its accel written in
+  SCC2_LONG = 65536
+  # optech: the lead comes from the radar's tracks on bus 1 (0x500-0x51F): comma's (a DBC radar) or '레이더 트랙 사용'
+  RADAR_TRACKS = 131072
 
 
 class CAR(StrEnum):
@@ -607,6 +612,12 @@ CAMERA_SCC_CAR = {CAR.KONA_EV_2022, CAR.KONA_2022, CAR.CASPER, CAR.CASPER_EV}
 
 # optech: param remembered by carstate when the SCC was seen only on the camera side (CAN cars, stock longitudinal)
 CAMERA_SCC_PARAM = "OptechHkgCameraScc"
+# optech 토글 '롱컨 (SCC 개조 차량)': the SCC harness mod is done (optech-hkg's param, kept when switching branches)
+SCC2_LONG_PARAM = "SccConnectedBus2"
+# optech 토글 '레이더 트랙 사용' (optech-hkg's param): ask a Mando radar for its tracks at the start (radar_tracks.py)
+RADAR_TRACKS_PARAM = "EnableRadarTracks"
+RADAR_TRACKS_SET_PARAM = "OptechRadarTracksSet"        # spst changed the radar's setting (put back when switched off)
+RADAR_TRACKS_RESULT_PARAM = "OptechRadarTracksResult"  # what the radar said at the last start (shown in the menu)
 
 
 def is_camera_scc(CP):

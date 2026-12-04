@@ -145,13 +145,33 @@ def create_lfahda_mfc_8byte(lat_active):
   return [0x485, 0, bytes([2, 0, 0x10 if lat_active else 0, 2 if lat_active else 0, 0, 0, 0, 0]), 0]
 
 
-def create_lfahda_mfc(packer, enabled, hda_set_speed=0):
+def optech_hda_values(hda, blink, mode):
+  """optech HKG > 카메라 구간 HUD 깜박임 (OptechHudBlink, 2026-12-04, optech-hkg's create_lfahda_mfc values): the car's HDA
+  'AUTO' on the cluster / HUD. hda: 0 nothing, 1 '카메라 감속' handles the speed (AUTO lit), 2 slowing for a camera.
+  blink: the 'off' half of the 1 Hz blink (the car controller leaves it False while stopped).
+  mode: 0 'AUTO' and the HDA lane icon blink, 1 only 'AUTO' (HDA_Active; OPKR: 1 AUTO, 0 HDA) blinks, 2 no blink,
+  3 사용 안 함 (spst's start value): {} = the message as before (HDA all 0)"""
+  if mode not in (0, 1, 2):
+    return {}
+  blink_off = hda > 1 and blink and mode != 2
+  icon_off = blink_off and mode == 0
+  return {
+    "HDA_USM": 2,
+    "HDA_Active": 0 if blink_off else 1 if hda > 0 else 0,
+    "HDA_Icon_State": 0 if icon_off else 2 if hda > 0 else 0,
+    "HDA_VSetReq": 1 if hda > 0 else 0,
+  }
+
+
+def create_lfahda_mfc(packer, enabled, hda_set_speed=0, optech_hda=None):
   values = {
     "LFA_Icon_State": 2 if enabled else 0,
     "HDA_Active": 1 if hda_set_speed else 0,
     "HDA_Icon_State": 2 if hda_set_speed else 0,
     "HDA_VSetReq": hda_set_speed,
   }
+  if optech_hda:  # optech_hda_values (카메라 구간 HUD 깜박임 on)
+    values.update(optech_hda)
   return packer.make_can_msg("LFAHDA_MFC", 0, values)
 
 def create_acc_commands(packer, enabled, accel, upper_jerk, idx, lead_visible, set_speed, stopping, long_override, use_fca):
@@ -233,6 +253,55 @@ def create_acc_opt(packer):
   commands.append(packer.make_can_msg("FCA12", 0, fca12_values))
 
   return commands
+
+def create_acc_commands_scc2(packer, CS, enabled, accel, upper_jerk, idx, set_speed, stopping, long_override):
+  """optech '롱컨' (SCC 롱컨 개조; optech-hkg create_acc_commands_mix_scc with sccBus 2, 2026-12-03).
+
+  The radar keeps running behind the harness mod on the camera side. Its own SCC11 / SCC12 / SCC14 go to the car with
+  openpilot's speed control written in, and the panda holds the radar's back meanwhile. The rest stays the radar's
+  (lead object, gap, warnings), so the cluster shows what the radar sees. While the radar's SCC12 asks for emergency
+  braking openpilot sends no SCC12: the panda lets the radar's own through then (openpilot may never send AEB)."""
+  commands = []
+
+  scc11 = dict(CS.scc11)
+  scc11["MainMode_ACC"] = 1 if enabled or scc11["MainMode_ACC"] == 1 else 0
+  scc11["VSetDis"] = set_speed if enabled else 0
+  scc11["AliveCounterACC"] = idx % 0x10
+  if enabled:
+    scc11["SCCInfoDisplay"] = 0
+    scc11["DriverAlertDisplay"] = 0
+  commands.append(packer.make_can_msg("SCC11", 0, scc11))
+
+  if not CS.radar_aeb:
+    scc12 = dict(CS.scc12)
+    scc12["ACCMode"] = 2 if enabled and long_override else 1 if enabled else 0
+    scc12["StopReq"] = 1 if enabled and stopping else 0
+    scc12["aReqRaw"] = accel if enabled else 0.
+    scc12["aReqValue"] = accel if enabled else 0.
+    scc12["CR_VSM_Alive"] = idx % 0xF
+    scc12["CR_VSM_ChkSum"] = 0
+    scc12_dat = packer.make_can_msg("SCC12", 0, scc12)[2]
+    scc12["CR_VSM_ChkSum"] = 0x10 - sum(sum(divmod(i, 16)) for i in scc12_dat) % 0x10
+    commands.append(packer.make_can_msg("SCC12", 0, scc12))
+
+  if CS.scc14 is not None:
+    scc14 = dict(CS.scc14)
+    scc14["ComfortBandUpper"] = 0.
+    scc14["ComfortBandLower"] = 0.
+    scc14["JerkUpperLimit"] = upper_jerk
+    scc14["JerkLowerLimit"] = 5.0
+    if enabled:
+      scc14["ACCMode"] = 2 if long_override else 1
+    elif scc14["ACCMode"] in (1, 2):
+      scc14["ACCMode"] = 4  # the radar's own cruise is never used: as the stock car after a disengage
+    commands.append(packer.make_can_msg("SCC14", 0, scc14))
+
+  return commands
+
+
+def create_scc13_copy(packer, scc13):
+  return packer.make_can_msg("SCC13", 0, scc13)
+
 
 def create_frt_radar_opt(packer):
   frt_radar11_values = {

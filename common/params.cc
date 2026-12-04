@@ -246,7 +246,21 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"BoltPedalMax", PERSISTENT},
     {"BoltYear2017", PERSISTENT},
     {"OptechHkgCameraScc", PERSISTENT},
+    {"SccConnectedBus2", PERSISTENT},
+    {"EnableRadarTracks", PERSISTENT},
+    {"OptechRadarTracksSet", PERSISTENT},
+    {"OptechRadarTracksResult", PERSISTENT},
     {"OptechCruiseSetCurrent", PERSISTENT},
+    {"OptechAutoHoldKeep", PERSISTENT},  // HKG > 오토홀드 때 오픈파일럿 유지 (2026-12-04)
+    {"OptechStockSccSpeed", PERSISTENT},  // HKG > 순정 SCC 자동 감속 (카메라·커브, 2026-12-04)
+    {"OptechHudBlink", PERSISTENT},  // HKG > 카메라 구간 HUD 깜박임 (0 AUTO+차선 그림, 1 AUTO만, 2 깜박이지 않음, 3 사용 안 함; 2026-12-04)
+    {"AutoSyncCruiseSpeedMax", PERSISTENT},  // HKG > 가속페달 속도 맞춤 상한 (optech-hkg name, 2026-12-04)
+    {"AutoSpeedUptoRoadSpeedLimit", PERSISTENT},  // HKG > 제한속도까지 자동 올림 (optech-hkg name, 2026-12-04)
+    {"OptechFromHkg", PERSISTENT},  // "1": this device came from optech-hkg (manager.py, checked once)
+    {"OptechBrakeResumeMode", PERSISTENT},  // HKG > 브레이크 후 다시 켜기 (optech-hkg name, 2026-12-04; 2 off on spst)
+    {"OptechGasResume", PERSISTENT},  // HKG > 악셀로 다시 켜기
+    {"OptechGasResumeSpeed", PERSISTENT},  // HKG > 악셀로 켜지는 속도 (km/h)
+    {"OptechGasResumeTarget", PERSISTENT},  // HKG > 악셀로 켜질 때 속도
     // optech-hkg menu items (토글 / OPTECH tabs)
     {"OptechDmMode", PERSISTENT},
     {"OptechLdwsCar", PERSISTENT},
@@ -286,7 +300,9 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"OptechShowRecordBtn", PERSISTENT},
     {"OptechWebServer", PERSISTENT},  // 고급 > 웹 접속 (selfdrive/optech_web/server.py, port 7000)
     {"OptechShowGpsSpeed", PERSISTENT},  // 화면 > GPS 속도 (the box under the set speed, optech-hkg)
+    {"OptechShowGapBox", PERSISTENT},  // 화면 > 차간 거리 표시 (optech-hkg 2026-12-02): the steps above the gear tile
     {"OptechLeadSource", PERSISTENT},  // 화면 > 앞차 인식 표시 (optech-hkg 2026-12-04): '레이더' / '카메라' by the lead
+    {"OptechCamTargetBlink", PERSISTENT},  // 주행 > 과속카메라 > 감속목표 깜박임 (2026-12-04): 카메라 감속 중 화면 '감속목표' 칸 1Hz
     {"OpkrBattLess", PERSISTENT},  // 화면 > 배터리리스 사용 (optech-hkg 2026-11-28, OPKR same name): no battery boxes
     {"OptechGitPullOnBoot", PERSISTENT},  // 소프트웨어 > 켤 때마다 자동 업데이트 (launch_chffrplus.sh, optech_git.sh bootpull)
     {"PathOffset", PERSISTENT},
@@ -421,14 +437,16 @@ std::map<std::string, std::string> Params::readAll() {
 void Params::clearAll(ParamKeyType key_type) {
   FileLock file_lock(params_path + "/.lock");
 
-  // 1) delete params of key_type
-  // 2) delete files that are not defined in the keys.
+  // delete params of key_type.
+  // optech 2026-12-03: files of keys this build does not know are KEPT (comma 0.9.5 deleted them at every manager start,
+  // so switching optech-hkg -> optech-spst with '저장소 · 브랜치' wiped about 320 hkg / OPKR settings and going back to
+  // hkg started from defaults). optech-hkg keeps unknown keys too. The write temp files are in params_path, not here.
   if (DIR *d = opendir(getParamPath().c_str())) {
     struct dirent *de = NULL;
     while ((de = readdir(d))) {
       if (de->d_type != DT_DIR) {
         auto it = keys.find(de->d_name);
-        if (it == keys.end() || (it->second & key_type)) {
+        if (it != keys.end() && (it->second & key_type)) {
           unlink(getParamPath(de->d_name).c_str());
         }
       }

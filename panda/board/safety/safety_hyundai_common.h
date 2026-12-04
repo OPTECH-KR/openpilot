@@ -16,6 +16,12 @@ const int HYUNDAI_PARAM_NON_SCC_PEDAL = 512;
 const int HYUNDAI_PARAM_NON_SCC_PEDAL_STRONG = 1024;
 // ... and no TCS13 (Porter II EV): the brake comes from E_EMS11
 const int HYUNDAI_PARAM_NON_SCC_NO_TCS = 2048;
+// optech HKG > 브레이크 후 다시 켜기 / 악셀로 다시 켜기 (2026-12-04, as optech-hkg): after the driver's brake took the
+// speed control away while openpilot stays on (steering), openpilot may bring it back by itself (CAN with SCC, not
+// the cars without SCC). Set only while one of those menus is on (selfdrive/car/hyundai/interface.py); without it
+// nothing below changes. See hyundai_optech_resume_update
+const int HYUNDAI_PARAM_OPTECH_RESUME = 4096;
+const uint32_t HYUNDAI_RESUME_ARM_WINDOW = 1000000U;  // us: the brake may show up to 1 s after controls went off
 
 const uint8_t HYUNDAI_PREV_BUTTON_SAMPLES = 8;  // roughly 160 ms
 const uint32_t HYUNDAI_STANDSTILL_THRSLD = 12;  // 0.375 kph
@@ -38,6 +44,11 @@ bool hyundai_non_scc = false;
 bool hyundai_non_scc_pedal = false;
 bool hyundai_non_scc_pedal_strong = false;
 bool hyundai_non_scc_no_tcs = false;
+bool hyundai_optech_resume = false;
+bool hyundai_resume_armed = false;      // controls went off with the brake while openpilot stayed on
+bool hyundai_resume_blocked = true;     // the driver's CANCEL / cruise button, or openpilot off, since controls came on
+bool hyundai_resume_allowed_prev = false;
+uint32_t hyundai_resume_allowed_ts = 0;  // when controls were last allowed
 uint8_t hyundai_last_button_interaction;  // button messages since the user pressed an enable button
 
 uint16_t hyundai_canfd_crc_lut[256];
@@ -52,6 +63,11 @@ void hyundai_common_init(uint16_t param) {
   hyundai_non_scc_pedal = hyundai_non_scc && GET_FLAG(param, HYUNDAI_PARAM_NON_SCC_PEDAL);
   hyundai_non_scc_pedal_strong = hyundai_non_scc_pedal && GET_FLAG(param, HYUNDAI_PARAM_NON_SCC_PEDAL_STRONG);
   hyundai_non_scc_no_tcs = hyundai_non_scc && GET_FLAG(param, HYUNDAI_PARAM_NON_SCC_NO_TCS);
+  hyundai_optech_resume = !hyundai_non_scc && GET_FLAG(param, HYUNDAI_PARAM_OPTECH_RESUME);
+  hyundai_resume_armed = false;
+  hyundai_resume_blocked = true;
+  hyundai_resume_allowed_prev = false;
+  hyundai_resume_allowed_ts = 0;
 
   hyundai_last_button_interaction = HYUNDAI_PREV_BUTTON_SAMPLES;
 
@@ -67,8 +83,10 @@ void hyundai_common_cruise_state_check(const int cruise_engaged) {
   // so keep track of user button presses to deny engagement if no interaction
 
   // enter controls on rising edge of ACC and recent user button press, exit controls when ACC off
+  // optech: ... or after a brake pause with HYUNDAI_PARAM_OPTECH_RESUME (openpilot's own RES / SET turned the SCC on)
   if (!hyundai_longitudinal) {
-    if (cruise_engaged && !cruise_engaged_prev && (hyundai_last_button_interaction < HYUNDAI_PREV_BUTTON_SAMPLES)) {
+    if (cruise_engaged && !cruise_engaged_prev &&
+        ((hyundai_last_button_interaction < HYUNDAI_PREV_BUTTON_SAMPLES) || hyundai_resume_armed)) {
       controls_allowed = true;
     }
 
@@ -87,6 +105,12 @@ void hyundai_common_cruise_buttons_check(const int cruise_button, const int main
     hyundai_last_button_interaction = MIN(hyundai_last_button_interaction + 1U, HYUNDAI_PREV_BUTTON_SAMPLES);
   }
 
+  // optech: the driver's CANCEL or cruise (main) button: no automatic comeback until controls come on again
+  if ((cruise_button == HYUNDAI_BTN_CANCEL) || (main_button != 0)) {
+    hyundai_resume_blocked = true;
+    hyundai_resume_armed = false;
+  }
+
   if (hyundai_longitudinal) {
     // enter controls on falling edge of resume or set
     bool set = (cruise_button != HYUNDAI_BTN_SET) && (cruise_button_prev == HYUNDAI_BTN_SET);
@@ -102,6 +126,46 @@ void hyundai_common_cruise_buttons_check(const int cruise_button, const int main
 
     cruise_button_prev = cruise_button;
   }
+}
+
+// optech HKG > 브레이크 후 다시 켜기 / 악셀로 다시 켜기 (HYUNDAI_PARAM_OPTECH_RESUME), after every bus 0 message (once
+// generic_rx_checks has run). Controls that go off with the brake pressed (within 1 s, the SCC may go off first) while
+// openpilot stays engaged (heartbeat) arm a comeback, unless the driver pressed CANCEL / the cruise button since
+// controls came on. Armed:
+//  - openpilot long: controls come back as soon as the brake is let go (openpilot decides when the speed control
+//    really resumes; nothing moves without its commands, which keep the usual checks: no accel with the gas)
+//  - stock SCC: openpilot's RES / SET may go to the car while the brake is off (hyundai_tx_hook), and the SCC coming on
+//    then allows controls without the driver's own button (hyundai_common_cruise_state_check)
+// CANCEL / the cruise button, openpilot off, or controls on again disarm it
+bool hyundai_resume_tx_ok(void) {
+  return hyundai_optech_resume && hyundai_resume_armed && !brake_pressed && !hyundai_longitudinal;
+}
+
+void hyundai_optech_resume_update(void) {
+  if (!hyundai_optech_resume) {
+    hyundai_resume_armed = false;
+  } else if (controls_allowed) {
+    if (!hyundai_resume_allowed_prev) {
+      hyundai_resume_blocked = false;  // controls just came on: a new engagement
+    }
+    hyundai_resume_allowed_ts = microsecond_timer_get();
+    hyundai_resume_armed = false;
+  } else {
+    if (!heartbeat_engaged) {
+      hyundai_resume_blocked = true;
+      hyundai_resume_armed = false;
+    }
+    uint32_t since_allowed = get_ts_elapsed(microsecond_timer_get(), hyundai_resume_allowed_ts);
+    if (!hyundai_resume_blocked && brake_pressed && (since_allowed < HYUNDAI_RESUME_ARM_WINDOW)) {
+      hyundai_resume_armed = true;
+    }
+    if (hyundai_resume_armed && hyundai_longitudinal && !brake_pressed) {
+      controls_allowed = true;
+      hyundai_resume_armed = false;
+      hyundai_resume_allowed_ts = microsecond_timer_get();
+    }
+  }
+  hyundai_resume_allowed_prev = controls_allowed;
 }
 
 uint32_t hyundai_common_canfd_compute_checksum(const CANPacket_t *to_push) {

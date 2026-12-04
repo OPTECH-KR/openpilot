@@ -49,6 +49,42 @@ def optech_mark_built() -> bool:
   return True
 
 
+# settings every optech-hkg device has (hkg writes them at each start) and optech-spst did not have: a device with one
+# of them came from optech-hkg. Checked once, before optech-spst writes any of them itself (AutoSyncCruiseSpeedMax since
+# 2026-12-04), and kept in OptechFromHkg
+OPTECH_HKG_ONLY_KEYS = ("OptechBrakeResumeMode", "AutoResumeFromGas", "CruiseSpeedUnit", "AutoSyncCruiseSpeedMax")
+# HKG tab settings for what optech-hkg does, with the value a device from optech-hkg starts with (spst devices: "0",
+# off): 오토홀드 때 오픈파일럿 유지, 순정 SCC 자동 감속 (camera / curve through the car's SET- / RES+), and hkg's own
+# 가속페달 속도 맞춤 상한 (km/h) / 제한속도까지 자동 올림 (%) with hkg's defaults (a device from hkg keeps its own value)
+OPTECH_HKG_LIKE_KEYS = {"OptechAutoHoldKeep": "1", "OptechStockSccSpeed": "1",
+                        "AutoSyncCruiseSpeedMax": "120", "AutoSpeedUptoRoadSpeedLimit": "100",
+                        "OptechBrakeResumeMode": "1", "OptechHudBlink": "0"}
+# ... and spst's own value where its 'off' is not "0": 브레이크 후 다시 켜기 2 = 다시 켜지 않음 (hkg's 1 = 현재 속도로;
+# OptechBrakeResumeMode is also one of OPTECH_HKG_ONLY_KEYS, which is why OptechFromHkg is looked up before this),
+# 카메라 구간 HUD 깜박임 3 = 사용 안 함 (spst only; hkg's 0 = 'AUTO' and the lane icon blink)
+OPTECH_SPST_VALUES = {"OptechBrakeResumeMode": "2", "OptechHudBlink": "3"}
+
+
+def optech_from_hkg(params) -> bool:
+  """True for a device that came from optech-hkg (its settings stay since the params fix of 2026-12-03). Looked up
+  once - the first start with this code, before the defaults and optech_hkg_like_defaults write anything - and kept."""
+  mark = params.get("OptechFromHkg", encoding="utf8")
+  if mark not in ("0", "1"):
+    mark = "1" if any(os.path.exists(params.get_param_path(k)) for k in OPTECH_HKG_ONLY_KEYS) else "0"
+    params.put("OptechFromHkg", mark)
+  return mark == "1"
+
+
+def optech_hkg_like_defaults(params) -> None:
+  """The HKG tab settings in OPTECH_HKG_LIKE_KEYS, each set once: off ("0") on spst devices (as before); hkg's value on
+  a device that comes from optech-hkg, as hkg behaved. A value already there (the user's, or hkg's own) is never
+  changed. Call it before the defaults are written."""
+  from_hkg = optech_from_hkg(params)
+  for key, hkg_value in OPTECH_HKG_LIKE_KEYS.items():
+    if params.get(key) is None:
+      params.put(key, hkg_value if from_hkg else OPTECH_SPST_VALUES.get(key, "0"))
+
+
 def optech_navi_link_migrate(params) -> None:
   """optech 2026-11-25 (same as optech-hkg): 내비 연동 방식 (OptechNaviLinkMode) names the phone app now: 0 사용 안 함,
   1 TmapNda (NDA 843 + carrot 7706), 2 당근내비 (carrot 7706). It was 0 내비 안 씀 / 1 APM / 2 APM + 순정 / 3 NDA, and
@@ -125,6 +161,9 @@ def manager_init() -> None:
     ("dp_mapd_vision_turn_control", "0"),
     ("dp_hkg_min_steer_speed_bypass", "0"),
     ("OptechCruiseSetCurrent", "1"),
+    ("OptechGasResume", "0"),        # HKG > 악셀로 다시 켜기 (optech-hkg name and default, 2026-12-04)
+    ("OptechGasResumeSpeed", "30"),  # HKG > 악셀로 켜지는 속도 (km/h)
+    ("OptechGasResumeTarget", "0"),  # HKG > 악셀로 켜질 때 속도 (0 그때 속도, 1 브레이크 전 설정 속도)
     ("dp_lat_lane_priority_mode_speed_based", "0"),
     ("dp_long_use_krkeegen_tune", "0"),
     ("dp_toyota_zss", "0"),
@@ -166,7 +205,9 @@ def manager_init() -> None:
     ("OptechShowRecordBtn", "0"),
     ("OptechWebServer", "1"),  # 고급 > 웹 접속 (selfdrive/optech_web/server.py, port 7000)
     ("OptechShowGpsSpeed", "0"),  # 화면 > GPS 속도 (설정 속도 칸 아래, optech-hkg: 처음 값 꺼짐)
+    ("OptechShowGapBox", "1"),  # 화면 > 차간 거리 표시 (기어 칸 위 단계, optech-hkg 2026-12-02: 처음 값 켜짐)
     ("OptechLeadSource", "0"),  # 화면 > 앞차 인식 표시 (앞차 위 레이더 / 카메라, optech-hkg 2026-12-04: 처음 값 꺼짐)
+    ("OptechCamTargetBlink", "0"),  # 주행 > 과속카메라 > 감속목표 깜박임 (카메라 감속 중 화면 '감속목표' 칸, 2026-12-04: 처음 값 꺼짐)
     ("OpkrBattLess", "0"),  # 화면 > 배터리리스 사용 (optech-hkg 2026-11-28; OPKR same name: a value left from OPKR carries over)
     ("OptechGitPullOnBoot", "0"),  # 소프트웨어 > 켤 때마다 자동 업데이트 (launch_chffrplus.sh, optech_git.sh bootpull)
     ("PathOffset", "0"),
@@ -203,6 +244,7 @@ def manager_init() -> None:
     params.put("OptechOffShutdown", str(off_s))
   params.put_bool("OptechHud", True)  # the OPTECH 주행 화면 is always on, as on optech-hkg (no menu item)
   optech_navi_link_migrate(params)  # before the defaults: a new install has no old 내비 연동 방식 to move
+  optech_hkg_like_defaults(params)  # before the defaults: a new install (no keys at all) is off
 
   # optech 빠른 부팅 (optech-hkg): the car list imports every car brand's code - seconds on the phone, and the screen
   # waits for it - so it is made again only after a build (new code) or when it is missing

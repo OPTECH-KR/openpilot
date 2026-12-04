@@ -9,7 +9,7 @@ from opendbc.can.can_define import CANDefine
 from openpilot.selfdrive.car.hyundai.hyundaicanfd import CanBus
 from openpilot.selfdrive.car.hyundai.values import HyundaiFlags, CAR, DBC, CAN_GEARS, CAMERA_SCC_CAR, \
                                                    CANFD_CAR, EV_CAR, HYBRID_CAR, Buttons, CarControllerParams
-from openpilot.selfdrive.car.hyundai.values import is_camera_scc, CAMERA_SCC_PARAM
+from openpilot.selfdrive.car.hyundai.values import is_camera_scc, CAMERA_SCC_PARAM, SCC2_LONG_PARAM
 from openpilot.common.params import put_bool_nonblocking
 from openpilot.selfdrive.car.interfaces import CarStateBase
 from openpilot.selfdrive.car.hyundai import pedal as hkg_pedal
@@ -41,6 +41,11 @@ class CarState(CarStateBase):
     self.camera_scc = is_camera_scc(CP)
     self.scc_wrong_frames = 0
     self.scc_bus_changed = False
+    # optech '롱컨' (SCC 롱컨 개조): the radar's own SCC messages from the camera side, copied by carcontroller
+    self.scc2_long = bool(CP.flags & HyundaiFlags.SCC2_LONG)
+    self.scc2_not_modded = False  # '롱컨' on, but the radar is on the car side (no harness mod): openpilot stops sending
+    self.scc11 = self.scc12 = self.scc13 = self.scc14 = None
+    self.radar_aeb = False  # the radar's SCC12 asks for emergency braking: its own SCC12 goes to the car (panda)
     self.nexo_gear = GearShifter.unknown
     self.tpms = [0., 0., 0., 0.]  # optech 주행 화면 (psi; controlsd puts it in controlsStateExt)
     can_define = CANDefine(DBC[CP.carFingerprint]["pt"])
@@ -85,8 +90,12 @@ class CarState(CarStateBase):
   # optech: where does the SCC really come from? While fingerprinting (relay open) both buses show it, so this is
   # checked on the road: SCC11 fresh on one side only for 3 s -> remember it for the next start (the panda's safety
   # mode is set at start). scc_bus_changed asks for a restart (alert in interface).
+  # Also with openpilot long (2026-12-03): with the radar switched off no SCC shows anywhere, but a radar wired to the
+  # camera side (SCC 롱컨 개조) is not reached by openpilot's tester present and comes back there -> remembered, and
+  # '롱컨' runs it from the next start. '롱컨' itself on a car whose radar is on the car side (no harness mod): 0.2 s
+  # is enough, openpilot's SCC would go out next to the radar's -> openpilot stops sending, '롱컨' off, restart.
   def check_scc_bus(self, cp, cp_cam):
-    if self.CP.carFingerprint in CANFD_CAR or self.CP.openpilotLongitudinalControl or self.CP.carFingerprint in CAMERA_SCC_CAR or \
+    if self.CP.carFingerprint in CANFD_CAR or self.CP.carFingerprint in CAMERA_SCC_CAR or \
        self.CP.flags & HyundaiFlags.NON_SCC:
       return
     now = cp.ts_nanos["WHL_SPD11"]["WHL_SPD_FL"]
@@ -95,6 +104,12 @@ class CarState(CarStateBase):
     oth_age = now - other.ts_nanos["SCC11"]["MainMode_ACC"]
     wrong_side = now > 0 and exp_age > 1e9 and oth_age < 2e8
     self.scc_wrong_frames = self.scc_wrong_frames + 1 if wrong_side else 0
+    if self.scc2_long:
+      if self.scc_wrong_frames == 20 and not self.scc2_not_modded:
+        self.scc2_not_modded = True
+        put_bool_nonblocking(SCC2_LONG_PARAM, False)
+        put_bool_nonblocking(CAMERA_SCC_PARAM, False)
+      return
     if self.scc_wrong_frames == 300 and not self.scc_bus_changed:  # 3 s at 100 Hz
       self.scc_bus_changed = True
       put_bool_nonblocking(CAMERA_SCC_PARAM, not self.camera_scc)
@@ -234,7 +249,8 @@ class CarState(CarStateBase):
     else:
       ret.gearShifter = self.parse_gear_shifter(self.shifter_values.get(gear))
 
-    if not self.CP.openpilotLongitudinalControl and not self.CP.flags & HyundaiFlags.NON_SCC:
+    # optech '롱컨': the radar keeps running, its AEB / FCW is read from the camera side (cp_cruise)
+    if (not self.CP.openpilotLongitudinalControl or self.scc2_long) and not self.CP.flags & HyundaiFlags.NON_SCC:
       aeb_src = "FCA11" if self.CP.flags & HyundaiFlags.USE_FCA.value else "SCC12"
       aeb_sig = "FCA_CmdAct" if self.CP.flags & HyundaiFlags.USE_FCA.value else "AEB_CmdAct"
       aeb_warning = cp_cruise.vl[aeb_src]["CF_VSM_Warn"] != 0
@@ -250,6 +266,16 @@ class CarState(CarStateBase):
     # optech 주행 화면 '타이어 공기압' (optech-hkg): psi; UNIT > 0 means the car sends kPa-ish steps (x 0.725)
     tpms_unit = cp.vl["TPMS11"]["UNIT"] * 0.725 if int(cp.vl["TPMS11"]["UNIT"]) > 0 else 1.
     self.tpms = [tpms_unit * cp.vl["TPMS11"][s] for s in ("PRESSURE_FL", "PRESSURE_FR", "PRESSURE_RL", "PRESSURE_RR")]
+
+    if self.scc2_long:
+      # optech '롱컨': the radar's own SCC messages (camera side) for carcontroller to send on with openpilot's accel;
+      # SCC13 / SCC14 only once the radar has sent them (an older radar may have no SCC14)
+      self.scc11 = copy.copy(cp_cam.vl["SCC11"])
+      self.scc12 = copy.copy(cp_cam.vl["SCC12"])
+      self.scc13 = copy.copy(cp_cam.vl["SCC13"]) if cp_cam.ts_nanos["SCC13"]["SCC_Equip"] > 0 else None
+      self.scc14 = copy.copy(cp_cam.vl["SCC14"]) if cp_cam.ts_nanos["SCC14"]["ACCMode"] > 0 else None
+      self.radar_aeb = self.scc12["CR_VSM_DecCmd"] != 0 or self.scc12["AEB_CmdAct"] != 0 or \
+                       self.scc12["CF_VSM_DecCmdAct"] != 0
 
     # save the entire LKAS11 and CLU11
     self.lkas11 = copy.copy(cp_cam.vl["LKAS11"])
@@ -374,8 +400,8 @@ class CarState(CarStateBase):
       ]
       if CP.flags & HyundaiFlags.USE_FCA.value:
         messages.append(("FCA11", 50))
-    elif not CP.openpilotLongitudinalControl:
-      messages.append(("SCC11", 0))  # optech: only to notice the SCC moving back to this side (check_scc_bus)
+    else:
+      messages.append(("SCC11", 0))  # optech: only to notice where the SCC really is (check_scc_bus)
 
     if CP.enableBsm:
       messages.append(("LCA11", 50))
@@ -428,6 +454,16 @@ class CarState(CarStateBase):
 
     if CP.flags & HyundaiFlags.NON_SCC:
       pass  # optech: no SCC on either side
+    elif CP.flags & HyundaiFlags.SCC2_LONG:
+      # optech '롱컨': the radar's SCC on the camera side (SCC13 / SCC14 read when they come)
+      messages += [
+        ("SCC11", 50),
+        ("SCC12", 50),
+        ("SCC13", 0),
+        ("SCC14", 0),
+      ]
+      if CP.flags & HyundaiFlags.USE_FCA.value:
+        messages.append(("FCA11", 50))
     elif not CP.openpilotLongitudinalControl and is_camera_scc(CP):
       messages += [
         ("SCC11", 50),
@@ -436,7 +472,7 @@ class CarState(CarStateBase):
 
       if CP.flags & HyundaiFlags.USE_FCA.value:
         messages.append(("FCA11", 50))
-    elif not CP.openpilotLongitudinalControl:
+    else:
       messages.append(("SCC11", 0))  # optech: only to notice an SCC on the camera side (check_scc_bus)
 
     return CANParser(DBC[CP.carFingerprint]["pt"], messages, 2)

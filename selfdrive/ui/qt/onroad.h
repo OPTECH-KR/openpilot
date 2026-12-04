@@ -211,6 +211,11 @@ protected:
   float optech_cam_dist = 0;
   bool optech_cam_section = false;
   float optech_cam_target = 0;   // km/h while slowing down for it
+  // the last camera sign kept on the screen while (nearly) stopped (optech-hkg 2026-12-02, K7 HEV tester)
+  int optech_cam_held_limit = 0;
+  float optech_cam_held_dist0 = 0, optech_cam_held_dist = 0;
+  bool optech_cam_held_section = false;
+  double optech_cam_held_t = 0;
   QPixmap speed_bg_img;
   // optech-hkg 주행 화면 (2026-11-23 design): what the new layout shows
   QPixmap wheel_img;
@@ -218,6 +223,7 @@ protected:
   int optech_status = 0;
   bool optech_show_tpms = true, optech_show_gps = true, optech_show_bsd = true, optech_show_conn = true;
   bool optech_show_gps_speed = false;  // param OptechShowGpsSpeed: the GPS speed box under the set speed
+  bool optech_show_gap_box = true;     // param OptechShowGapBox '차간 거리 표시': the steps above the gear tile
   int optech_show_radar = 1;
   float optech_a_ego = 0, optech_steer_deg = 0, optech_v_ego = 0;
   bool optech_brake = false, optech_left_blinker = false, optech_right_blinker = false;
@@ -248,6 +254,7 @@ protected:
   bool optech_hold_low = false;  // the auto hold box / '오토 홀드' alert at the bottom centre: no road name (2026-12-04)
   bool optech_show_lead_source = false;  // 화면 > 앞차 인식 표시 (OptechLeadSource): '레이더' / '카메라' by the lead
   bool optech_lead_radar = false;        // the lead was matched to a radar point (radarState leadOne.radar)
+  bool optech_cam_target_blink = false;  // 주행 > 과속카메라 > 감속목표 깜박임 (OptechCamTargetBlink, 2026-12-04)
 
   //dp
   void drawKnightScanner(QPainter &p);

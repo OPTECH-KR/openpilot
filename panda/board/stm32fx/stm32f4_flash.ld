@@ -33,8 +33,15 @@
 ENTRY(Reset_Handler)
 
 /* Highest address of the user mode stack */
+/* (the bootstub on the device reads the magic word here: keep this address as it is) */
 enter_bootloader_mode = 0x2001FFFC;
-_estack = 0x2001FFFC;    /* end of 128K RAM on AHB bus*/
+/* optech 2026-12-04: the stack starts at the end of SRAM1 (256K, STM32F413), not at the end of the first 128K.
+   "F4: more RAM" (comma panda #1126) let .data + .bss grow to 256K but left the stack at 128K: in optech-spst they
+   now reach 0x20022F88, so the stack grew down over the variables below 0x2001FFFC (register_map, torque_meas, ...;
+   one LKAS11 through hyundai_tx_hook takes 272 bytes of stack). The panda then went wrong (registerDivergent,
+   CAN errors) and a Kia Ray EV's cluster showed '하이빔 보조 시스템을 점검하십시오'. The app's Reset_Handler sets
+   sp from this, so the bootstub on the device does not matter. */
+_estack = 0x2003FFFC;    /* end of 256K SRAM1 */
 _app_start = 0x08004000; /* Reserve Sector 0(16K) for bootloader */
 
 /* Generate a link error if heap and stack don't fit into RAM */
@@ -164,3 +171,7 @@ SECTIONS
 
   .ARM.attributes 0 : { *(.ARM.attributes) }
 }
+
+/* optech 2026-12-04: never again a stack that starts inside .data / .bss (see _estack above) */
+ASSERT(_ebss + _Min_Stack_Size <= _estack, "optech: .data + .bss run into the stack (_estack)")
+ASSERT(_estack < ORIGIN(RAM) + LENGTH(RAM), "optech: _estack is outside RAM")
