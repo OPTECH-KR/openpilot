@@ -145,13 +145,33 @@ def create_lfahda_mfc_8byte(lat_active):
   return [0x485, 0, bytes([2, 0, 0x10 if lat_active else 0, 2 if lat_active else 0, 0, 0, 0, 0]), 0]
 
 
-def create_lfahda_mfc(packer, enabled, hda_set_speed=0):
+def optech_hda_values(hda, blink, mode):
+  """optech HKG > 카메라 구간 HUD 깜박임 (OptechHudBlink, 2026-12-04, optech-hkg's create_lfahda_mfc values): the car's HDA
+  'AUTO' on the cluster / HUD. hda: 0 nothing, 1 '카메라 감속' handles the speed (AUTO lit), 2 slowing for a camera.
+  blink: the 'off' half of the 1 Hz blink (the car controller leaves it False while stopped).
+  mode: 0 'AUTO' and the HDA lane icon blink, 1 only 'AUTO' (HDA_Active; OPKR: 1 AUTO, 0 HDA) blinks, 2 no blink,
+  3 사용 안 함 (spst's start value): {} = the message as before (HDA all 0)"""
+  if mode not in (0, 1, 2):
+    return {}
+  blink_off = hda > 1 and blink and mode != 2
+  icon_off = blink_off and mode == 0
+  return {
+    "HDA_USM": 2,
+    "HDA_Active": 0 if blink_off else 1 if hda > 0 else 0,
+    "HDA_Icon_State": 0 if icon_off else 2 if hda > 0 else 0,
+    "HDA_VSetReq": 1 if hda > 0 else 0,
+  }
+
+
+def create_lfahda_mfc(packer, enabled, hda_set_speed=0, optech_hda=None):
   values = {
     "LFA_Icon_State": 2 if enabled else 0,
     "HDA_Active": 1 if hda_set_speed else 0,
     "HDA_Icon_State": 2 if hda_set_speed else 0,
     "HDA_VSetReq": hda_set_speed,
   }
+  if optech_hda:  # optech_hda_values (카메라 구간 HUD 깜박임 on)
+    values.update(optech_hda)
   return packer.make_can_msg("LFAHDA_MFC", 0, values)
 
 def create_acc_commands(packer, enabled, accel, upper_jerk, idx, lead_visible, set_speed, stopping, long_override, use_fca):

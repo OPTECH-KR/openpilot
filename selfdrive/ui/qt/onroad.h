@@ -254,6 +254,7 @@ protected:
   bool optech_hold_low = false;  // the auto hold box / '오토 홀드' alert at the bottom centre: no road name (2026-12-04)
   bool optech_show_lead_source = false;  // 화면 > 앞차 인식 표시 (OptechLeadSource): '레이더' / '카메라' by the lead
   bool optech_lead_radar = false;        // the lead was matched to a radar point (radarState leadOne.radar)
+  bool optech_cam_target_blink = false;  // 주행 > 과속카메라 > 감속목표 깜박임 (OptechCamTargetBlink, 2026-12-04)
 
   //dp
   void drawKnightScanner(QPainter &p);

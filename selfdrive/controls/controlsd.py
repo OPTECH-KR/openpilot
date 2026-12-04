@@ -190,6 +190,9 @@ class Controls:
     # HKG > 순정 SCC 자동 감속 (hyundai carcontroller auto_speed, as optech-hkg): the camera / curve speed for the car's
     # own SCC goes to the car controller every frame (optech_stock_scc_target)
     self.stock_scc_auto = bool(getattr(self.CI.CC, "auto_speed", False)) if self.CI.CC is not None else False
+    # HKG > 카메라 구간 HUD 깜박임 (hyundai carcontroller optech_hda / OptechHudBlink, as optech-hkg): the level for the
+    # car's HDA 'AUTO' goes to the car controller every frame (optech_hda_level); other brands: none
+    self.hud_hda_car = self.CI.CC is not None and hasattr(self.CI.CC, "optech_hda")
     # HKG > 가속페달 속도 맞춤 상한 / 제한속도까지 자동 올림 (optech_speed_up.py, as optech-hkg): openpilot long sets the set
     # speed here; for the car's own SCC (CAN, with SCC) the Hyundai car controller presses RES+ (stock_scc_raise)
     self.speed_up_car = self.CP.carName == "hyundai"
@@ -799,6 +802,24 @@ class Controls:
       target = min(target, turn) if target > 0 else turn
     return target
 
+  def optech_hda_level(self, CS, cam_active, cam):
+    """HKG > 카메라 구간 HUD 깜박임 (OptechHudBlink): 0 nothing, 1 '카메라 감속' handles the speed (the car's HDA 'AUTO' lit),
+    2 slowing for a camera (it blinks). '카메라 감속' has to be on and openpilot has to be doing the speed: openpilot long
+    with speed control on (not paused), or the car's own SCC on with HKG > 순정 SCC 자동 감속. Slowing: speedcamd's target
+    under the driver's set speed (for the car's SCC while 순정 SCC 자동 감속 has lowered it: the driver's one from before)."""
+    if not (self.optech_cam_decel and self.enabled):
+      return 0
+    if self.CP.openpilotLongitudinalControl:
+      if self.long_paused:
+        return 0
+      ref = self.v_cruise_helper.v_cruise_kph
+    elif self.stock_scc_auto and CS.cruiseState.enabled:
+      cc = self.CI.CC
+      ref = cc.auto_driver * cc.cluster_kph if cc.auto_active else CS.cruiseState.speed * CV.MS_TO_KPH
+    else:
+      return 0
+    return 2 if cam_active and 0 < cam.targetSpeed < ref - 0.5 else 1
+
   def optech_speed_up_step(self, CS):
     """HKG > 가속페달 속도 맞춤 상한 / 제한속도까지 자동 올림 (optech_speed_up.py, as optech-hkg). openpilot long: the set
     speed goes up here while speed control is on (not paused). The car's own SCC (CAN, with SCC): the higher speed goes
@@ -1173,6 +1194,8 @@ class Controls:
     self.cam_active_prev = cam_active
     if self.stock_scc_auto:
       self.CI.CC.optech_auto_kph = self.optech_stock_scc_target(cam_active, cam)
+    if self.hud_hda_car:
+      self.CI.CC.optech_hda = self.optech_hda_level(CS, cam_active, cam)
     if self.sm.frame < self.cam_alert_end and self.cam_haptic_mode in (1, 2):
       pause = self.cam_alert_end - int(5.0 / DT_CTRL) < self.sm.frame < self.cam_alert_end - int(3.0 / DT_CTRL)
       if not pause:

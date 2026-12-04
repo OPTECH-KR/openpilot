@@ -127,6 +127,13 @@ class CarController:
     self.res_hold_lead = False
     self.res_hold_frame = 0
     self.resume_press_frame = -1000  # last frame openpilot pressed RES / SET to turn the SCC back on
+    # optech HKG > 카메라 구간 HUD 깜박임 (OptechHudBlink, 2026-12-04, as optech-hkg) on cars that get openpilot's
+    # LFAHDA_MFC (SEND_LFA): controlsd hands optech_hda (0 nothing, 1 '카메라 감속' handles the speed, 2 slowing for a
+    # camera; hyundaican.optech_hda_values). hud_blink: the menu (0 AUTO + lane icon, 1 AUTO only, 2 no blink,
+    # 3 사용 안 함 = the message as before), read every 5 s. cluster_kph: km/h per cluster unit (controlsd reads it)
+    self.optech_hda = 0
+    self.hud_blink = 3
+    self.cluster_kph = 1.
 
   def update(self, CC, CS, now_nanos):
     actuators = CC.actuators
@@ -157,6 +164,7 @@ class CarController:
     # HUD messages
     sys_warning, sys_state, left_lane_warning, right_lane_warning = process_hud_alert(CC.enabled, self.car_fingerprint,
                                                                                       hud_control)
+    self.cluster_kph = 1. if CS.is_metric else CV.MPH_TO_KPH
     # optech '과속 단속 알림' 1 핸들 진동 / 2 계기판 표시 (optech-hkg): controlsd sets both lane departs together for it
     if self.frame % 500 == 0:
       try:
@@ -167,6 +175,12 @@ class CarController:
         self.jerk_start = min(max(int(Params().get("JerkStartLimit", encoding="utf8") or 10), 1), 50) * 0.1
       except ValueError:
         self.jerk_start = 1.0
+      try:
+        self.hud_blink = int(Params().get("OptechHudBlink", encoding="utf8") or 3)
+      except ValueError:
+        self.hud_blink = 3
+      if self.hud_blink not in (0, 1, 2, 3):
+        self.hud_blink = 3
       if self.pedal:
         self.pedal_max = hkg_pedal.max_cap(self.CP)
     if hud_control.leftLaneDepart and hud_control.rightLaneDepart and self.cam_haptic in (1, 2):
@@ -292,7 +306,10 @@ class CarController:
 
       # 20 Hz LFA MFA message
       if self.frame % 5 == 0 and self.CP.flags & HyundaiFlags.SEND_LFA.value:
-        can_sends.append(hyundaican.create_lfahda_mfc(self.packer, CC.enabled))
+        # 카메라 구간 HUD 깜박임: 1 Hz, the first half shown; never blinking while stopped (optech-hkg OPTECH_STOPPED_MS)
+        blink = self.frame % 100 >= 50 and CS.out.vEgo > 3.0 / 3.6
+        hda = hyundaican.optech_hda_values(self.optech_hda, blink, self.hud_blink)
+        can_sends.append(hyundaican.create_lfahda_mfc(self.packer, CC.enabled, optech_hda=hda))
       elif self.frame % 5 == 0 and self.lfa_8byte:
         can_sends.append(hyundaican.create_lfahda_mfc_8byte(CC.latActive))
 

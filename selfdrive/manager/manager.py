@@ -58,10 +58,11 @@ OPTECH_HKG_ONLY_KEYS = ("OptechBrakeResumeMode", "AutoResumeFromGas", "CruiseSpe
 # 가속페달 속도 맞춤 상한 (km/h) / 제한속도까지 자동 올림 (%) with hkg's defaults (a device from hkg keeps its own value)
 OPTECH_HKG_LIKE_KEYS = {"OptechAutoHoldKeep": "1", "OptechStockSccSpeed": "1",
                         "AutoSyncCruiseSpeedMax": "120", "AutoSpeedUptoRoadSpeedLimit": "100",
-                        "OptechBrakeResumeMode": "1"}
+                        "OptechBrakeResumeMode": "1", "OptechHudBlink": "0"}
 # ... and spst's own value where its 'off' is not "0": 브레이크 후 다시 켜기 2 = 다시 켜지 않음 (hkg's 1 = 현재 속도로;
-# OptechBrakeResumeMode is also one of OPTECH_HKG_ONLY_KEYS, which is why OptechFromHkg is looked up before this)
-OPTECH_SPST_VALUES = {"OptechBrakeResumeMode": "2"}
+# OptechBrakeResumeMode is also one of OPTECH_HKG_ONLY_KEYS, which is why OptechFromHkg is looked up before this),
+# 카메라 구간 HUD 깜박임 3 = 사용 안 함 (spst only; hkg's 0 = 'AUTO' and the lane icon blink)
+OPTECH_SPST_VALUES = {"OptechBrakeResumeMode": "2", "OptechHudBlink": "3"}
 
 
 def optech_from_hkg(params) -> bool:
@@ -206,6 +207,7 @@ def manager_init() -> None:
     ("OptechShowGpsSpeed", "0"),  # 화면 > GPS 속도 (설정 속도 칸 아래, optech-hkg: 처음 값 꺼짐)
     ("OptechShowGapBox", "1"),  # 화면 > 차간 거리 표시 (기어 칸 위 단계, optech-hkg 2026-12-02: 처음 값 켜짐)
     ("OptechLeadSource", "0"),  # 화면 > 앞차 인식 표시 (앞차 위 레이더 / 카메라, optech-hkg 2026-12-04: 처음 값 꺼짐)
+    ("OptechCamTargetBlink", "0"),  # 주행 > 과속카메라 > 감속목표 깜박임 (카메라 감속 중 화면 '감속목표' 칸, 2026-12-04: 처음 값 꺼짐)
     ("OpkrBattLess", "0"),  # 화면 > 배터리리스 사용 (optech-hkg 2026-11-28; OPKR same name: a value left from OPKR carries over)
     ("OptechGitPullOnBoot", "0"),  # 소프트웨어 > 켤 때마다 자동 업데이트 (launch_chffrplus.sh, optech_git.sh bootpull)
     ("PathOffset", "0"),

@@ -599,6 +599,8 @@ void AnnotatedCameraWidget::updateState(const UIState &s) {
     optech_show_gap_box = op_params.get("OptechShowGapBox") != "0";
     // 화면 > 앞차 인식 표시 (optech-hkg 2026-12-04): off unless turned on (also when missing)
     optech_show_lead_source = op_params.getBool("OptechLeadSource");
+    // 주행 > 과속카메라 > 감속목표 깜박임 (2026-12-04): off unless turned on (also when missing)
+    optech_cam_target_blink = op_params.getBool("OptechCamTargetBlink");
     optech_show_bsd = op_params.getBool("ShowBlindSpot");
     optech_show_conn = op_params.getBool("ShowConnInfo");
     optech_show_radar = std::atoi(op_params.get("ShowRadarInfo").c_str());
@@ -1406,9 +1408,18 @@ void AnnotatedCameraWidget::drawOptechHud(QPainter &p) {
     place(col_y + h / 2, 89, hold_lab_y, hold_y);
     optech_txt(p, cx0, set_lab_y, "설정속도", lab_fs, txt, 0, 1);
     optech_txt(p, cx0, set_y, set_s, fs_set, txt, 0, 1);
-    optech_txt(p, cx0, hold_lab_y, "감속목표", lab_fs, amber, 0, 1);
+    // 감속목표 깜박임 (OptechCamTargetBlink, 2026-12-04, every brand): while slowing, the lower half turns amber with
+    // dark text for half of every second (1 Hz, by the clock: the same pace whatever the frame rate)
+    const bool lit = slowing && optech_cam_target_blink && (uint64_t)millis_since_boot() % 1000 < 500;
+    if (lit) {
+      p.setPen(Qt::NoPen);
+      p.setBrush(amber);
+      p.drawRoundedRect(QRectF(lx + 7, col_y + h / 2 + 8, w - 14, h / 2 - 15), 12, 12);
+    }
+    const QColor hold_c = lit ? dark : amber;
+    optech_txt(p, cx0, hold_lab_y, "감속목표", lab_fs, hold_c, 0, 1);
     if (slowing) {
-      optech_txt(p, cx0, hold_y, hold_s, fs_hold, amber, 0, 1);
+      optech_txt(p, cx0, hold_y, hold_s, fs_hold, hold_c, 0, 1);
     } else {
       const float bar_w = 84, bar_h = 18;
       p.setPen(Qt::NoPen);

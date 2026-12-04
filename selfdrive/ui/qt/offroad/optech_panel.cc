@@ -735,6 +735,11 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
         "카메라 앞과 구간단속 안에서 제한 속도의 몇 %로 달릴지 정합니다. "
         "100이면 제한 속도 그대로(단속 100km/h → 100km/h), 105면 5% 더 빠르게 (100km/h → 105km/h). 단속 기준을 넘지 않게 주의하세요.",
         90, 120, 1, [](int v) { return QString("%1%").arg(v); }));
+  // OptechCamTargetBlink (2026-12-04, spst, every brand): onroad.cc drawOptechHud set speed box, 1 Hz while slowing
+  cam_group.append(toggle(drive, "OptechCamTargetBlink", "감속목표 깜박임",
+        "과속카메라 앞에서 속도를 줄이는 동안, 주행 화면 왼쪽 위 설정속도 상자의 아래 칸('감속목표'와 줄이는 속도)을 "
+        "1초에 한 번씩 노란색으로 깜박여 알려 줍니다. 모든 차에 해당됩니다.\n"
+        "꺼 두면 지금처럼 깜박이지 않고 노란 글자로만 보입니다. 처음 값: 꺼짐."));
   // '과속 단속 알림' text as it really works (like optech-hkg 651c76673): controlsd sets both lane departs for 3 s, pauses
   // 2 s, 3 s again; the Hyundai carcontroller sends that as the car's lane departure warning (value 1 or 2). 3: alert.
   // 2026-12-04: '차선 경고 1·2' are offered only for Hyundai / Kia / Genesis (and while the car is not known, as the HKG
@@ -821,6 +826,22 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
         "'카메라 감속'이나 '커브 자동 감속'이 꺼져 있으면 그 부분은 동작하지 않습니다. 오픈파일럿이 가감속을 맡는 차는 "
         "해당 없습니다 (원래 줄입니다).\n"
         "처음 값: 꺼짐 (optech-hkg에서 넘어온 기기는 켜짐). 시동을 다시 걸면 적용됩니다."));
+  // OptechHudBlink (2026-12-04, optech-hkg's name, texts and first three choices; 사용 안 함 = 3 is spst's own):
+  // selfdrive/car/hyundai/carcontroller.py optech_hda, hyundaican.optech_hda_values, controlsd optech_hda_level;
+  // manager.py starts it at 사용 안 함 (3), a device from optech-hkg at hkg's value (or hkg's 0)
+  hkg_section("과속카메라");
+  hkg_items.append(choice(hkg_tab, "OptechHudBlink", "카메라 구간 HUD 깜박임",
+        "'주행' 탭의 '카메라 감속'으로 오픈파일럿이 속도를 조절하는 동안 차 HUD·계기판에 고속도로 주행 보조(HDA)의 'AUTO' 표시를 켜 두고, "
+        "과속카메라 앞에서 속도를 줄이는 동안 깜박여 알려 줍니다 (optech-hkg와 같음).\n"
+        "AUTO와 차선 그림: 'AUTO' 글자와 두 줄 차선 그림이 함께 깜박입니다.\n"
+        "AUTO만: 'AUTO' 글자만 깜박이고 차선 그림은 켜진 채로 있습니다.\n"
+        "깜박이지 않음: 깜박이지 않고 켜진 채로 있습니다 (화면의 카메라 표시와 속도 줄이기는 그대로).\n"
+        "사용 안 함: 지금처럼 HDA 표시를 켜지 않습니다.\n"
+        "'카메라 감속'이 켜져 있고 오픈파일럿이 가감속을 맡고 있을 때만 켜집니다. 차의 순정 크루즈(SCC)로 달리는 차는 "
+        "위 '순정 SCC 자동 감속'도 켜져 있어야 합니다. 차 HUD·계기판에 HDA 표시가 나오는 차만 해당되고 (CAN FD 차는 해당 없음), "
+        "멈춰 있을 때는 깜박이지 않습니다.\n"
+        "처음 값: 사용 안 함 (optech-hkg에서 넘어온 기기는 hkg에서 쓰던 값). 주행 중에도 몇 초 안에 적용됩니다.",
+        {"AUTO와 차선 그림", "AUTO만", "깜박이지 않음", "사용 안 함"}));
   value(speed, "StartAccelApply", "출발 가속",
         "정차 후 출발할 때 처음 가속을 몇 % 줄지 정합니다(100% = 2.0m/s²). 출발이 굼뜨면 올려 보세요. 0:차 기본값",
         0, 100, 10, [](int v) { return v == 0 ? QString("차 기본값") : QString("%1%").arg(v); });
