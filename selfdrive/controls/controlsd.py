@@ -177,6 +177,11 @@ class Controls:
     self.ray_auto_engage_frames = 0
     self.ray_auto_engaged = False  # the last engage came from 오토인게이지 (steering only)
     self.ray_gas_prev = False
+    # HKG > 오토홀드 때 오픈파일럿 유지 (hyundai interface auto_hold_keep, as optech-hkg): while the car's auto hold holds,
+    # speed control waits (no accel and no override, so the SCC messages say off and the car keeps holding) and steering
+    # stays; when the auto hold lets go (accelerator), speed control goes on if it was not paused (SET / RES during the
+    # hold), else SET / RES bring it back as after the brake. Off: auto hold turns openpilot off (brakeHold), as before
+    self.auto_hold_keep = bool(getattr(self.CI, "auto_hold_keep", False))
 
     if self._dp_alka:
       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.ALKA
@@ -759,6 +764,10 @@ class Controls:
         cloudlog.info(f"optech cruise: {'RES' if released[0] == ButtonType.accelCruise else 'SET'} -> speed control on "
                       f"at {self.v_cruise_helper.v_cruise_kph:.0f} km/h")
 
+  def auto_hold_waits(self, CS):
+    """HKG > 오토홀드 때 오픈파일럿 유지 on and the car's auto hold holds: speed control waits (no accel, no override)"""
+    return self.auto_hold_keep and CS.brakeHoldActive
+
   def ray_long_block(self, CS):
     """Kia Ray EV comma pedal (carrot, optech-hkg 2026-11-30): why openpilot may not do the speed now ('' = it may).
     The stock cruise control on keeps the speed itself; outside i-pedal mode (regen 3/2/1/0) a lift-off barely slows
@@ -834,7 +843,7 @@ class Controls:
     CC.latActive = self.active and not CS.steerFaultTemporary and not CS.steerFaultPermanent and \
                    (not standstill or self.joystick_mode)
     CC.longActive = self.enabled and not self.events.contains(ET.OVERRIDE_LONGITUDINAL) and self.CP.openpilotLongitudinalControl \
-                    and not self.long_paused  # optech-hkg cruise button rule: steering only while paused
+                    and not self.long_paused and not self.auto_hold_waits(CS)  # optech: steering only while paused / auto hold
 
     # rick - alka
     if (self._dp_alka and self._dp_alka_active) and not standstill and CS.cruiseState.available:
@@ -993,8 +1002,9 @@ class Controls:
       CC.angularVelocity = angular_rate_value
 
     # (optech: no override while speed control is paused, so the car's SCC shows off: hyundai carcontroller)
+    # (and none while the car's auto hold holds with 오토홀드 때 오픈파일럿 유지: the SCC says off, as optech-hkg)
     CC.cruiseControl.override = self.enabled and not CC.longActive and self.CP.openpilotLongitudinalControl and \
-                                not self.long_paused
+                                not self.long_paused and not self.auto_hold_waits(CS)
     CC.cruiseControl.cancel = CS.cruiseState.enabled and (not self.enabled or not self.CP.pcmCruise)
     if self.joystick_mode and self.sm.rcv_frame['testJoystick'] > 0 and self.sm['testJoystick'].buttons[0]:
       CC.cruiseControl.cancel = True

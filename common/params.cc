@@ -251,6 +251,7 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"OptechRadarTracksSet", PERSISTENT},
     {"OptechRadarTracksResult", PERSISTENT},
     {"OptechCruiseSetCurrent", PERSISTENT},
+    {"OptechAutoHoldKeep", PERSISTENT},  // HKG > 오토홀드 때 오픈파일럿 유지 (2026-12-04)
     // optech-hkg menu items (토글 / OPTECH tabs)
     {"OptechDmMode", PERSISTENT},
     {"OptechLdwsCar", PERSISTENT},

@@ -46,6 +46,12 @@ class CarInterface(CarInterfaceBase):
     self.main_pressed_prev = False
     from openpilot.selfdrive.car.hyundai import pedal as hkg_pedal
     self.ray_pedal = hkg_pedal.is_ray_pedal(CP)  # Kia Ray EV comma pedal (carrot's Ray rules)
+    # HKG > 오토홀드 때 오픈파일럿 유지 (OptechAutoHoldKeep, 2026-12-04, as optech-hkg): openpilot long with the cruise
+    # button rule, not the comma pedal cars (the Ray ignores auto hold already, the Porter keeps its own mode). On, the
+    # car's auto hold neither turns openpilot off nor keeps it from coming on; controlsd pauses speed control while it
+    # holds (the SCC messages say off, as hkg). Off (the default on spst): auto hold turns openpilot off, as before
+    self.auto_hold_keep = self.cruise_rule and CP.openpilotLongitudinalControl and not CP.enableGasInterceptor and \
+                          Params().get_bool("OptechAutoHoldKeep")
 
   @staticmethod
   def _get_params(ret, candidate, fingerprint, car_fw, experimental_long, docs):
@@ -532,7 +538,7 @@ class CarInterface(CarInterfaceBase):
     # kept 오토인게이지 waiting until the car rolled); optech-hkg ignores auto hold, so the Ray does here too
     events = self.create_common_events(ret, pcm_enable=self.CS.CP.pcmCruise and not self.cruise_rule,
                                        allow_enable=allow_enable, cancel_disables=not self.cruise_rule,
-                                       brake_hold_disables=not self.ray_pedal)
+                                       brake_hold_disables=not (self.ray_pedal or self.auto_hold_keep))
     if self.cruise_rule:
       self.cruise_rule_events(ret, c, events, allow_enable)
     if self.CS.scc2_not_modded:  # optech: '롱컨' on a car without the harness mod; switched off for the next start

@@ -737,6 +737,16 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
         "멈췄다가 다시 출발할 때 얼마나 빨리 속도를 붙일지 정합니다(0.1 단위, 처음 값 1.0). 높이면 빠르게, 낮추면 부드럽게 출발합니다. "
         "출발 뒤 1.5초 동안 적용되고 2.5초까지 평소 값으로 돌아갑니다. openpilot이 가감속을 맡을 때만 동작합니다.",
         1, 50, 1, [](int v) { return QString::number(v / 10.0, 'f', 1); }));
+  // OptechAutoHoldKeep (2026-12-04, as optech-hkg): selfdrive/car/hyundai/interface.py auto_hold_keep, controlsd;
+  // manager.py starts it on for a device that comes from optech-hkg
+  hkg_section("정차");
+  hkg_items.append(toggle(hkg_tab, "OptechAutoHoldKeep", "오토홀드 때 오픈파일럿 유지",
+        "오픈파일럿이 가감속을 맡는 차에서 정차 중 차의 오토홀드(AUTO HOLD)가 걸리면, 꺼 두면 지금처럼 오픈파일럿이 조향까지 모두 꺼집니다.\n"
+        "켜 두면 오토홀드가 차를 잡고 있는 동안 가감속만 쉬고 조향은 켜진 채로 있습니다 (optech-hkg와 같음). "
+        "악셀을 밟아 오토홀드가 풀린 뒤 SET이나 RES로 가감속을 다시 켜세요. "
+        "오토홀드 중에 SET이나 RES를 눌러 두면 오토홀드가 풀리는 대로 가감속이 이어집니다.\n"
+        "차의 순정 크루즈(SCC)로 달리는 차와 comma 페달 차는 해당 없습니다. "
+        "처음 값: 꺼짐 (optech-hkg에서 넘어온 기기는 켜짐). 시동을 다시 걸면 적용됩니다."));
   value(speed, "StartAccelApply", "출발 가속",
         "정차 후 출발할 때 처음 가속을 몇 % 줄지 정합니다(100% = 2.0m/s²). 출발이 굼뜨면 올려 보세요. 0:차 기본값",
         0, 100, 10, [](int v) { return v == 0 ? QString("차 기본값") : QString("%1%").arg(v); });

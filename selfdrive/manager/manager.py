@@ -49,6 +49,20 @@ def optech_mark_built() -> bool:
   return True
 
 
+# settings every optech-hkg device has (hkg writes them at each start) and optech-spst does not use: a device with one
+# of them came from optech-hkg (OptechAutoHoldKeep below)
+OPTECH_HKG_ONLY_KEYS = ("OptechBrakeResumeMode", "AutoResumeFromGas", "CruiseSpeedUnit", "AutoSyncCruiseSpeedMax")
+
+
+def optech_auto_hold_keep_default(params) -> None:
+  """HKG > 오토홀드 때 오픈파일럿 유지 (OptechAutoHoldKeep, 2026-12-04), set once: off on spst devices (auto hold turns
+  openpilot off, as before); on for a device that comes from optech-hkg (its settings stay since the params fix of
+  2026-12-03), as hkg always behaved. Call it before the defaults are written."""
+  if params.get("OptechAutoHoldKeep") is None:
+    from_hkg = any(os.path.exists(params.get_param_path(k)) for k in OPTECH_HKG_ONLY_KEYS)
+    params.put("OptechAutoHoldKeep", "1" if from_hkg else "0")
+
+
 def optech_navi_link_migrate(params) -> None:
   """optech 2026-11-25 (same as optech-hkg): 내비 연동 방식 (OptechNaviLinkMode) names the phone app now: 0 사용 안 함,
   1 TmapNda (NDA 843 + carrot 7706), 2 당근내비 (carrot 7706). It was 0 내비 안 씀 / 1 APM / 2 APM + 순정 / 3 NDA, and
@@ -203,6 +217,7 @@ def manager_init() -> None:
     params.put("OptechOffShutdown", str(off_s))
   params.put_bool("OptechHud", True)  # the OPTECH 주행 화면 is always on, as on optech-hkg (no menu item)
   optech_navi_link_migrate(params)  # before the defaults: a new install has no old 내비 연동 방식 to move
+  optech_auto_hold_keep_default(params)  # before the defaults: a new install (no keys at all) is off
 
   # optech 빠른 부팅 (optech-hkg): the car list imports every car brand's code - seconds on the phone, and the screen
   # waits for it - so it is made again only after a build (new code) or when it is missing
