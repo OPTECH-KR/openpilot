@@ -86,9 +86,11 @@ private:
   ParamControl *toggle(ListWidget *list, const QString &param, const QString &title, const QString &desc);
   OptechValueControl *value(ListWidget *list, const QString &param, const QString &title, const QString &desc,
                             int min, int max, int step, std::function<QString(int)> format);
-  // one of several named choices (optech-hkg style): title "이름: 지금 값", button 선택 opens the list; stores the index
+  // one of several named choices (optech-hkg style): title "이름: 지금 값", button 선택 opens the list; stores the index.
+  // `offered` (optional): the names the list offers right now (e.g. fewer for some brands); the index stays the one in names
   ButtonControl *choice(ListWidget *list, const QString &param, const QString &title, const QString &desc,
-                        const QStringList &names);
+                        const QStringList &names, std::function<QStringList()> offered = nullptr);
+  ButtonControl *cam_haptic_btn = nullptr;  // 과속 단속 알림: '차선 경고 1·2' only for Hyundai / Kia / Genesis
   QList<std::function<void()>> choice_refresh;  // re-read on showEvent (the drive screen buttons change some of them)
   QString currentBrand();
   void updateCarButton();

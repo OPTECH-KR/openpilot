@@ -242,6 +242,13 @@ static const QStringList BRAND_HIDDEN = {"COMMA", "mock"};
 // Hyundai / Kia / Genesis come from dp_car_list "hkg_menu" (selfdrive/car/hyundai/car_menu.py): normal CAN cars only,
 // already in menu order (model family, then year), with optech-hkg names. The cars are not sorted again here.
 static const QStringList HKG_BRANDS = {"HYUNDAI", "KIA", "GENESIS"};
+// the menu tabs (the web page uses the same names). 'HKG' (user 2026-12-04: Hyundai, Kia and Genesis all use it, so not
+// '현대') holds every setting that only works on those cars; its button shows only for them (and while the car is not known)
+static const QStringList OPTECH_TAB_NAMES = {"시작", "주행", "속도", "조향", "화면", "고급", "HKG"};
+static const int HKG_TAB = 6;
+// 주행 > 과속 단속 알림 (HapticFeedbackWhenSpeedCamera = index in CAM_HAPTIC_NAMES); 차선 경고 1·2 are Hyundai / Kia / Genesis only
+static const QStringList CAM_HAPTIC_NAMES = {"사용 안 함", "차선 경고 1", "차선 경고 2", "화면 알림"};
+static const QStringList CAM_HAPTIC_NAMES_OTHER = {"사용 안 함", "화면 알림"};
 
 // dp_car_list = {"cars": [...], "hkg_menu": [{"car", "brand", "name"}, ...]} written by the manager at every start
 static QJsonObject carList() {
@@ -415,13 +422,13 @@ OptechValueControl *OptechPanel::value(ListWidget *list, const QString &param, c
 }
 
 ButtonControl *OptechPanel::choice(ListWidget *list, const QString &param, const QString &title, const QString &desc,
-                                   const QStringList &names) {
+                                   const QStringList &names, std::function<QStringList()> offered) {
   ButtonControl *btn = new ButtonControl("", "선택", desc);
   const std::string key = param.toStdString();
   auto current = [=]() { return names[std::clamp(std::atoi(params.get(key).c_str()), 0, (int)names.size() - 1)]; };
   auto refresh = [=]() { btn->setTitle(title + ": " + current()); };
   QObject::connect(btn, &ButtonControl::clicked, [=]() {
-    const QString sel = MultiOptionDialog::getSelection(title, names, current(), this);
+    const QString sel = MultiOptionDialog::getSelection(title, offered ? offered() : names, current(), this);
     if (sel.isEmpty()) return;
     params.put(key, std::to_string(names.indexOf(sel)));
     refresh();
@@ -447,7 +454,7 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   // tab buttons (same names and colors as optech-hkg)
   QHBoxLayout *tab_layout = new QHBoxLayout();
   tab_layout->setSpacing(10);
-  const QStringList tab_names = {"시작", "주행", "속도", "조향", "화면", "고급"};
+  const QStringList &tab_names = OPTECH_TAB_NAMES;
   for (int i = 0; i < tab_names.size(); i++) {
     QPushButton *btn = new QPushButton(tab_names[i]);
     btn->setObjectName(QString("tab_btn_%1").arg(i));
@@ -464,6 +471,17 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   }
   ListWidget *start = tab_lists[0], *drive = tab_lists[1], *speed = tab_lists[2];
   ListWidget *steer = tab_lists[3], *disp = tab_lists[4], *adv = tab_lists[5];
+  ListWidget *hkg_tab = tab_lists[HKG_TAB];
+
+  // ======== HKG (Hyundai / Kia / Genesis only; filled by the tabs below in this order, every item in hkg_items) ========
+  QLabel *hkg_intro = optech_note("현대·기아·제네시스 차에서만 쓰는 설정입니다.");
+  hkg_tab->addItem(hkg_intro);
+  hkg_items.append(hkg_intro);
+  auto hkg_section = [=](const QString &name) {
+    QLabel *s = optech_section(name);
+    hkg_tab->addItem(s);
+    hkg_items.append(s);
+  };
 
   // ======== 시작 ========
   car_btn = new QPushButton();
@@ -615,10 +633,12 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   hkg_button_note->setStyleSheet("font-size: 36px; color: #E0E0E0; background-color: #333333; border-radius: 10px; "
                                  "padding: 20px; margin: 10px 0px;");
   hkg_button_note->setProperty("optechNote", true);
-  drive->addItem(hkg_button_note);
+  // HKG tab (was on 주행 until 2026-12-04)
+  hkg_section("크루즈 버튼");
+  hkg_tab->addItem(hkg_button_note);
   hkg_items.append(hkg_button_note);
   // Hyundai / Kia / Genesis with the car's own cruise: selfdrive/car/hyundai/carcontroller.py set_speed_sync
-  hkg_items.append(toggle(drive, "OptechCruiseSetCurrent", "켤 때 지금 속도로 설정",
+  hkg_items.append(toggle(hkg_tab, "OptechCruiseSetCurrent", "켤 때 지금 속도로 설정",
     "달리는 중에 크루즈를 켜면, 차의 크루즈가 예전 설정 속도(예: 60)로 갑자기 빨라지지 않게 설정 속도를 지금 속도로 맞춥니다. "
     "openpilot이 크루즈 버튼(SET-, RES+)을 대신 눌러 1 km/h씩 맞추고, 다 맞춘 뒤에는 운전자가 버튼으로 바꾸는 대로 따릅니다.\n"
     "차의 크루즈는 30 km/h 아래로는 설정되지 않아서, 그보다 느릴 때는 30 km/h로 맞춥니다. "
@@ -655,13 +675,19 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
         90, 120, 1, [](int v) { return QString("%1%").arg(v); }));
   // '과속 단속 알림' text as it really works (like optech-hkg 651c76673): controlsd sets both lane departs for 3 s, pauses
   // 2 s, 3 s again; the Hyundai carcontroller sends that as the car's lane departure warning (value 1 or 2). 3: alert.
-  cam_group.append(choice(drive, "HapticFeedbackWhenSpeedCamera", "과속 단속 알림",
+  // 2026-12-04: '차선 경고 1·2' are offered only for Hyundai / Kia / Genesis (and while the car is not known, as the HKG
+  // tab); other cars choose between 사용 안 함 and 화면 알림 (a value saved before still shows and can be changed)
+  cam_haptic_btn = choice(drive, "HapticFeedbackWhenSpeedCamera", "과속 단속 알림",
         "과속 단속 카메라 앞에서 감속을 시작할 때 알려 주는 방법입니다.\n"
         "사용 안 함(처음 값): 알리지 않고 속도만 줄입니다.\n"
         "차선 경고 1·2: 현대·기아·제네시스만 - 차의 차선 이탈 경고를 3초씩 두 번 켭니다. 계기판에 경고가 뜨고 경고음이 나며, 핸들 진동이 있는 차는 핸들도 떨립니다. "
         "1과 2는 차마다 경고 모양이 조금 다릅니다.\n"
         "화면 알림: 모든 차 - 주행 화면에 '앞에 과속 단속 카메라가 있어요' 알림을 띄웁니다.",
-        {"사용 안 함", "차선 경고 1", "차선 경고 2", "화면 알림"}));
+        CAM_HAPTIC_NAMES, [=]() {
+          const QString b = currentBrand();
+          return (b.isEmpty() || HKG_BRANDS.contains(b)) ? CAM_HAPTIC_NAMES : CAM_HAPTIC_NAMES_OTHER;
+        });
+  cam_group.append(cam_haptic_btn);
   // 내비 연동 방식 (OptechNaviLinkMode, same as optech-hkg since 2026-11-25) names the phone app: 0 사용 안 함, 1 TmapNda
   // (NDA 843 + carrot 7706), 2 당근내비 (carrot 7706). manager.py moves the old values (0 / 1 APM / 2 APM + 순정 / 3 NDA) once.
   cam_group.append(choice(drive, "OptechNaviLinkMode", "내비 연동 방식",
@@ -704,11 +730,13 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   speed->addItem(optech_section("출발·정지 (출발이 굼뜨거나 정지가 거칠 때)"));
   toggle(speed, "dp_long_use_krkeegen_tune", "정체 구간 출발 보조",
          "막히는 길에서 앞차가 출발할 때 조금 더 빨리 가속을 시작합니다. (krkeegan 튠)");
-  // optech-hkg '출발·정지' (same names and ranges): controls/lib/longcontrol.py, long_mpc.py, hyundai/carcontroller.py
-  value(speed, "JerkStartLimit", "재출발 가속",
+  // optech-hkg '출발·정지' (same names and ranges): controls/lib/longcontrol.py, long_mpc.py, hyundai/carcontroller.py.
+  // 재출발 가속 is read by the Hyundai carcontroller only: HKG tab since 2026-12-04 (was here)
+  hkg_section("출발");
+  hkg_items.append(value(hkg_tab, "JerkStartLimit", "재출발 가속",
         "멈췄다가 다시 출발할 때 얼마나 빨리 속도를 붙일지 정합니다(0.1 단위, 처음 값 1.0). 높이면 빠르게, 낮추면 부드럽게 출발합니다. "
-        "출발 뒤 1.5초 동안 적용되고 2.5초까지 평소 값으로 돌아갑니다. 현대·기아·제네시스만 해당됩니다.",
-        1, 50, 1, [](int v) { return QString::number(v / 10.0, 'f', 1); });
+        "출발 뒤 1.5초 동안 적용되고 2.5초까지 평소 값으로 돌아갑니다. openpilot이 가감속을 맡을 때만 동작합니다.",
+        1, 50, 1, [](int v) { return QString::number(v / 10.0, 'f', 1); }));
   value(speed, "StartAccelApply", "출발 가속",
         "정차 후 출발할 때 처음 가속을 몇 % 줄지 정합니다(100% = 2.0m/s²). 출발이 굼뜨면 올려 보세요. 0:차 기본값",
         0, 100, 10, [](int v) { return v == 0 ? QString("차 기본값") : QString("%1%").arg(v); });
@@ -896,9 +924,10 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     "켜 두면(초록색) 주행 화면 오른쪽 아래 기어 칸 위에 '차간 거리' 단계(막대 3칸)를 보여 줍니다. 오픈파일럿이 속도를 조절할 때 "
     "고른 주행 성향만큼 막대가 초록색으로 켜집니다. 차의 계기판이나 HUD에 차간 거리가 이미 나오면 꺼도 됩니다. "
     "끄면 기어만 보입니다. 처음 값: 켜짐");
-  toggle(disp, "ShowTpms", "타이어 공기압",
+  // only the Hyundai carstate sends the pressures: shown only for Hyundai / Kia / Genesis (2026-12-04), kept on this tab
+  hkg_items.append(toggle(disp, "ShowTpms", "타이어 공기압",
          "주행 화면 오른쪽 칸(차간 거리 위)에 네 바퀴의 타이어 공기압(psi)을 보여 줍니다. 위 줄이 앞바퀴(왼쪽·오른쪽), 아래 줄이 뒷바퀴입니다. "
-         "현대·기아·제네시스처럼 공기압을 보내는 차에서만 나옵니다.");
+         "현대·기아·제네시스처럼 공기압을 보내는 차에서만 나옵니다."));
   toggle(disp, "ShowGpsInfo", "GPS 상태",
          "주행 화면 왼쪽 위(연결 표시 아래)에 'GPS'와 신호 세기(막대 4칸)를 보여 줍니다. 초록: 잡힘, 빨강: 안 잡힘(막대도 모두 꺼짐). "
          "폰을 기기로 쓰면 그 왼쪽에 같은 크기의 배터리 칸이 함께 나옵니다. GPS는 시동이 켜져 있을 때만 동작합니다.");
@@ -1099,16 +1128,15 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   toggle(adv, "dp_car_dashcam_mode_removal", "대시캠 모드 해제 (위험)",
          "주행 중 '대시캠 모드'가 뜨면 이것을 켜서 openpilot 제어를 강제로 켭니다. 대시캠 모드는 보통 완전히 지원되지 않는 차량이라는 뜻입니다.\n본인 책임으로 사용하세요. 재부팅해야 적용됩니다.");
 
-  brand_note = optech_note("차종이 정해지면(직접 고르거나 한 번 시동을 걸어 자동 인식되면) 그 브랜드 전용 설정이 여기에 나옵니다. "
-                           "차종을 모르는 동안에는 현대·기아·제네시스 설정을 보여 줍니다.");
+  brand_note = optech_note("차종이 정해지면(직접 고르거나 한 번 시동을 걸어 자동 인식되면) 토요타·폭스바겐 같은 브랜드 전용 설정이 여기에 나옵니다. "
+                           "현대·기아·제네시스 설정은 HKG 탭에 있고, 차종을 모르는 동안에도 보입니다.");
   adv->addItem(brand_note);
-  QLabel *hkg_section = optech_section("현대 / 기아 / 제네시스 전용");
-  adv->addItem(hkg_section);
-  hkg_items.append(hkg_section);
-  hkg_items.append(toggle(adv, "dp_hkg_min_steer_speed_bypass", "저속 조향 허용",
+  // '현대 / 기아 / 제네시스 전용' was a section here until 2026-12-04: now on the HKG tab
+  hkg_section("조향 · 크루즈 장치");
+  hkg_items.append(toggle(hkg_tab, "dp_hkg_min_steer_speed_bypass", "저속 조향 허용",
          "차가 정한 최저 조향 속도보다 느릴 때도 openpilot이 조향합니다(0 km/h까지).\n"
          "차에 따라 MDPS 개조가 필요할 수 있어요. 재부팅해야 적용됩니다."));
-  hkg_items.append(toggle(adv, "OptechHkgCameraScc", "크루즈(SCC)가 카메라 쪽에 있음",
+  hkg_items.append(toggle(hkg_tab, "OptechHkgCameraScc", "크루즈(SCC)가 카메라 쪽에 있음",
          "차의 크루즈(SCC) 신호가 레이더 쪽이 아니라 카메라 쪽 선에서 오는 차입니다 (롱컨 배선 개조를 한 차 등). "
          "주행 중 오픈파일럿이 스스로 알아내서 켜 주니 보통은 그대로 두세요.\n"
          "이것만 켜져 있으면 차의 크루즈가 속도를 맡습니다. 오픈파일럿이 속도를 맡게 하려면 토글 탭의 '롱컨 (SCC 개조 차량)'을 켜세요.\n"
@@ -1174,8 +1202,19 @@ void OptechPanel::updateBrandItems() {
   for (auto w : toyota_items) w->setVisible(toyota);
   for (auto w : vag_items) w->setVisible(vag);
   // Hyundai / Kia / Genesis items also while the car is not known yet (as the 토글 page's LDWS 차량)
-  for (auto w : hkg_items) w->setVisible(brand.isEmpty() || HKG_BRANDS.contains(brand));
+  const bool hkg_car = brand.isEmpty() || HKG_BRANDS.contains(brand);
+  for (auto w : hkg_items) w->setVisible(hkg_car);
   for (auto w : non_hkg_items) w->setVisible(!HKG_BRANDS.contains(brand));
+  // the HKG tab only for those cars; other cars leave it if it was open (its items are hidden, so the web has no HKG tab)
+  if (tab_btns.size() > HKG_TAB) {
+    tab_btns[HKG_TAB]->setVisible(hkg_car);
+    if (!hkg_car && current_tab == HKG_TAB) showTab(0);
+  }
+  // 과속 단속 알림: the web offers the same choices as the menu (choice() offered)
+  if (cam_haptic_btn) {
+    optech_web_choice(cam_haptic_btn, "HapticFeedbackWhenSpeedCamera", hkg_car ? CAM_HAPTIC_NAMES : CAM_HAPTIC_NAMES_OTHER,
+                      hkg_car ? optech_index_values(CAM_HAPTIC_NAMES.size()) : QStringList{"0", "3"});
+  }
   const bool bolt_cc = QString::fromStdString(params.get("dp_car_assigned")).trimmed() == BOLT_CC_CAR;
   for (auto w : bolt_items) w->setVisible(bolt_cc);
   // cars without SCC: the chosen car, else the one detected at the last start (a trim without SCC is also switched to
@@ -1199,7 +1238,7 @@ void OptechPanel::updateBrandItems() {
 // optech web: write the menu's items for the web page (see optech_web_walk); a temp file then a rename, so the
 // server never reads a half-written list
 void OptechPanel::exportWebMeta() {
-  static const QStringList tab_names = {"시작", "주행", "속도", "조향", "화면", "고급"};
+  const QStringList &tab_names = OPTECH_TAB_NAMES;
   QJsonArray items;
   for (int i = 0; i < tab_lists.size() && i < tab_names.size(); i++) {
     QString section;
