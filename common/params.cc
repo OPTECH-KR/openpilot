@@ -256,6 +256,10 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"AutoSyncCruiseSpeedMax", PERSISTENT},  // HKG > 가속페달 속도 맞춤 상한 (optech-hkg name, 2026-12-04)
     {"AutoSpeedUptoRoadSpeedLimit", PERSISTENT},  // HKG > 제한속도까지 자동 올림 (optech-hkg name, 2026-12-04)
     {"OptechFromHkg", PERSISTENT},  // "1": this device came from optech-hkg (manager.py, checked once)
+    {"OptechBrakeResumeMode", PERSISTENT},  // HKG > 브레이크 후 다시 켜기 (optech-hkg name, 2026-12-04; 2 off on spst)
+    {"OptechGasResume", PERSISTENT},  // HKG > 악셀로 다시 켜기
+    {"OptechGasResumeSpeed", PERSISTENT},  // HKG > 악셀로 켜지는 속도 (km/h)
+    {"OptechGasResumeTarget", PERSISTENT},  // HKG > 악셀로 켜질 때 속도
     // optech-hkg menu items (토글 / OPTECH tabs)
     {"OptechDmMode", PERSISTENT},
     {"OptechLdwsCar", PERSISTENT},

@@ -5,6 +5,7 @@ from openpilot.selfdrive.car.hyundai.hyundaicanfd import CanBus
 from openpilot.selfdrive.car.hyundai.values import HyundaiFlags, CAR, DBC, CANFD_CAR, CAMERA_SCC_CAR, CANFD_RADAR_SCC_CAR, \
                                          CANFD_UNSUPPORTED_LONGITUDINAL_CAR, EV_CAR, HYBRID_CAR, LEGACY_SAFETY_MODE_CAR, \
                                          UNSUPPORTED_LONGITUDINAL_CAR, Buttons, NON_SCC_CAR, NON_SCC_VARIANT
+from openpilot.selfdrive.controls.lib import optech_brake_resume
 from openpilot.selfdrive.car.hyundai.values import is_camera_scc, CAMERA_SCC_PARAM, optech_cruise_rule, SCC2_LONG_PARAM, \
                                                    RADAR_TRACKS_PARAM
 from openpilot.selfdrive.car.hyundai.radar_interface import RADAR_START_ADDR
@@ -494,6 +495,14 @@ class CarInterface(CarInterfaceBase):
     if candidate in (CAR.KONA, CAR.KONA_EV, CAR.KONA_HEV, CAR.KONA_EV_2022, CAR.KONA_NON_SCC, CAR.KONA_EV_NON_SCC):
       ret.flags |= HyundaiFlags.ALT_LIMITS.value
       ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_ALT_LIMITS
+
+    # optech HKG > 브레이크 후 다시 켜기 / 악셀로 다시 켜기 (2026-12-04, as optech-hkg): the panda may let openpilot bring
+    # the speed control back after the driver's brake (safety_hyundai_common.h HYUNDAI_PARAM_OPTECH_RESUME). CAN with SCC
+    # under the cruise button rule only (not CAN FD, not the cars without SCC), and only while one of the two menus is on
+    # (read here at the start: restart to apply). Without it the panda and openpilot are as before
+    if candidate not in CANFD_CAR and not (ret.flags & HyundaiFlags.NON_SCC) and optech_cruise_rule(ret) and \
+       optech_brake_resume.wanted(params):
+      ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_OPTECH_RESUME
 
     ret.centerToFront = ret.wheelbase * 0.4
 

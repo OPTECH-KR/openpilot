@@ -357,6 +357,7 @@ static void hyundai_rx_hook(const CANPacket_t *to_push) {
       stock_ecu_detected = true;
     }
     generic_rx_checks(stock_ecu_detected);
+    hyundai_optech_resume_update();  // optech HKG > 브레이크 후 다시 켜기 (HYUNDAI_PARAM_OPTECH_RESUME only)
   }
 }
 
@@ -463,9 +464,11 @@ static bool hyundai_tx_hook(const CANPacket_t *to_send) {
   if ((addr == 0x4F1) && !hyundai_longitudinal) {
     int button = GET_BYTE(to_send, 0) & 0x7U;
 
-    bool allowed_resume = (button == 1) && controls_allowed;
+    // optech HKG > 브레이크 후 다시 켜기: RES / SET also after a brake pause (HYUNDAI_PARAM_OPTECH_RESUME, brake off)
+    bool resume_ok = controls_allowed || hyundai_resume_tx_ok();
+    bool allowed_resume = (button == 1) && resume_ok;
     // optech: SET- too while engaged, to bring the stock cruise set speed down to the current speed after engaging
-    bool allowed_set_decel = (button == 2) && controls_allowed;
+    bool allowed_set_decel = (button == 2) && resume_ok;
     bool allowed_cancel = (button == 4) && cruise_engaged_prev;
     if (!(allowed_resume || allowed_set_decel || allowed_cancel)) {
       tx = false;

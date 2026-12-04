@@ -627,7 +627,8 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     "● SET(-) / RES(+): 가감속을 켭니다. SET은 지금 속도로, RES는 이전 설정 속도로 켜지고, 켜져 있을 때는 설정 속도를 바꿉니다. "
     "openpilot 가감속을 쓰는 차는 조향도 같이 켜집니다. 순정 SCC 차는 차의 크루즈가 켜지고, 아래 '켤 때 지금 속도로 설정'이 켜져 있으면 RES로 켜도 지금 속도로 맞춥니다.\n"
     "● CANCEL: 짧게 누르면 가감속만 꺼지고 조향은 남습니다 (SET / RES로 다시 켜기). 0.4초 넘게 누르면 모두 꺼집니다.\n"
-    "● 브레이크: 가감속만 꺼지고 조향은 남습니다. 다시 켤 때는 SET이나 RES를 누르세요.\n"
+    "● 브레이크: 가감속만 꺼지고 조향은 남습니다. 다시 켤 때는 SET이나 RES를 누르세요 "
+    "(아래 '브레이크 후 다시 켜기'·'악셀로 다시 켜기'로 저절로 다시 켜지게 할 수 있습니다).\n"
     "comma 페달을 단 레이 EV·포터 II EV는 예전 그대로 SET / RES로 켜고, CANCEL이나 브레이크로 모두 꺼집니다.");
   hkg_button_note->setWordWrap(true);
   hkg_button_note->setStyleSheet("font-size: 36px; color: #E0E0E0; background-color: #333333; border-radius: 10px; "
@@ -643,6 +644,48 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     "openpilot이 크루즈 버튼(SET-, RES+)을 대신 눌러 1 km/h씩 맞추고, 다 맞춘 뒤에는 운전자가 버튼으로 바꾸는 대로 따릅니다.\n"
     "차의 크루즈는 30 km/h 아래로는 설정되지 않아서, 그보다 느릴 때는 30 km/h로 맞춥니다. "
     "현대·기아·제네시스에서 차의 순정 크루즈를 쓸 때만 동작합니다. 시동을 다시 걸면 적용됩니다."));
+  // OptechBrakeResumeMode / OptechGasResume / OptechGasResumeSpeed / OptechGasResumeTarget (2026-12-04, optech-hkg's
+  // names, texts and choices): selfdrive/controls/lib/optech_brake_resume.py, controlsd optech_brake_resume_step,
+  // hyundai carcontroller stock_scc_resume, panda HYUNDAI_PARAM_OPTECH_RESUME (set at the start while one is on);
+  // manager.py starts 브레이크 후 다시 켜기 at 다시 켜지 않음 (2), a device from optech-hkg at hkg's 현재 속도로 (1)
+  hkg_section("브레이크 후 다시 켜기");
+  hkg_items.append(choice(hkg_tab, "OptechBrakeResumeMode", "브레이크 후 다시 켜기",
+    "조향+가감속을 쓰는 중에 브레이크를 밟았다 뗐을 때 가감속을 어떻게 다시 켤지 고릅니다.\n"
+    "다시 켜지 않음: 지금처럼 꺼진 채로 있고, RES(+)나 SET(-)을 눌러야 다시 켜집니다.\n"
+    "현재 속도로: 브레이크로 줄인 그 속도로 다시 켜집니다 (시속 30km 미만에서 앞차를 따라갈 때는 원래 설정 속도). "
+    "브레이크로 속도를 줄이면 줄인 속도가 유지됩니다.\n"
+    "원래 설정 속도로: 브레이크를 밟기 전의 설정 속도로 다시 가속합니다.\n"
+    "브레이크를 뗐을 때 시속 10km 이상이거나 10m 안에 앞차가 있으면 켜집니다. CANCEL이나 크루즈 버튼으로 직접 끈 뒤에는 켜지지 않습니다. "
+    "차의 순정 크루즈(SCC)로 달리는 차는 오픈파일럿이 RES(+)나 SET(-)을 대신 눌러 켭니다 (시속 30km부터, 앞차가 있으면 5km부터). "
+    "'스마트 크루즈 컨트롤 작동조건이 아님' 메시지가 자주 뜨면 '다시 켜지 않음'을 고르세요.\n"
+    "CAN FD 차, comma 페달 차, 순정 크루즈(SCC)가 없는 차는 해당 없습니다.\n"
+    "처음 값: 다시 켜지 않음 (optech-hkg에서 넘어온 기기는 hkg에서 쓰던 값, 없으면 현재 속도로). "
+    "'다시 켜지 않음'에서 바꾸면 시동을 다시 건 뒤부터 동작합니다.",
+    {"원래 설정 속도로", "현재 속도로", "다시 켜지 않음"}));
+  ParamControl *gas_resume = toggle(hkg_tab, "OptechGasResume", "악셀로 다시 켜기",
+    "켜 두면 브레이크로 꺼진 가감속이, 악셀을 밟고 있을 때도 다시 켜집니다. "
+    "아래 '악셀로 켜지는 속도'(처음 값 시속 30km) 이상에서 악셀을 0.5초 넘게 밟고 있으면, "
+    "아래 '악셀로 켜질 때 속도'(처음 값: 그때 속도)로 켜집니다. "
+    "악셀을 더 밟아 빨라지면 설정 속도도 따라 올라갑니다 (아래 '가속페달 속도 맞춤 상한'까지). "
+    "핸들을 많이 꺾었거나 빨간 신호 앞('주행' 탭 신호등 사용이 켜져 있을 때)에서는 켜지지 않고, "
+    "CANCEL이나 크루즈 버튼으로 직접 끈 뒤에도 켜지지 않습니다.\n"
+    "'브레이크 후 다시 켜기'와 같은 차만 해당됩니다. 처음 값: 꺼짐. 켜면 시동을 다시 건 뒤부터 동작합니다.");
+  hkg_items.append(gas_resume);
+  hkg_gas_items.append(value(hkg_tab, "OptechGasResumeSpeed", "악셀로 켜지는 속도",
+    "'악셀로 다시 켜기'가 켜져 있을 때, 이 속도 이상에서 악셀을 밟고 있어야 다시 켜집니다. "
+    "이보다 느릴 때는 악셀을 밟아도 꺼진 채로 있습니다. 처음 값 30km/h.",
+    30, 100, 10, [](int v) { return QString("%1 km/h").arg(v); }));
+  hkg_gas_items.append(choice(hkg_tab, "OptechGasResumeTarget", "악셀로 켜질 때 속도",
+    "'악셀로 다시 켜기'로 가감속이 다시 켜질 때의 설정 속도입니다.\n"
+    "그때 속도(처음 값): 악셀을 밟고 달리던 그 속도로 켜집니다.\n"
+    "브레이크 전 설정 속도: 브레이크를 밟기 전에 쓰던 설정 속도로 켜집니다. "
+    "그 속도가 지금보다 빠르면 악셀을 떼도 그 속도까지 다시 가속합니다. "
+    "지금보다 느리면, 악셀을 밟고 있는 동안 아래 '가속페달 속도 맞춤 상한'에 따라 설정 속도가 지금 속도로 올라갈 수 있습니다.",
+    {"그때 속도", "브레이크 전 설정 속도"}));
+  for (auto w : hkg_gas_items) w->setVisible(params.getBool("OptechGasResume"));
+  QObject::connect(gas_resume, &ToggleControl::toggleFlipped, [=](bool on) {
+    for (auto w : hkg_gas_items) w->setVisible(on);
+  });
   // AutoSyncCruiseSpeedMax / AutoSpeedUptoRoadSpeedLimit (2026-12-04, optech-hkg's names, texts and ranges):
   // selfdrive/controls/lib/optech_speed_up.py, controlsd optech_speed_up_step, hyundai carcontroller stock_scc_raise;
   // manager.py starts them at 0 (off), a device from optech-hkg at hkg's values (or keeps its own)
@@ -1246,6 +1289,12 @@ void OptechPanel::updateBrandItems() {
   // Hyundai / Kia / Genesis items also while the car is not known yet (as the 토글 page's LDWS 차량)
   const bool hkg_car = brand.isEmpty() || HKG_BRANDS.contains(brand);
   for (auto w : hkg_items) w->setVisible(hkg_car);
+  // 악셀로 다시 켜기 details: only while it is on (the web shows them under the same condition, on these cars only)
+  const bool gas_resume = params.getBool("OptechGasResume");
+  for (auto w : hkg_gas_items) {
+    w->setVisible(hkg_car && gas_resume);
+    w->setProperty("optechShowIf", hkg_car ? "OptechGasResume=1" : "");
+  }
   for (auto w : non_hkg_items) w->setVisible(!HKG_BRANDS.contains(brand));
   // the HKG tab only for those cars; other cars leave it if it was open (its items are hidden, so the web has no HKG tab)
   if (tab_btns.size() > HKG_TAB) {

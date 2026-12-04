@@ -20,7 +20,8 @@ from openpilot.selfdrive.car.car_helpers import get_car, get_startup_event, get_
 from openpilot.selfdrive.car.hyundai.values import optech_cruise_rule
 from openpilot.selfdrive.car.hyundai import pedal as hkg_pedal
 from openpilot.selfdrive.controls.lib.lateral_planner import CAMERA_OFFSET
-from openpilot.selfdrive.controls.lib.drive_helpers import VCruiseHelper, get_lag_adjusted_curvature, V_CRUISE_MAX
+from openpilot.selfdrive.controls.lib.drive_helpers import VCruiseHelper, get_lag_adjusted_curvature, V_CRUISE_MAX, \
+                                                           V_CRUISE_MIN
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl, MIN_LATERAL_CONTROL_SPEED
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
@@ -31,8 +32,9 @@ from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.events import Events, ET
 from openpilot.selfdrive.controls.lib.alertmanager import AlertManager, set_offroad_alert
 from openpilot.selfdrive.controls.lib.vehicle_model import VehicleModel
-from openpilot.selfdrive.controls.lib.optech_signal import OptechSignal, GREEN
+from openpilot.selfdrive.controls.lib.optech_signal import OptechSignal, GREEN, RED
 from openpilot.selfdrive.controls.lib.optech_speed_up import OptechSpeedUp, NAVI_TIMEOUT
+from openpilot.selfdrive.controls.lib.optech_brake_resume import OptechBrakeResume, resume_car
 from openpilot.system.hardware import HARDWARE, TICI
 
 SOFT_DISABLE_TIME = 3  # seconds
@@ -108,6 +110,7 @@ class Controls:
     self.cam_active_prev = False
     self.cam_alert_end = 0
     self.optech_speed_up = OptechSpeedUp()  # HKG > 가속페달 속도 맞춤 상한 / 제한속도까지 자동 올림 (read_optech_steer_params)
+    self.optech_brake_resume = OptechBrakeResume()  # HKG > 브레이크 후 다시 켜기 / 악셀로 다시 켜기 (read_optech_steer_params)
     self.read_optech_steer_params()  # optech 조향 세부 / 토크 사용자 설정 (state_control reads them again every 5 s)
     self.dp_no_gps_ctrl = self.params.get_bool("dp_no_gps_ctrl")
     self.dp_no_fan_ctrl = self.params.get_bool("dp_no_fan_ctrl")
@@ -191,6 +194,11 @@ class Controls:
     # speed here; for the car's own SCC (CAN, with SCC) the Hyundai car controller presses RES+ (stock_scc_raise)
     self.speed_up_car = self.CP.carName == "hyundai"
     self.stock_scc_raise = bool(getattr(self.CI.CC, "speed_up", False)) if self.CI.CC is not None else False
+    # HKG > 브레이크 후 다시 켜기 / 악셀로 다시 켜기 (optech_brake_resume.py, as optech-hkg): only when the panda got
+    # HYUNDAI_PARAM_OPTECH_RESUME at this start (a menu on, CAN with SCC under the cruise button rule). openpilot long
+    # turns its paused speed control back on here; the car's own SCC gets RES / SET from the Hyundai car controller
+    self.brake_resume_car = resume_car(self.CP) and self.cruise_rule and not self.ray_pedal
+    self.brake_off_frame = 0  # the last frame with the brake pressed (a pandaStates newer than it sees the brake off)
 
     if self._dp_alka:
       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.ALKA
@@ -721,7 +729,9 @@ class Controls:
     # Check if openpilot is engaged and actuators are enabled
     self.enabled = self.state in ENABLED_STATES
     self.active = self.state in ACTIVE_STATES
+    long_on_before = not self.long_paused
     self.update_long_pause(CS, was_enabled)
+    self.optech_brake_resume_step(CS, long_on_before)  # HKG > 브레이크 후 다시 켜기 / 악셀로 다시 켜기
     if self.active or (self._dp_alka and self._dp_alka_active):
       self.current_alert_types.append(ET.WARNING)
 
@@ -820,6 +830,52 @@ class Controls:
       new = up.update(CS, active, car_set, road_kph, lead, self.is_metric, V_CRUISE_MAX)
       self.CI.CC.optech_raise_kph = new if active and new > car_set + 0.5 else 0.
 
+  def optech_brake_resume_step(self, CS, long_on_before):
+    """HKG > 브레이크 후 다시 켜기 / 악셀로 다시 켜기 (optech_brake_resume.py, as optech-hkg): speed control the driver's
+    brake paused comes back by itself (the menus say when and at what set speed). openpilot long: speed control on
+    again once the panda shows controls allowed after the brake was let go (it allows them as the brake goes off, with
+    HYUNDAI_PARAM_OPTECH_RESUME), with the engage sound. The car's own SCC: the car controller presses RES (the set
+    speed from before braking) or SET (the current speed) until the SCC is on. Nothing without the panda flag."""
+    if not self.brake_resume_car:
+      return
+    br = self.optech_brake_resume
+    hcs = self.CI.CS
+    driver_off = hcs.cruise_buttons[-1] == 4 or bool(hcs.main_buttons[-1])  # CANCEL (4) / the cruise (main) button
+    op_long = self.CP.openpilotLongitudinalControl
+    vch = self.v_cruise_helper
+    if op_long:
+      speed_on, set_kph = long_on_before, vch.v_cruise_kph
+    else:
+      speed_on, set_kph = CS.cruiseState.enabled, CS.cruiseState.speed * CV.MS_TO_KPH
+    v_kph = (CS.vEgoCluster if CS.vEgoCluster > 0.1 else CS.vEgo) * CV.MS_TO_KPH
+    v_set = float(round(v_kph)) if self.is_metric else round(v_kph * CV.KPH_TO_MPH) * CV.MPH_TO_KPH
+    lead = self.sm['radarState'].leadOne
+    lead_d = float(lead.dRel) if lead.status else 0.
+    red = self.optech_signal_on and self.optech_signal.state == RED
+    brake = CS.brakePressed or CS.regenBraking
+    if brake:
+      self.brake_off_frame = self.sm.frame
+    want, current = br.update(self.enabled, speed_on, set_kph, brake, CS.gasPressed, v_kph, v_set, lead_d,
+                              CS.steeringAngleDeg, red, driver_off)
+    if not op_long:
+      self.CI.CC.optech_resume = (2 if current else 1) if want > 0 else 0  # Buttons.SET_DECEL / RES_ACCEL / none
+      return
+    if want <= 0 or not self.long_paused or self.events.contains(ET.NO_ENTRY) or not self.panda_allowed_after_brake():
+      return
+    if not self.is_metric:
+      want = round(want * CV.KPH_TO_MPH) * CV.MPH_TO_KPH
+    self.long_paused = False
+    vch.v_cruise_kph = vch.v_cruise_cluster_kph = float(clip(want, V_CRUISE_MIN, V_CRUISE_MAX))
+    self.events.add(EventName.buttonEnable)  # the engage sound, as SET / RES
+    self.current_alert_types.append(ET.ENABLE)
+    cloudlog.info(f"optech cruise: speed control back on by itself ({br.why}) at {vch.v_cruise_kph:.0f} km/h")
+
+  def panda_allowed_after_brake(self):
+    """Every car panda reports controls allowed in a pandaStates sent after the brake was let go (2 Hz)"""
+    if self.sm.rcv_frame['pandaStates'] <= self.brake_off_frame:
+      return False
+    return all(ps.controlsAllowed for ps in self.sm['pandaStates'] if ps.safetyModel not in IGNORED_SAFETY_MODES)
+
   def auto_hold_waits(self, CS):
     """HKG > 오토홀드 때 오픈파일럿 유지 on and the car's auto hold holds: speed control waits (no accel, no override)"""
     return self.auto_hold_keep and CS.brakeHoldActive
@@ -862,6 +918,7 @@ class Controls:
     self.cam_haptic_mode = num("HapticFeedbackWhenSpeedCamera", 0)
     self.optech_cam_decel = self.params.get_bool("OptechSpeedCamDecel")  # 카메라 감속 (HKG 순정 SCC 자동 감속 uses it)
     self.optech_speed_up.read_params(self.params)  # HKG > 가속페달 속도 맞춤 상한 / 제한속도까지 자동 올림
+    self.optech_brake_resume.read_params(self.params)  # HKG > 브레이크 후 다시 켜기 / 악셀로 다시 켜기
 
   def state_control(self, CS):
     """Given the state, this function returns a CarControl packet"""

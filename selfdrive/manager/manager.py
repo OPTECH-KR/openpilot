@@ -57,7 +57,11 @@ OPTECH_HKG_ONLY_KEYS = ("OptechBrakeResumeMode", "AutoResumeFromGas", "CruiseSpe
 # off): 오토홀드 때 오픈파일럿 유지, 순정 SCC 자동 감속 (camera / curve through the car's SET- / RES+), and hkg's own
 # 가속페달 속도 맞춤 상한 (km/h) / 제한속도까지 자동 올림 (%) with hkg's defaults (a device from hkg keeps its own value)
 OPTECH_HKG_LIKE_KEYS = {"OptechAutoHoldKeep": "1", "OptechStockSccSpeed": "1",
-                        "AutoSyncCruiseSpeedMax": "120", "AutoSpeedUptoRoadSpeedLimit": "100"}
+                        "AutoSyncCruiseSpeedMax": "120", "AutoSpeedUptoRoadSpeedLimit": "100",
+                        "OptechBrakeResumeMode": "1"}
+# ... and spst's own value where its 'off' is not "0": 브레이크 후 다시 켜기 2 = 다시 켜지 않음 (hkg's 1 = 현재 속도로;
+# OptechBrakeResumeMode is also one of OPTECH_HKG_ONLY_KEYS, which is why OptechFromHkg is looked up before this)
+OPTECH_SPST_VALUES = {"OptechBrakeResumeMode": "2"}
 
 
 def optech_from_hkg(params) -> bool:
@@ -77,7 +81,7 @@ def optech_hkg_like_defaults(params) -> None:
   from_hkg = optech_from_hkg(params)
   for key, hkg_value in OPTECH_HKG_LIKE_KEYS.items():
     if params.get(key) is None:
-      params.put(key, hkg_value if from_hkg else "0")
+      params.put(key, hkg_value if from_hkg else OPTECH_SPST_VALUES.get(key, "0"))
 
 
 def optech_navi_link_migrate(params) -> None:
@@ -156,6 +160,9 @@ def manager_init() -> None:
     ("dp_mapd_vision_turn_control", "0"),
     ("dp_hkg_min_steer_speed_bypass", "0"),
     ("OptechCruiseSetCurrent", "1"),
+    ("OptechGasResume", "0"),        # HKG > 악셀로 다시 켜기 (optech-hkg name and default, 2026-12-04)
+    ("OptechGasResumeSpeed", "30"),  # HKG > 악셀로 켜지는 속도 (km/h)
+    ("OptechGasResumeTarget", "0"),  # HKG > 악셀로 켜질 때 속도 (0 그때 속도, 1 브레이크 전 설정 속도)
     ("dp_lat_lane_priority_mode_speed_based", "0"),
     ("dp_long_use_krkeegen_tune", "0"),
     ("dp_toyota_zss", "0"),
