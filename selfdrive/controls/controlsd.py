@@ -227,6 +227,10 @@ class Controls:
     if self.ray_pedal and Params().get_bool(AUTO_ENGAGE_PARAM):
       self.enableAutoEngage = 1
     self.ray_gas_prev = False
+    # K5 JF 2016-2019 with openpilot long (2026-12-04 tester, SCC2 long mod): gas with speed control off, see update
+    from selfdrive.car.hyundai.values import CAR as HKG_CAR
+    self.k5jf_long = self.CP.carName == "hyundai" and self.CP.carFingerprint == HKG_CAR.KIA_K5_JF and \
+                     self.CP.openpilotLongitudinalControl
     # MDPS 저속개조 (2026-12-04, Niro HEV tester; OPKR's way, its canlogs: steering 3.5-40 km/h with the cruise main
     # only, SET never pressed). Stock SCC cars already engage steering only on the cruise main's rising edge
     # (interfaces.py pcmEnable) - but only at that instant: main pressed in P / during calibration, or any disengage
@@ -777,6 +781,12 @@ class Controls:
     CC.longActive = longActiveEnabled and not longOverrideFlag# and not CS.brakeHoldActive
     #CC.longOverride = longActiveEnabled and longOverrideFlag
     CC.longOverride = CC.longEnabled and longOverrideFlag
+    # optech 2026-12-04 (K5 JF 2016 tester, SCC2 long mod): with speed control off (steering only) the gas still made
+    # an 'override' and the car's ESC got SCC12 ACCMode 2: its ACC came on with every press of the gas (the drive
+    # record's car SCC on/off, 125 times with the gas) and the old ESC braked against the driver. Speed control off
+    # = nothing to override: the SCC messages stay as with the foot off the gas. AUTO HOLD keeps its own handling.
+    if self.k5jf_long and longActiveUser <= 0 and not CS.brakeHoldActive:
+      CC.longOverride = False
 
     if not CC.longEnabled:
       self.cruise_helper.longActiveUser = 0

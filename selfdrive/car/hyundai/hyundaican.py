@@ -177,6 +177,12 @@ def create_acc_commands_mix_scc(CP, packer, enabled, accel, upper_jerk, lower_je
   if enabled:
     scc12_accMode = 2 if long_override else 0 if brakePressed else 1 if longActive else 0 #Brake, Accel, LongActiveUser < 0
     scc14_accMode = 4 if long_override or not longEnabled else 4 if brakePressed else 1 if longActive else 0
+    # optech 2026-12-04 (K5 JF 2016 tester, SCC2 long mod): while the driver is on the gas SCC14 said 4 (= brake) and
+    # this car's ESC kept braking against the pedal (brake lights on with the gas, no gear change, RPM up; the car
+    # jumped forward once openpilot was cancelled). comma and carrot (carrot-wip create_acc_commands_scc) send 2
+    # (driver accelerating) here. This car only; AUTO HOLD below keeps 4.
+    if long_override and longEnabled and CP.carFingerprint == CAR.KIA_K5_JF:
+      scc14_accMode = 2
     if CS.out.brakeHoldActive: # autoHold가 작동한경우..
       scc12_accMode = 0
       scc14_accMode = 4
