@@ -205,6 +205,7 @@ def manager_init() -> None:
     ("OptechWebServer", "1"),  # 고급 > 웹 접속 (selfdrive/optech_web/server.py, port 7000)
     ("OptechShowGpsSpeed", "0"),  # 화면 > GPS 속도 (설정 속도 칸 아래, optech-hkg: 처음 값 꺼짐)
     ("OptechShowGapBox", "1"),  # 화면 > 차간 거리 표시 (기어 칸 위 단계, optech-hkg 2026-12-02: 처음 값 켜짐)
+    ("OptechLeadSource", "0"),  # 화면 > 앞차 인식 표시 (앞차 위 레이더 / 카메라, optech-hkg 2026-12-04: 처음 값 꺼짐)
     ("OpkrBattLess", "0"),  # 화면 > 배터리리스 사용 (optech-hkg 2026-11-28; OPKR same name: a value left from OPKR carries over)
     ("OptechGitPullOnBoot", "0"),  # 소프트웨어 > 켤 때마다 자동 업데이트 (launch_chffrplus.sh, optech_git.sh bootpull)
     ("PathOffset", "0"),

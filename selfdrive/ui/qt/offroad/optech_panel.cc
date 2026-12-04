@@ -1009,6 +1009,13 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     "켜 두면(초록색) 주행 화면 오른쪽 아래 기어 칸 위에 '차간 거리' 단계(막대 3칸)를 보여 줍니다. 오픈파일럿이 속도를 조절할 때 "
     "고른 주행 성향만큼 막대가 초록색으로 켜집니다. 차의 계기판이나 HUD에 차간 거리가 이미 나오면 꺼도 됩니다. "
     "끄면 기어만 보입니다. 처음 값: 켜짐");
+  // OptechLeadSource '앞차 인식 표시' (onroad.cc drawOptechHud, read while driving; optech-hkg 2026-12-04 17e082041,
+  // Niro EV tester: OPKR showed V / R). Every brand (radard's lead), so here and not on the HKG tab
+  toggle(disp, "OptechLeadSource", "앞차 인식 표시",
+    "켜 두면(초록색) 주행 화면의 앞차 표시(주황 삼각형) 위에('레이더 물체 표시'가 켜져 있거나 아주 먼 앞차는 오른쪽 옆에) 그 앞차를 무엇으로 찾았는지 크게 보여 줍니다.\n"
+    "레이더(초록): 레이더가 앞차를 잡고 있습니다. 차의 순정 크루즈를 쓰는 차는 차의 레이더가 앞차를 잡았다는 뜻입니다.\n"
+    "카메라(회색): 카메라(주행 모델)로만 보고 있고, 레이더는 아직 잡지 못했습니다.\n"
+    "레이더가 없는 차는 늘 카메라로 나옵니다. 처음 값: 꺼짐");
   // only the Hyundai carstate sends the pressures: shown only for Hyundai / Kia / Genesis (2026-12-04), kept on this tab
   hkg_items.append(toggle(disp, "ShowTpms", "타이어 공기압",
          "주행 화면 오른쪽 칸(차간 거리 위)에 네 바퀴의 타이어 공기압(psi)을 보여 줍니다. 위 줄이 앞바퀴(왼쪽·오른쪽), 아래 줄이 뒷바퀴입니다. "
