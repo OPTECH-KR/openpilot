@@ -137,17 +137,29 @@ SoftwarePanel::SoftwarePanel(QWidget* parent) : ListWidget(parent) {
   };
 
   auto branchBtn = new ButtonControl("브랜치 바꾸기", "선택",
-    "OPTECH 브랜치끼리 바꾸거나 (hkg: 현대·기아 전용 ↔ spst: 다른 차종 + 일반 CAN 현대·기아), 다른 저장소의 브랜치를 "
-    "받아 씁니다. 바꾸면 받은 뒤 자동으로 다시 켜지고, 처음 켤 때 몇 분 빌드합니다. 설정값은 그대로 남습니다. "
+    "OPTECH 브랜치끼리 바꾸거나 (hkg: 현대·기아 전용 ↔ spst: 다른 차종 + 일반 CAN 현대·기아, 각각 정식판과 개발판), "
+    "다른 저장소의 브랜치를 받아 씁니다. 개발판은 정식판에 나가기 전에 시험하는 버전입니다. "
+    "바꾸면 받은 뒤 자동으로 다시 켜지고, 처음 켤 때 몇 분 빌드합니다. 설정값은 그대로 남습니다. "
     "원래대로 돌아가려면 아래 '이전 버전으로 되돌리기'를 누르세요.");
   connect(branchBtn, &ButtonControl::clicked, [=]() {
     if (!parked_or_off()) return;
     const QString cur = QString::fromStdString(params.get("GitBranch"));
-    const QString other = cur.startsWith("optech-spst") ? "optech-hkg" : "optech-spst";
+    // OPTECH's own branches (user 2026-12-04: the dev branches too), each shown with its Korean name; the one in use
+    // is left out. Same list as the web page (optech_web/server.py OPTECH_BRANCHES).
+    const QStringList optech_names = {"optech-hkg", "optech-hkg-dev", "optech-spst", "optech-spst-dev"};
+    const QStringList optech_labels = {"hkg 정식판", "hkg 개발판", "spst 정식판", "spst 개발판"};
+    QStringList items, item_branch;
+    for (int i = 0; i < optech_names.size(); i++) {
+      if (optech_names[i] == cur) continue;
+      items << optech_names[i] + " (" + optech_labels[i] + ")";
+      item_branch << optech_names[i];
+    }
     const QString etc = "기타 (주소 직접 입력)";
-    const QString sel = MultiOptionDialog::getSelection("브랜치 바꾸기", {other, etc}, "", this);
+    items << etc;
+    const QString sel = MultiOptionDialog::getSelection("브랜치 바꾸기", items, "", this);
     if (sel.isEmpty()) return;
-    QString url = "https://github.com/OPTECH-KR/openpilot.git", br = other;
+    const int pick = items.indexOf(sel);
+    QString url = "https://github.com/OPTECH-KR/openpilot.git", br = (pick >= 0 && pick < item_branch.size()) ? item_branch[pick] : QString();
     if (sel == etc) {
       const QString id = InputDialog::getText("1/3 GitHub 아이디를 입력하세요", this,
                                               "github.com/[아이디]/[저장소].git -b [브랜치]", false, 1, "OPTECH-KR");
