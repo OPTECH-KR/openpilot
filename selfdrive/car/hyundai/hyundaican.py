@@ -132,15 +132,18 @@ def create_lfahda_mfc_8byte(lat_active):
   return [1157, 0, bytes([2, 0, 0x10 if lat_active else 0, 2 if lat_active else 0, 0, 0, 0, 0]), 0]
 
 
-def create_lfahda_mfc(packer, CC, blinking_signal):
+def create_lfahda_mfc(packer, CC, blinking_signal, blink_mode=0):
   # slowing for a speed camera (activeHda 2): the 'off' half of the 1 Hz blink also clears HDA_Active, the value that
   # shows 'AUTO' on the HUD (OPKR: "HDA_Active 1 AUTO(icon), 0 HDA(icon)") - with only HDA_Icon_State blinking, the
   # Santa Fe TM tester's HUD kept 'AUTO' lit (2026-11-30). Outside camera slow-downs nothing changes.
-  blink_off = CC.activeHda > 1 and blinking_signal
+  # blink_mode = OptechHudBlink '카메라 구간 HUD 깜박임' (2026-12-03, K7 HEV tester: 'AUTO' and the two lane lines both
+  # blinking looked busy): 0 both (as since 11-30), 1 only 'AUTO' (HDA_Active), the HDA lane icon stays green, 2 none
+  blink_off = CC.activeHda > 1 and blinking_signal and blink_mode != 2
+  icon_off = blink_off and blink_mode == 0
   values = {
     "LFA_Icon_State": 3 if CC.latOverride else 2 if CC.latActive else 1 if CC.latEnabled else 0,
     "HDA_Active": 0 if blink_off else 1 if CC.activeHda > 0 else 0,
-    "HDA_Icon_State": 0 if blink_off else 2 if CC.activeHda > 0 else 0,
+    "HDA_Icon_State": 0 if icon_off else 2 if CC.activeHda > 0 else 0,
     "HDA_VSetReq": 1 if CC.activeHda > 0 else 0, #enabled,
     "HDA_USM" : 2,
     "HDA_Icon_Wheel" : 1 if CC.latActive else 0,

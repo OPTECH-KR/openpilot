@@ -167,6 +167,8 @@ class CruiseHelper:
     self.optechBrakeResumeMode = self.read_brake_resume_mode()
     # optech '악셀로 다시 켜기' (주행 > 브레이크): speed control paused by the brake comes back while on the gas
     self.optechGasResume = Params().get_bool("OptechGasResume")
+    # '악셀로 켜지는 속도' (km/h) / '악셀로 켜질 때 속도' (0 the current speed, 1 the set speed from before braking)
+    self.optechGasResumeSpeed, self.optechGasResumeTarget = self.read_gas_resume()
     self.optechGreenAlert = Params().get_bool("OptechGreenAlert")
     self.brake_paused = False  # speed control paused by the brake (resumes when the brake is off, see below)
     self.autoSyncCruiseSpeedMax = int(Params().get("AutoSyncCruiseSpeedMax"))
@@ -223,6 +225,7 @@ class CruiseHelper:
         self.brakeResumeSpeedMode = int(Params().get("BrakeResumeSpeedMode", encoding="utf8") or 1)
         self.optechBrakeResumeMode = self.read_brake_resume_mode()
         self.optechGasResume = Params().get_bool("OptechGasResume")
+        self.optechGasResumeSpeed, self.optechGasResumeTarget = self.read_gas_resume()
         self.optechGreenAlert = Params().get_bool("OptechGreenAlert")
       elif self.update_params_count == 5:
         self.autoSyncCruiseSpeedMax = int(Params().get("AutoSyncCruiseSpeedMax"))
@@ -715,6 +718,20 @@ class CruiseHelper:
       v = 1
     return v if v in (0, 1, 2) else 1
 
+  @staticmethod
+  def read_gas_resume():
+    """'악셀로 켜지는 속도' OptechGasResumeSpeed (km/h, 30 - 100, 30 as before 2026-12-03) and '악셀로 켜질 때 속도'
+    OptechGasResumeTarget (0 the current speed as before, 1 the set speed from before braking)"""
+    try:
+      speed = int(Params().get("OptechGasResumeSpeed", encoding="utf8") or 30)
+    except (TypeError, ValueError):
+      speed = 30
+    try:
+      target = int(Params().get("OptechGasResumeTarget", encoding="utf8") or 0)
+    except (TypeError, ValueError):
+      target = 0
+    return min(max(speed, 30), 100), (target if target in (0, 1) else 0)
+
   def brake_resume_speed(self):
     """Set speed for a brake-release resume while moving (see BrakeResumeSpeedMode)."""
     if self.brakeResumeSpeedMode == 1 and self.v_cruise_before_brake > 0:
@@ -1028,14 +1045,19 @@ class CruiseHelper:
                                                            car_scc_rising)
 
       # optech '악셀로 다시 켜기' (driver feedback: brake, then straight onto the gas left the SCC off): speed control
-      # paused by the brake comes back while the driver is on the gas - held 0.5 s, 30 km/h or more, wheel near straight,
-      # not at a red light - at the current speed. While the gas stays down, '가속페달 속도 맞춤 상한' (check_gas_cruise_on)
-      # then raises the set speed with the car. A cancel press clears brake_paused: no gas resume after the driver's own off
+      # paused by the brake comes back while the driver is on the gas - held 0.5 s, '악셀로 켜지는 속도' (30 km/h unless
+      # changed) or more, wheel near straight, not at a red light - at the current speed, or with '악셀로 켜질 때 속도'
+      # = 1 at the set speed from before braking (2026-12-03 Niro EV tester, as he had changed OPKR). While the gas stays
+      # down, '가속페달 속도 맞춤 상한' (check_gas_cruise_on) then raises the set speed with the car. A cancel press clears
+      # brake_paused: no gas resume after the driver's own off
       if self.optechGasResume and self.brake_paused and longActiveUser <= 0 and CS.gasPressed \
-         and not brakePressed and self.gasPressedCount * DT_CTRL >= 0.5 and self.v_ego_kph >= 30 \
+         and not brakePressed and self.gasPressedCount * DT_CTRL >= 0.5 and self.v_ego_kph >= self.optechGasResumeSpeed \
          and abs(CS.steeringAngleDeg) < 20 and (self.trafficState % 10) != 1:
         longActiveUser = 3
-        v_cruise_kph = self.v_ego_kph_set
+        if self.optechGasResumeTarget == 1 and self.v_cruise_before_brake > 0:
+          v_cruise_kph = self.v_cruise_before_brake
+        else:
+          v_cruise_kph = self.v_ego_kph_set
 
       # C2 port: speed control paused by the brake comes back, at the set speed from before
       # braking, as soon as the brake is off: right away when moving (>= 10 km/h) or behind a lead within 10 m; from a
