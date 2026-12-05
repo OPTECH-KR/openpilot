@@ -306,6 +306,8 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"OpkrBattLess", PERSISTENT},  // 화면 > 배터리리스 사용 (optech-hkg 2026-11-28, OPKR same name): no battery boxes
     {"OptechGitPullOnBoot", PERSISTENT},  // 소프트웨어 > 켤 때마다 자동 업데이트 (launch_chffrplus.sh, optech_git.sh bootpull)
     {"PathOffset", PERSISTENT},
+    {"OptechLaneCentering", PERSISTENT},  // 조향 > 차선 가운데 맞추기 (StarPilot lane centering, 2026-12-05)
+    {"OptechLaneCenteringStrength", PERSISTENT},  // 조향 > 차선 가운데 맞추기 세기 (0.1 단위, 15 = 1.5)
     {"NNFF", PERSISTENT},
     {"NNFFLite", PERSISTENT},
     {"JerkStartLimit", PERSISTENT},

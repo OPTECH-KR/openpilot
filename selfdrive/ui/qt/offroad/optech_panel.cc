@@ -939,6 +939,19 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
         "모든 속도: 차선이 보이면 항상 차선을 따릅니다. 숫자: 그 속도보다 빠를 때만 차선을 따릅니다.",
         0, 120, 5, [](int v) { return v == 0 ? QString("모든 속도") : QString("%1 km/h").arg(v); });
   lane_priority_speed->setProperty("optechShowIf", "dp_lat_lane_priority_mode=1");  // optech web: as updateToggles
+  // optech 2026-12-05: StarPilot lane centering (selfdrive/controls/lib/lane_center, plannerd reads both every few s)
+  ParamControl *lane_center = toggle(steer, "OptechLaneCentering", "차선 가운데 맞추기",
+         "차선 없는 모드로 달릴 때 차가 차로 안에서 한쪽으로 치우치면, 차선을 보고 아주 조금씩 가운데로 옮깁니다(StarPilot 기능). "
+         "양쪽 차선이 또렷하면 두 차선의 가운데로, 한쪽 차선만 보이면 그 차선과 일정한 거리를 두고 달립니다. "
+         "시속 18km 이상에서만 움직이고, 방향지시등을 켜거나 차선을 바꾸거나 운전자가 핸들을 돌리는 동안에는 쉽니다. "
+         "'차선 우선 모드'가 차선을 따라가는 동안에도 쉽니다. '경로 좌우 보정'은 30cm까지 함께 지킵니다. "
+         "주행 중에도 몇 초 안에 적용됩니다.");
+  QObject::connect(lane_center, &ToggleControl::toggleFlipped, [=]() { updateToggles(); });
+  lane_center_strength = value(steer, "OptechLaneCenteringStrength", "차선 가운데 맞추기 세기",
+        "가운데로 옮기는 힘입니다. 1.5가 StarPilot 기본값입니다. 차가 좌우로 자주 움직이면 낮추고, 잘 안 옮겨지면 올리세요. "
+        "주행 중에도 몇 초 안에 적용됩니다.",
+        5, 30, 1, [](int v) { return QString::number(v / 10.0, 'f', 1) + (v == 15 ? " (기본)" : ""); });
+  lane_center_strength->setProperty("optechShowIf", "OptechLaneCentering=1");  // optech web: as updateToggles
   steer->addItem(optech_section("커브"));
   toggle(steer, "dp_mapd_vision_turn_control", "커브 자동 감속",
          "카메라로 앞 도로의 굽은 정도를 보고 커브에 맞는 속도로 미리 줄입니다. 오픈파일럿이 가감속을 맡는 차량만 해당됩니다 "
@@ -1397,6 +1410,7 @@ void OptechPanel::updateTabStyles() {
 
 void OptechPanel::updateToggles() {
   if (lane_priority_speed) lane_priority_speed->setVisible(params.getBool("dp_lat_lane_priority_mode"));
+  if (lane_center_strength) lane_center_strength->setVisible(params.getBool("OptechLaneCentering"));
   const bool torque_custom = QString::fromStdString(params.get("LateralTorqueCustom")).toInt() > 0;
   for (auto w : torque_values) w->setVisible(torque_custom);
 

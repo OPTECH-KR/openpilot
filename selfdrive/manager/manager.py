@@ -211,6 +211,8 @@ def manager_init() -> None:
     ("OpkrBattLess", "0"),  # 화면 > 배터리리스 사용 (optech-hkg 2026-11-28; OPKR same name: a value left from OPKR carries over)
     ("OptechGitPullOnBoot", "0"),  # 소프트웨어 > 켤 때마다 자동 업데이트 (launch_chffrplus.sh, optech_git.sh bootpull)
     ("PathOffset", "0"),
+    ("OptechLaneCentering", "0"),  # 조향 > 차선 가운데 맞추기 (StarPilot lane centering, 2026-12-05: 처음 값 꺼짐)
+    ("OptechLaneCenteringStrength", "15"),  # 조향 > 차선 가운데 맞추기 세기 (0.1 단위, StarPilot 기본 1.5)
     ("NNFF", "0"),
     ("NNFFLite", "0"),
     ("JerkStartLimit", "10"),

@@ -74,6 +74,7 @@ private:
   QList<ListWidget *> tab_lists;
   QList<OptechValueControl *> values;
   OptechValueControl *lane_priority_speed = nullptr;
+  OptechValueControl *lane_center_strength = nullptr;  // 차선 가운데 맞추기 세기 (only while the toggle is on)
   QList<QWidget *> toyota_items, vag_items, bolt_items, hkg_items;
   QList<QWidget *> non_hkg_items;  // shown unless the car is a Hyundai / Kia / Genesis (e.g. dp_alka '사용 방식')
   QList<QWidget *> ray_items, porter_items;  // cars without SCC with their own settings (optech-hkg)
