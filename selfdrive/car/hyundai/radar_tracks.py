@@ -8,7 +8,10 @@ a radar that does not answer, is left alone. Switched off again, the factory val
 Runs from CarInterface.init: the panda is still in its diagnostic mode then (relay open), so the radar answers on
 either bus."""
 from openpilot.common.params import Params
-from openpilot.common.swaglog import cloudlog
+# optech 2026-12-05: spst (0.9.5) keeps swaglog in system/, not common/ (that was optech-hkg's path). The wrong path made
+# CarInterface.init raise ModuleNotFoundError, so controlsd crashed 3 s after start on every HKG CAN car with SCC
+# ('제어 프로그램 응답 없음', user's K5 2021 12-05), whatever '레이더 트랙 사용' was set to
+from openpilot.system.swaglog import cloudlog
 from openpilot.selfdrive.car.isotp_parallel_query import IsoTpParallelQuery
 from openpilot.selfdrive.car.hyundai.values import HyundaiFlags, RADAR_TRACKS_PARAM, RADAR_TRACKS_SET_PARAM, \
                                                    RADAR_TRACKS_RESULT_PARAM, is_camera_scc
