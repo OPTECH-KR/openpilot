@@ -31,6 +31,15 @@
 //    and WHL_SPD11 on it (EMS no longer needed) and no MDPS12 / MDPS11 - the same MDPS on the car's own bus would show
 //    up there within 10 ms.
 //    Anything else on the line or MDPS12 on bus 0 -> the old rule only (and MDPS12 on bus 0 -> never, as before).
+// 2026-12-05 (희동이 canlog on hkg-dev 4acb03a04, start 2): still the FCA lamp. The canlog's first batch is the panda's
+// RX backlog from its first ~0.7 s after power-on: ESC sent VSM11 (356, its handshake to the MDPS, 100 Hz) 5 times
+// before our join (7 MDPS12 frames, about 50 ms), none reached the MDPS, and ESC never sent VSM11 again (MDPS12
+// FailStat 1, SCC12 AEB_Failinfo 3 for the whole drive). OPKR's canlogs: joined after 0-1 VSM11 frames, VSM11 100/s
+// after that, no lamp. So the fast join now needs only:
+//  - MDPS12 seen on the line, 2 MDPS frames there over at least 8 ms, nothing else on the line (a line that is the
+//    car's C-CAN shows other ids within 1 ms, and its MDPS12 on bus 0 at the same moment);
+//  - bus 0 live (10 frames since the first MDPS frame) with CLU11 on it and no MDPS12 / MDPS11.
+//    About 10 ms after the first MDPS12, before ESC's first VSM11 in that log.
 // The panda reports when it joined in pandaState.gmlanSendErrs (no GMLAN on a comma two; mdps_probe_report below).
 // Defined after the safety globals (current_safety_mode, Hyundai flags); declared in safety_defaults.h.
 
@@ -57,6 +66,7 @@ bool mdps_probe_obd_897 = false;
 bool mdps_probe_obd_688 = false;
 uint8_t mdps_probe_hits_fast = 0U;   // MDPS12 / MDPS11 there since the first one
 uint16_t mdps_probe_bus0_cnt = 0U;   // bus 0 frames since then
+uint32_t mdps_probe_fast_ts = 0U;    // when that first one came (2026-12-05: the join waits 8 ms from it, not 10 frames)
 // for openpilot's log (mdps_probe_report): ms after the panda's power-on
 uint32_t mdps_probe_first_ms = 0U;   // first MDPS12 / MDPS11 on bus 1 (0 = none yet)
 uint32_t mdps_probe_join_ms = 0U;    // the panda joined it (0 = not by the panda)
@@ -220,11 +230,17 @@ void mdps_probe_rx(const CANPacket_t *to_push) {
       bool bus0_live = (mdps_probe_bus0_ts != 0U) && (get_ts_elapsed(now, mdps_probe_bus0_ts) < 20000U);
       if (learn && mdps_msg && bus0_live && !mdps_probe_obd && !mdps_probe_obd_carbus && !mdps_probe_obd_other &&
           !mdps_probe_car) {
+        if (mdps_probe_hits_fast == 0U) {
+          mdps_probe_fast_ts = now;
+        }
         if (mdps_probe_hits_fast < 255U) {
           mdps_probe_hits_fast += 1U;
         }
-        if ((mdps_probe_hits_fast >= 10U) && (mdps_probe_bus0_cnt >= 50U) && mdps_probe_clu11 && mdps_probe_whl &&
-            mdps_probe_obd_593 && mdps_probe_obd_897 && mdps_probe_obd_688) {
+        // 2026-12-05: about 10 ms after the first MDPS12 (was 10 frames + 50 bus-0 frames + WHL_SPD11, MDPS11 and SAS11
+        // all seen = about 50 ms: ESC's VSM11 handshake to the MDPS was lost by then). CLU11 (4 bytes) on bus 0 stays the
+        // sign of a Hyundai / Kia bus; in that log it was the first frame the panda got.
+        if ((mdps_probe_hits_fast >= 2U) && (get_ts_elapsed(now, mdps_probe_fast_ts) >= 8000U) &&
+            (mdps_probe_bus0_cnt >= 10U) && mdps_probe_clu11 && mdps_probe_obd_593) {
           mdps_probe_obd = true;
           mdps_probe_bus1 = false;
           mdps_probe_joined(1U, now);
