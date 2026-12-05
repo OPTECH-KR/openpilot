@@ -13,9 +13,11 @@ from openpilot.common.params import Params
 
 
 def optech_path_offset(params):
-  """optech 조향 탭 '경로 좌우 보정' (PathOffset, cm; optech-hkg): + moves the path to the right, - to the left"""
+  """optech 조향 탭 '경로 좌우 보정' (PathOffset, cm; optech-hkg): + moves the path to the right, - to the left.
+  optech 2026-12-05: was -PathOffset, so '+' moved the path LEFT (opposite to the menu text and to optech-hkg).
+  modelV2 y is + to the RIGHT (see lateral_planner.optech_path_offset)."""
   try:
-    return -float(int(params.get("PathOffset", encoding="utf8") or 0)) * 0.01
+    return float(int(params.get("PathOffset", encoding="utf8") or 0)) * 0.01
   except (TypeError, ValueError):
     return 0.
 from openpilot.common.conversions import Conversions as CV
