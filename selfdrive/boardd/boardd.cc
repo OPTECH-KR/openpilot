@@ -776,7 +776,10 @@ void boardd_main_thread(std::vector<std::string> serials) {
     threads.emplace_back(panda_state_thread, pandas, getenv("STARTED") != nullptr);
     threads.emplace_back(peripheral_control_thread, pandas[0], getenv("NO_FAN_CONTROL") != nullptr);
     #ifdef QCOM
-    threads.emplace_back(pigeon_thread, pandas[0]);
+    // optech 2026-12-05 (optech-hkg): EON / C2 use the phone built-in GPS (system/sensord/gpsd.cc); no spst drive record
+    // ever had a fix from the panda uBlox. The uBlox is never started (stays powered down) and ubloxd does not run
+    // (process_config.py). The phone always has a GPS, so dp_no_gps_ctrl (was: the panda has none) is 0 now.
+    Params().putBool("dp_no_gps_ctrl", false);
     #endif
 
     threads.emplace_back(can_send_thread, pandas, getenv("FAKESEND") != nullptr);

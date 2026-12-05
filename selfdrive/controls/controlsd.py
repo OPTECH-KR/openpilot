@@ -574,7 +574,9 @@ class Controls:
 
     # TODO: fix simulator
     if not SIMULATION or REPLAY:
-      if not NOSENSOR and not self.dp_no_gps_ctrl:
+      # optech 2026-12-05: EON / C2 now get the phone GPS (system/sensord/gpsd.cc, dp_no_gps_ctrl 0). Like optech-hkg,
+      # no 'Poor GPS reception' alert there (long tunnels); before, the GPS was never ok so it never showed either.
+      if not NOSENSOR and not self.dp_no_gps_ctrl and TICI:
         # rick - assuming gps never ok before and it's ok once, meaning the gps is functioning
         if not self.dp_gps_ok_once and self.sm['liveLocationKalman'].gpsOK:
           self.dp_gps_ok_once = True

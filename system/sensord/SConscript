@@ -2,6 +2,8 @@ Import('env', 'arch', 'common', 'cereal', 'messaging')
 
 if arch == "earch64":
   env.Program('_sensord', 'sensors_qcom.cc', LIBS=['hardware', common, cereal, messaging, 'capnp', 'zmq', 'kj'])
+  # optech 2026-12-05 (optech-hkg): phone built-in GPS, see gpsd.cc
+  env.Program('_gpsd', 'gpsd.cc', LIBS=['hardware', common, cereal, messaging, 'capnp', 'zmq', 'kj'])
 else:
   sensors = [
     'sensors/i2c_sensor.cc',

@@ -48,6 +48,11 @@ def ublox(started, params, CP: car.CarParams) -> bool:
   use_ublox = ublox_available()
   if use_ublox != params.get_bool("UbloxAvailable"):
     params.put_bool("UbloxAvailable", use_ublox)
+  # optech 2026-12-05 (optech-hkg): EON / C2 use the phone built-in GPS (gpsd below), which publishes the same
+  # gpsLocationExternal / ubloxGnss; the panda uBlox stays off (boardd pigeon_thread). UbloxAvailable stays set above,
+  # so locationd keeps reading gpsLocationExternal.
+  if EON:
+    return False
   # optech 고급 > 'GPS 확인' runs it with the car off too
   return (started or params.get_bool("GpsCheck")) and use_ublox
 
@@ -88,6 +93,9 @@ procs = [
   PythonProcess("pandad", "selfdrive.boardd.pandad", offroad=True),
   PythonProcess("paramsd", "selfdrive.locationd.paramsd"),
   NativeProcess("ubloxd", "system/ubloxd", ["./ubloxd"], enabled=not PC, onroad=False, callback=ublox),
+  # optech 2026-12-05 (optech-hkg): phone built-in GPS on EON / C2; always running, it starts the GPS engine itself only
+  # onroad or with GpsCheck (system/sensord/gpsd.cc)
+  NativeProcess("gpsd", "system/sensord", ["./gpsd"], enabled=EON, offroad=True),
   # PythonProcess("pigeond", "system.sensord.pigeond", enabled=TICI, onroad=False, callback=ublox),
   PythonProcess("plannerd", "selfdrive.controls.plannerd"),
   PythonProcess("radard", "selfdrive.controls.radard"),
