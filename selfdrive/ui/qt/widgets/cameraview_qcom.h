@@ -8,6 +8,10 @@
 #include <QOpenGLWidget>
 #include <QThread>
 
+#include <map>
+
+// optech: draws camerad's RGB stream straight from its buffers (EGL image, no copy), like optech-hkg
+#include "common/visionimg.h"
 #include "cereal/visionipc/visionipc_client.h"
 #include "selfdrive/camerad/cameras/camera_common.h"
 #include "selfdrive/ui/ui.h"
@@ -51,6 +55,12 @@ protected:
   mat4 frame_mat;
   std::unique_ptr<QOpenGLShaderProgram> program;
   QColor bg = QColor("#000000");
+
+  // optech 2026-12-05: the YUV path uploaded Y, U and V (~1.5 MB) with glTexSubImage2D on the UI thread every frame.
+  // camerad sends an RGB twin of each camera stream; one EGL image per RGB buffer = no copy (optech-hkg way)
+  bool rgb_direct = false;
+  std::map<int, std::unique_ptr<EGLImageTexture>> rgb_textures;
+  std::unique_ptr<QOpenGLShaderProgram> rgb_program;
 
   std::string stream_name;
   int stream_width = 0;

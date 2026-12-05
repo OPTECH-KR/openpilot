@@ -1,6 +1,6 @@
 import os
 import json
-Import('qt_env', 'arch', 'common', 'messaging', 'visionipc',
+Import('qt_env', 'arch', 'common', 'gpucommon', 'messaging', 'visionipc',
        'cereal', 'transformations')
 
 base_libs = [common, messaging, cereal, visionipc, transformations, 'zmq',
@@ -12,6 +12,8 @@ if arch == 'larch64':
 maps = arch in ['larch64', 'aarch64', 'x86_64']
 
 if arch == 'earch64':
+  # optech 2026-12-05: gpucommon = visionimg.cc (EGLImageTexture) for the no-copy camera view (cameraview_qcom.cc)
+  base_libs = (gpucommon if isinstance(gpucommon, list) else [gpucommon]) + base_libs
   base_libs += ['log', 'utils', 'gui', 'ui', 'CB', 'gsl', 'adreno_utils', 'cutils', 'uuid']
 
 if maps and arch != 'larch64':

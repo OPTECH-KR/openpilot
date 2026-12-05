@@ -7,8 +7,11 @@
 
 #include <QDebug>
 #include <QFontDatabase>
+#include <QHash>
+#include <QImage>
 #include <QMouseEvent>
 #include <QPainterPath>
+#include <QStaticText>
 #include <QTimer>
 
 #include "common/timing.h"
@@ -904,24 +907,89 @@ static QFont optech_font(int px) {
   return f;
 }
 
+// optech 2026-12-05 (user's K5: '화면이 엄청 버벅대는데'; the screen program took 47-62 % of a core, optech-hkg's NanoVG
+// HUD 18-26 %): every HUD text was drawn 9 times (8 outline copies + the colour) with drawText(QString), which lays the
+// text out again (font shaping) on every call, and its width was measured again too - 20 times a second. Now a text is
+// laid out ONCE per font into a QStaticText and kept with its width and the font's ascent / descent; the 9 copies only
+// place the ready glyphs. Same letters in the same places (top of a QStaticText = baseline - ascent).
+struct OptechText {
+  QStaticText st;
+  float w = 0, ascent = 0, descent = 0;
+};
+static const OptechText &optech_text(QPainter &p, const QString &text) {
+  static QHash<QString, OptechText> cache;
+  const QFont &f = p.font();
+  const QString key = f.key() + QLatin1Char('|') + text;
+  auto it = cache.constFind(key);
+  if (it == cache.constEnd()) {
+    if (cache.size() > 2000) cache.clear();  // speeds, distances, times keep changing: keep it bounded
+    OptechText t;
+    t.st.setText(text);
+    t.st.setTextFormat(Qt::PlainText);
+    t.st.setPerformanceHint(QStaticText::AggressiveCaching);
+    t.st.prepare(QTransform(), f);
+    const QFontMetrics fm(f);
+    t.w = fm.boundingRect(text).width();  // the same (integer) box width as before
+    t.descent = fm.descent();
+    t.ascent = QFontMetricsF(f).ascent();
+    it = cache.insert(key, t);
+  }
+  return *it;
+}
+
 static int optech_text_w(QPainter &p, const QString &text, int px) {
   p.setFont(optech_font(px));
-  return p.fontMetrics().boundingRect(text).width();
+  return (int)optech_text(p, text).w;
 }
 
 // the letters as optech-hkg's ui_draw_text draws them: a thin black outline all round (8 black copies 2 px out), then
 // the colour on top. (spst used a dark copy 2 px down-right, which made Hangul look doubled.) outline false: dark / red
 // text on a light tile (an outline smudged it there, optech-hkg 2026-11-26)
-static void optech_draw(QPainter &p, float left, float base, const QString &text, const QColor &color, bool outline) {
-  if (outline) {
-    p.setPen(QColor(0, 0, 0));
+// optech 2026-12-05 (user's K5 + other spst users: the road video stutters, ~10 frames a second in the car): the 9
+// copies of every outlined text were still ~1/3 of the screen program's work (test phone: 38 % of a core -> 25 % with
+// no outline). Now an outlined text is drawn ONCE into a picture (same 8 black copies + the colour, same font) and that
+// picture is put on the screen each frame: one quad instead of 9 runs of glyphs. Kept per font + colour + text.
+static const int OPTECH_OUTLINE_PAD = 4;  // room for the 2 px outline and anti-aliased edges
+static const QImage &optech_outlined(const QFont &f, const QString &text, const QColor &color, const OptechText &t) {
+  static QHash<QString, QImage> cache;
+  const QString key = f.key() + QLatin1Char('|') + QString::number(color.rgba(), 16) + QLatin1Char('|') + text;
+  auto it = cache.constFind(key);
+  if (it == cache.constEnd()) {
+    if (cache.size() > 400) cache.clear();  // speeds, distances, times keep changing: keep it bounded
+    const QSizeF sz = t.st.size();
+    const QFontMetricsF fm(f);
+    const qreal ink_w = std::max(sz.width(), fm.boundingRect(text).right() + 1.0);
+    QImage img((int)std::ceil(ink_w) + 2 * OPTECH_OUTLINE_PAD + 2, (int)std::ceil(sz.height()) + 2 * OPTECH_OUTLINE_PAD,
+               QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    QPainter ip(&img);
+    ip.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
+    ip.setFont(f);
+    ip.setPen(QColor(0, 0, 0));
     for (int i = 0; i < 8; i++) {
       const float a = i * (float)M_PI / 4.f;
-      p.drawText(QPointF(left + 2.f * std::cos(a), base + 2.f * std::sin(a)), text);
+      ip.drawStaticText(QPointF(OPTECH_OUTLINE_PAD + 2.f * std::cos(a), OPTECH_OUTLINE_PAD + 2.f * std::sin(a)), t.st);
     }
+    ip.setPen(color);
+    ip.drawStaticText(QPointF(OPTECH_OUTLINE_PAD, OPTECH_OUTLINE_PAD), t.st);
+    ip.end();
+    it = cache.insert(key, img);
+  }
+  return *it;
+}
+
+static void optech_draw(QPainter &p, float left, float base, const QString &text, const QColor &color, bool outline) {
+  const OptechText &t = optech_text(p, text);
+  const float top = base - t.ascent;
+  if (outline) {
+    const QImage &img = optech_outlined(p.font(), text, color, t);
+    // whole pixels: at a half-pixel place the GPU picked some picture columns twice and skipped others (striped 'km/h'
+    // on the test phone)
+    p.drawImage(QPoint(qRound(left) - OPTECH_OUTLINE_PAD, qRound(top) - OPTECH_OUTLINE_PAD), img);
+    return;
   }
   p.setPen(color);
-  p.drawText(QPointF(left, base), text);
+  p.drawStaticText(QPointF(left, top), t.st);
 }
 
 // text at (x, y): halign -1 left / 0 centre / 1 right; valign 0 = y is the bottom, 1 = y is the middle of the letters
@@ -929,10 +997,10 @@ static void optech_draw(QPainter &p, float left, float base, const QString &text
 static void optech_txt(QPainter &p, float x, float y, const QString &text, int px, const QColor &color,
                        int halign = 0, int valign = 0) {
   p.setFont(optech_font(px));
-  const QFontMetrics fm = p.fontMetrics();
-  const float w = fm.boundingRect(text).width();
+  const OptechText &t = optech_text(p, text);
+  const float w = t.w;
   const float left = halign < 0 ? x : (halign > 0 ? x - w : x - w / 2);
-  const float base = valign == 0 ? y - fm.descent() : y + 0.36f * px;
+  const float base = valign == 0 ? y - t.descent : y + 0.36f * px;
   optech_draw(p, left, base, text, color, true);
 }
 
@@ -1001,7 +1069,7 @@ static void optech_turn_arrow(QPainter &p, float x, float y, float S, int kind) 
 static void optech_txt_base(QPainter &p, float x, float base, const QString &text, int px, const QColor &color,
                             int halign = 0, bool shadow = true) {
   p.setFont(optech_font(px));
-  const float w = p.fontMetrics().boundingRect(text).width();
+  const float w = optech_text(p, text).w;
   const float left = halign < 0 ? x : (halign > 0 ? x - w : x - w / 2);
   optech_draw(p, left, base, text, color, shadow);
 }
@@ -2100,8 +2168,11 @@ void AnnotatedCameraWidget::paintGL() {
   double dt = cur_draw_t - prev_draw_t;
   double fps = fps_filter.update(1. / dt * 1000);
   optech_fps = fps;
-  if (fps < 15) {
+  // optech 2026-12-05: this logged on every slow frame (~10 lines a second in the user's car); once per 10 s is enough
+  static double last_slow_log_t = 0;
+  if (fps < 15 && cur_draw_t - last_slow_log_t > 10000) {
     LOGW("slow frame rate: %.2f fps", fps);
+    last_slow_log_t = cur_draw_t;
   }
   prev_draw_t = cur_draw_t;
 }

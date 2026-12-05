@@ -63,6 +63,26 @@ const char frame_fragment_shader[] =
   "}\n";
 #endif
 
+// optech 2026-12-05: camerad's RGB buffers (BGR bytes, swizzled per texture), drawn without a copy. The black lift is
+// optech-hkg's; the YUV path shows about the same (camerad's YUV is limited range, read here as full range)
+const char rgb_fragment_shader[] =
+  "#version 300 es\n"
+  "precision mediump float;\n"
+  "uniform sampler2D uTexture;\n"
+  "in vec2 vTexCoord;\n"
+  "out vec4 colorOut;\n"
+  "void main() {\n"
+  "  vec3 c = texture(uTexture, vTexCoord).rgb;\n"
+  "  const vec3 dz = vec3(0.0627, 0.0627, 0.0627);\n"
+  "  colorOut = vec4((vec3(1.0, 1.0, 1.0) - dz) * c + dz, 1.0);\n"
+  "}\n";
+
+// the RGB twin of the road camera stream (camerad on QCOM sends both every frame). Only the onroad road view: the
+// driver camera preview keeps the YUV path it was tested with
+VisionStreamType optech_rgb_stream(VisionStreamType t) {
+  return t == VISION_STREAM_ROAD ? VISION_STREAM_RGB_ROAD : t;
+}
+
 const mat4 device_transform = {{
   1.0,  0.0, 0.0, 0.0,
   0.0,  1.0, 0.0, 0.0,
@@ -121,6 +141,7 @@ CameraWidget::~CameraWidget() {
     glDeleteBuffers(1, &frame_vbo);
     glDeleteBuffers(1, &frame_ibo);
     glDeleteBuffers(2, textures);
+    rgb_textures.clear();
   }
   doneCurrent();
 }
@@ -170,6 +191,17 @@ void CameraWidget::initializeGL() {
   glUniform1i(program->uniformLocation("uTextureY"), 0);
   glUniform1i(program->uniformLocation("uTextureU"), 1);
   glUniform1i(program->uniformLocation("uTextureV"), 2);
+
+  // same vertex shader (fixed attribute locations), so frame_vao serves both programs
+  rgb_program = std::make_unique<QOpenGLShaderProgram>(context());
+  ret = rgb_program->addShaderFromSourceCode(QOpenGLShader::Vertex, frame_vertex_shader);
+  assert(ret);
+  ret = rgb_program->addShaderFromSourceCode(QOpenGLShader::Fragment, rgb_fragment_shader);
+  assert(ret);
+  rgb_program->link();
+  glUseProgram(rgb_program->programId());
+  glUniform1i(rgb_program->uniformLocation("uTexture"), 0);
+  glUseProgram(program->programId());
 }
 
 void CameraWidget::showEvent(QShowEvent *event) {
@@ -254,6 +286,25 @@ void CameraWidget::paintGL() {
 
   glViewport(0, 0, width(), height());
   glBindVertexArray(frame_vao);
+
+  if (rgb_direct) {
+    auto it = rgb_textures.find(frame->idx);
+    if (it == rgb_textures.end()) {
+      glBindVertexArray(0);
+      return;
+    }
+    glUseProgram(rgb_program->programId());
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, it->second->frame_tex);
+    glUniformMatrix4fv(rgb_program->uniformLocation("uTransform"), 1, GL_TRUE, frame_mat.v);
+    glEnableVertexAttribArray(0);
+    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_BYTE, (const void *)0);
+    glDisableVertexAttribArray(0);
+    glBindVertexArray(0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return;
+  }
+
   glUseProgram(program->programId());
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
@@ -283,6 +334,28 @@ void CameraWidget::vipcConnected(VisionIpcClient *vipc_client) {
   stream_width = vipc_client->buffers[0].width;
   stream_height = vipc_client->buffers[0].height;
 
+  rgb_textures.clear();
+  rgb_direct = vipc_client->num_buffers > 0 && vipc_client->buffers[0].rgb;
+  if (rgb_direct) {
+    for (int i = 0; i < vipc_client->num_buffers; i++) {
+      VisionBuf *b = &vipc_client->buffers[i];
+      auto tex = std::make_unique<EGLImageTexture>(b);
+      glBindTexture(GL_TEXTURE_2D, tex->frame_tex);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+      // camerad's RGB buffers hold BGR
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, GL_BLUE);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_G, GL_GREEN);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, GL_RED);
+      rgb_textures[b->idx] = std::move(tex);
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    assert(glGetError() == GL_NO_ERROR);
+    return;
+  }
+
   for (int i = 0; i < 3; ++i) {
     glBindTexture(GL_TEXTURE_2D, textures[i]);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -310,7 +383,8 @@ void CameraWidget::vipcThread() {
       clearFrames();
       qDebug().nospace() << "connecting to stream " << requested_stream_type << ", was connected to " << cur_stream;
       cur_stream = requested_stream_type;
-      vipc_client.reset(new VisionIpcClient(stream_name, cur_stream, false));
+      // the rest of the UI keeps the YUV stream type (active_stream_type); only the buffers come from its RGB twin
+      vipc_client.reset(new VisionIpcClient(stream_name, stream_name == "camerad" ? optech_rgb_stream(cur_stream) : cur_stream, false));
     }
     active_stream_type = cur_stream;
 
