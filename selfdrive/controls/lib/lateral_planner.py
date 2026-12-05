@@ -15,9 +15,12 @@ from openpilot.common.params import Params
 
 
 def optech_path_offset(params):
-  """optech 조향 탭 '경로 좌우 보정' (PathOffset, cm; optech-hkg): + moves the path to the right, - to the left"""
+  """optech 조향 탭 '경로 좌우 보정' (PathOffset, cm; optech-hkg): + moves the path to the right, - to the left.
+  optech 2026-12-05: was -PathOffset, so '+' moved the path LEFT (opposite to the menu text and to optech-hkg's
+  `path_xyz[:, 1] += PathOffset * 0.01`). modelV2 y is + to the RIGHT (drive records: laneLines[1] (left) ~ -1.3 m,
+  laneLines[2] (right) ~ +2.0 m; a path y > 0 gave a curvature to the right)."""
   try:
-    return -float(int(params.get("PathOffset", encoding="utf8") or 0)) * 0.01
+    return float(int(params.get("PathOffset", encoding="utf8") or 0)) * 0.01
   except (TypeError, ValueError):
     return 0.
 from openpilot.selfdrive.controls.lib.lane_planner import LanePlanner
