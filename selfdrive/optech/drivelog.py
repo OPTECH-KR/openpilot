@@ -475,16 +475,17 @@ def main():
   with open(path, "a", buffering=1, encoding="utf8") as out:
     out.write(HEADER + "\n")
     log = DriveLog(out)
-    # spst 2026-12-06: 고급 > 'GPS 종류' (OptechGpsSource 0 자동 / 1 판다 / 2 폰) and what boardd picked this boot
-    # (OptechGpsActive); 자동 switches to the phone GPS later if the panda uBlox never answers, so it is re-read every
-    # 5 s below. optech-hkg's GpsSource key does not exist here.
+    # spst 2026-12-06: 고급 > 'GPS 종류' (OptechGpsSource 0 자동 / 1 판다 / 2 폰), the GPS in use (OptechGpsActive,
+    # selfdrive/optech/optech_gps.py, which may switch during the drive: re-read every 5 s below) and the one that last
+    # had a fix (OptechGpsLearned). optech-hkg's GpsSource key does not exist here.
     gps_params = gps_active = None
     try:
       from openpilot.common.params import Params
       gps_params = Params()
       choice = {"1": "panda", "2": "phone"}.get(gps_params.get("OptechGpsSource", encoding="utf8") or "0", "auto")
+      learned = gps_params.get("OptechGpsLearned", encoding="utf8") or "none"
       gps_active = gps_params.get("OptechGpsActive", encoding="utf8") or "none yet"
-      log.event(f"gps source: {gps_active} (menu {choice})")
+      log.event(f"gps source: {gps_active} (menu {choice}, last fix with {learned})")
     except Exception:  # noqa: BLE001
       gps_params = None
     # the detail record of the same drive (blackbox.py, 10 rows a second), next to this file

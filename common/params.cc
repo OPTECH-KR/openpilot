@@ -308,8 +308,14 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"PathOffset", PERSISTENT},
     {"OptechLaneCentering", PERSISTENT},  // 조향 > 차선 가운데 맞추기 (StarPilot lane centering, 2026-12-05)
     {"OptechLaneCenteringStrength", PERSISTENT},  // 조향 > 차선 가운데 맞추기 세기 (0.1 단위, 15 = 1.5)
-    {"OptechGpsSource", PERSISTENT},  // 고급 > GPS 종류: 0 자동, 1 판다 GPS, 2 폰 내장 GPS (2026-12-06, boardd reads it at start)
-    {"OptechGpsActive", CLEAR_ON_MANAGER_START},  // the GPS boardd picked this boot: "panda" or "phone" (process_config.py)
+    {"OptechGpsSource", PERSISTENT},  // 고급 > GPS 종류: 0 자동, 1 판다 GPS, 2 폰 내장 GPS (2026-12-06, read at start)
+    // GPS 자동 (selfdrive/optech/optech_gps.py, 2026-12-06, same keys as optech-hkg): the GPS in use "panda" / "phone"
+    // (boardd, manager read it), the one that last had a fix (start with it next boot), the panda uBlox did not answer
+    // this boot (boardd), the panda has a uBlox "1" / "0" (boardd, spst only)
+    {"OptechGpsActive", CLEAR_ON_MANAGER_START},
+    {"OptechGpsLearned", PERSISTENT},
+    {"OptechGpsPandaDead", CLEAR_ON_MANAGER_START},
+    {"OptechGpsPandaHw", CLEAR_ON_MANAGER_START},
     {"NNFF", PERSISTENT},
     {"NNFFLite", PERSISTENT},
     {"JerkStartLimit", PERSISTENT},

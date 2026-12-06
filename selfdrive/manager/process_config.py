@@ -45,8 +45,8 @@ def ublox_available() -> bool:
   return os.path.exists('/dev/ttyHS0') and not os.path.exists('/persist/comma/use-quectel-gps')
 
 def optech_gps_active(params: Params) -> str:
-  # optech 2026-12-06 고급 > 'GPS 종류': the receiver boardd picked at start ("panda" uBlox or "phone" built-in GPS,
-  # selfdrive/boardd/boardd.cc); "" until boardd has seen the panda, then neither runs
+  # optech 2026-12-06 GPS 자동 / 고급 > 'GPS 종류': the receiver in use ("panda" uBlox or "phone" built-in GPS), written
+  # by selfdrive/optech/optech_gps.py (it may switch during a drive); "" until it decided (up to 15 s), then neither runs
   try:
     return params.get("OptechGpsActive", encoding="utf8") or ""
   except Exception:  # noqa: BLE001  (an old params build without the key)
@@ -109,6 +109,9 @@ procs = [
   # optech 2026-12-05 (optech-hkg): phone built-in GPS on EON / C2, 2026-12-06 only while it is the chosen GPS (phone_gps);
   # it starts the GPS engine itself only onroad or with GpsCheck (system/sensord/gpsd.cc)
   NativeProcess("gpsd", "system/sensord", ["./gpsd"], enabled=EON, onroad=False, callback=phone_gps),
+  # optech 2026-12-06 GPS 자동 (optech-hkg way + 'GPS 종류' menu): picks the phone GPS or the panda uBlox, whichever
+  # gets a fix, and writes OptechGpsActive (selfdrive/optech/optech_gps.py)
+  PythonProcess("optech_gps", "selfdrive.optech.optech_gps", enabled=EON, offroad=True),
   # PythonProcess("pigeond", "system.sensord.pigeond", enabled=TICI, onroad=False, callback=ublox),
   PythonProcess("plannerd", "selfdrive.controls.plannerd"),
   PythonProcess("radard", "selfdrive.controls.radard"),

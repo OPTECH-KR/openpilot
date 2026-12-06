@@ -1155,20 +1155,23 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     optech_web_choice(off_btn, "OptechOffShutdown", off_names, optech_int_values(off_secs), false, "offShutdown");
     adv->addItem(off_btn);
   }
-  // OptechGpsSource 'GPS 종류' (2026-12-06, selfdrive/boardd/boardd.cc reads it at start, process_config.py runs ubloxd
-  // or gpsd): 12-05 made spst use the phone GPS only (the user's C2 got nothing from the uno uBlox), then the Bolt EUV
-  // tester's device saw 0-2 satellites with it but 11-17 with its panda uBlox. 자동 = the panda's when it has one,
-  // the phone's when the panda has none or its uBlox never answers (boardd pigeon_thread phone_fallback).
+  // OptechGpsSource 'GPS 종류' (2026-12-06, read at start by selfdrive/optech/optech_gps.py, which writes the GPS in use
+  // to OptechGpsActive; process_config.py runs ubloxd or gpsd): 12-05 made spst use the phone GPS only (the user's C2
+  // got nothing from the uno uBlox), then the Bolt EUV tester's device saw 0-2 satellites with it but 11-17 with its
+  // panda uBlox. 자동 (user 12-06 "hkg 방식 + 메뉴 유지"): start with the one that last had a fix (first time: the
+  // panda's when it has one), switch after 2 minutes on the road without a fix, remember the one that gets a fix.
   {
     const QStringList gps_names = {"자동", "판다 GPS", "폰 내장 GPS"};
     const QString gps_desc =
       "기기에는 GPS가 두 개 있습니다. 판다(차와 연결하는 장치)의 GPS와 폰(기기) 안의 GPS입니다. 기기마다 잘 잡히는 쪽이 다릅니다.\n"
-      "[자동] 판다에 GPS가 있으면 판다 GPS를 씁니다. 판다에 GPS가 없거나, 있어도 응답하지 않으면 폰 내장 GPS를 씁니다. "
+      "[자동] 지난번에 위치를 잡은 GPS부터 씁니다. 처음에는 판다에 GPS가 있으면 판다 GPS, 없으면 폰 내장 GPS로 시작합니다. "
+      "주행 중 2분 동안 위치를 한 번도 못 잡으면 다른 쪽으로 바꿔 보고, 위치를 잡은 쪽을 기억해 다음에도 그것부터 씁니다. "
+      "한 번 위치를 잡은 GPS는 터널·주차장에서 잠깐 놓쳐도 바꾸지 않습니다. 판다 GPS가 응답하지 않으면 폰 내장 GPS를 씁니다. "
       "잘 모르면 그대로 두세요.\n"
       "[판다 GPS] 판다 GPS만 씁니다.\n"
       "[폰 내장 GPS] 폰 안의 GPS만 씁니다.\n"
-      "탁 트인 곳을 달리는데도 주행 화면 왼쪽 위 'GPS'가 계속 빨간색(안 잡힘)이면 다른 쪽을 골라 보세요. "
-      "제목 옆 '지금'은 이번에 켤 때 고른 GPS입니다. 바꾼 뒤 기기를 다시 켜야 적용됩니다. 처음 값: 자동";
+      "GPS가 안 잡히거나 GPS 프로그램이 멈춰도 오픈파일럿은 그대로 쓸 수 있습니다 (내장 카메라 DB 감속처럼 위치가 필요한 기능만 쉽니다). 자동인데도 탁 트인 곳을 달릴 때 주행 화면 왼쪽 위 'GPS'가 계속 빨간색(안 잡힘)이면 다른 쪽을 직접 골라 보세요. "
+      "제목 옆 '지금'은 지금 쓰고 있는 GPS입니다. 바꾼 뒤 기기를 다시 켜야 적용됩니다. 처음 값: 자동";
     ButtonControl *gps_btn = new ButtonControl("", "선택", gps_desc);
     auto gps_mode = [=]() { return std::clamp(QString::fromStdString(params.get("OptechGpsSource")).toInt(), 0, 2); };
     auto gps_refresh = [=]() {

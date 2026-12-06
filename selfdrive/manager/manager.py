@@ -213,7 +213,7 @@ def manager_init() -> None:
     ("PathOffset", "0"),
     ("OptechLaneCentering", "0"),  # 조향 > 차선 가운데 맞추기 (StarPilot lane centering, 2026-12-05: 처음 값 꺼짐)
     ("OptechLaneCenteringStrength", "15"),  # 조향 > 차선 가운데 맞추기 세기 (0.1 단위, StarPilot 기본 1.5)
-    ("OptechGpsSource", "0"),  # 고급 > GPS 종류: 0 자동 (판다에 GPS가 있으면 판다, 없거나 응답 없으면 폰), 1 판다, 2 폰 (2026-12-06)
+    ("OptechGpsSource", "0"),  # 고급 > GPS 종류: 0 자동 (위치를 잡는 쪽을 알아서, selfdrive/optech/optech_gps.py), 1 판다, 2 폰 (2026-12-06)
     ("NNFF", "0"),
     ("NNFFLite", "0"),
     ("JerkStartLimit", "10"),

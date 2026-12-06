@@ -711,20 +711,25 @@ static void optech_gps_diag(const std::string &text) {
   fclose(f);
 }
 
-// phone_fallback (optech 2026-12-06, 'GPS 종류' 자동): the panda says it has a uBlox, but if it never answers (LePro3
-// .10's black panda on the desk: "No response from ublox" 10 times), switch to the phone built-in GPS for this boot:
-// OptechGpsActive "phone" makes the manager stop ubloxd and start gpsd (process_config.py).
-void pigeon_thread(Panda *panda, bool phone_fallback) {
-  Params().putBool("dp_no_gps_ctrl", !panda->has_gps);
+// optech 2026-12-06 GPS 자동 (optech-hkg 6bad99cdb way, spst 'GPS 종류' menu kept): selfdrive/optech/optech_gps.py
+// writes OptechGpsActive, read here about once a second; the uBlox runs only while it is "panda", else the phone GPS
+// (gpsd) is used and the uBlox stays off. 자동 (OptechGpsSource not "1"): if the uBlox never answers (init fails 10
+// times, ~17 s; LePro3 .10's black panda on the desk: "No response from ublox"), it is not tried again this boot
+// (OptechGpsPandaDead) and OptechGpsActive goes back to "phone" (the manager then stops ubloxd and starts gpsd,
+// process_config.py). 판다 GPS picked in the menu: keeps the uBlox as before. Nothing here changes CAN or panda safety.
+void pigeon_thread(Panda *panda) {
   if (!panda->has_gps) return;
   util::set_thread_name("boardd_pigeon");
 
   PubMaster pm({"ubloxRaw"});
   // optech 고급 > 'GPS 확인' (optech-hkg): while GpsCheck is set the uBlox stays on with the car off too
   Params gps_params;
+  const bool phone_fallback = gps_params.get("OptechGpsSource") != "1";
+  bool panda_dead = gps_params.get("OptechGpsPandaDead") == "1";  // kept over a boardd restart (cleared on manager start)
   bool gps_last = false;
   bool gps_check = false;
-  int gps_check_counter = 0;
+  bool gps_panda = false;  // OptechGpsActive says "panda"
+  int gps_check_counter = 99;  // read the params on the first turn
 
   std::unique_ptr<Pigeon> pigeon(Hardware::TICI() ? Pigeon::connect("/dev/ttyHS0") : Pigeon::connect(panda));
 
@@ -733,8 +738,9 @@ void pigeon_thread(Panda *panda, bool phone_fallback) {
     if (++gps_check_counter >= 100) {  // ~1 s
       gps_check_counter = 0;
       gps_check = gps_params.getBool("GpsCheck");
+      gps_panda = !panda_dead && gps_params.get("OptechGpsActive") == "panda";
     }
-    const bool gps_wanted = ignition || gps_check;
+    bool gps_wanted = gps_panda && (ignition || gps_check);
     std::string recv = pigeon->receive();
 
     // Check based on null bytes
@@ -751,13 +757,16 @@ void pigeon_thread(Panda *panda, bool phone_fallback) {
     if((gps_wanted && !gps_last) || need_reset) {
       pigeon_active = true;
       if (!pigeon->init() && phone_fallback && !do_exit) {
+        // from now on as with the phone GPS: uBlox powered down, not tried again this boot
         LOGE("panda GPS never answered, using the phone GPS (GPS 종류 자동)");
         pigeon->set_power(false);
         pigeon_active = false;
-        gps_params.putBool("dp_no_gps_ctrl", false);
+        panda_dead = true;
+        gps_panda = false;
+        gps_wanted = false;  // gps_last below: no power-off edge again
+        gps_params.put("OptechGpsPandaDead", "1");
         gps_params.put("OptechGpsActive", "phone");
-        optech_gps_diag("boardd: 판다 GPS가 응답 없음 - 폰 내장 GPS로 바꿈 (GPS 종류 자동)");
-        return;
+        optech_gps_diag("boardd: 판다 GPS가 응답 없음 - 폰 내장 GPS로 바꿈 (이번 켜짐 동안)");
       }
     } else if (!gps_wanted && gps_last) {
       // power off on the falling edge
@@ -814,26 +823,18 @@ void boardd_main_thread(std::vector<std::string> serials) {
     threads.emplace_back(panda_state_thread, pandas, getenv("STARTED") != nullptr);
     threads.emplace_back(peripheral_control_thread, pandas[0], getenv("NO_FAN_CONTROL") != nullptr);
     #ifdef QCOM
-    // optech 2026-12-06 고급 > 'GPS 종류' (OptechGpsSource 0 자동 / 1 판다 GPS / 2 폰 내장 GPS), read once here:
-    // EON / C2 have two GPS receivers and which one works differs per device. The user's C2 got nothing from the uno
-    // uBlox (antenna), so 12-05 switched spst to the phone GPS only (system/sensord/gpsd.cc, as optech-hkg); then the
-    // Bolt EUV tester's device, which had 11-17 satellites with the panda uBlox on 12-01, saw 0-2 with the phone GPS
-    // (12-06). 자동 = the panda uBlox when the panda has one (grey / black / uno), else the phone GPS; also the phone GPS
-    // when that uBlox never answers (pigeon_thread phone_fallback; .10's desk black panda). Only one of them
-    // runs (both publish gpsLocationExternal / ubloxGnss): ubloxd and gpsd follow OptechGpsActive (process_config.py).
+    // optech 2026-12-06 GPS: EON / C2 have two GPS receivers and which one works differs per device. The user's C2 got
+    // nothing from the uno uBlox (antenna), so 12-05 switched spst to the phone GPS only (system/sensord/gpsd.cc, as
+    // optech-hkg); then the Bolt EUV tester's device, which had 11-17 satellites with the panda uBlox on 12-01, saw 0-2
+    // with the phone GPS (12-06). selfdrive/optech/optech_gps.py picks (고급 > 'GPS 종류' 자동, or the one the menu
+    // names) and writes OptechGpsActive; it needs to know whether this panda has a uBlox (OptechGpsPandaHw). Only one
+    // of ubloxd / gpsd runs (both publish gpsLocationExternal / ubloxGnss; process_config.py).
     {
       Params gps_params;
-      const std::string src = gps_params.get("OptechGpsSource");
-      const bool use_panda = src == "1" || (src != "2" && pandas[0]->has_gps);
-      gps_params.put("OptechGpsActive", use_panda ? "panda" : "phone");
-      LOGW("GPS: %s (OptechGpsSource '%s', panda has GPS %d)", use_panda ? "panda uBlox" : "phone", src.c_str(),
-           pandas[0]->has_gps);
-      if (use_panda) {
-        // sets dp_no_gps_ctrl = the panda has no GPS; 자동 falls back to the phone GPS if the uBlox never answers
-        threads.emplace_back(pigeon_thread, pandas[0], src != "1");
-      } else {
-        gps_params.putBool("dp_no_gps_ctrl", false);  // the phone GPS; the uBlox is never started (stays powered down)
-      }
+      gps_params.putBool("dp_no_gps_ctrl", false);  // every EON / C2 has the phone GPS (manager keeps mapd / gpxd)
+      gps_params.put("OptechGpsPandaHw", pandas[0]->has_gps ? "1" : "0");
+      LOGW("GPS: panda has GPS %d, OptechGpsSource '%s'", pandas[0]->has_gps, gps_params.get("OptechGpsSource").c_str());
+      threads.emplace_back(pigeon_thread, pandas[0]);  // powers the uBlox while OptechGpsActive is "panda"
     }
     #endif
 

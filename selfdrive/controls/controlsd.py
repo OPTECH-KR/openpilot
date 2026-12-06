@@ -48,6 +48,10 @@ IGNORE_PROCESSES = {"loggerd", "encoderd", "statsd", "mapd", "gpxd"}
 # optech: the drive record (주행 기록) and its download page only write / serve files: openpilot can be used without
 # them (like optech-hkg)
 IGNORE_PROCESSES |= {"drivelog", "logserver"}
+# optech 2026-12-06 (user: hkg 방식, optech-hkg 6bad99cdb): GPS programs never stop openpilot. Only one of ubloxd / gpsd
+# runs on EON / C2 (selfdrive/optech/optech_gps.py picks it); a GPS program that died (gpsd runs offroad too, so the
+# manager would not start it again before a reboot) only means no GPS
+IGNORE_PROCESSES |= {"ubloxd", "gpsd", "optech_gps"}
 
 NO_IR_CTRL = Params().get_bool("dp_device_no_ir_ctrl")
 # optech 토글 > 운전자 모니터링 '경도 사용' (OptechDmMode 1): no driver camera, but dpmonitoringd (steering / pedal /
