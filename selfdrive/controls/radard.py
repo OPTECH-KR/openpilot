@@ -106,7 +106,10 @@ def raw_seen_enough(c):
 # sideways. Here only stationary points are held to that: a stationary radar point may be the camera lead's match only
 # within SIDE_GUARD_MAX_Y of where the camera sees that lead (wider far away), unless the camera already sat on it
 # SHIELD_VISION_FRAMES frames. Moving points match as before. Without a match the camera's own lead is used (no lead lost).
-SIDE_GUARD_CARS = ("KIA NIRO HYBRID 2019",)  # selfdrive/car/hyundai/values.py CAR.KIA_NIRO_PHEV
+# 2026-12-06 also the Kia Soul EV SK3 (Soul Booster EV 2019 tester asked for it on Discord; same Mando front radar tracks,
+# where the ghost guard above is on too: that one shields points nearer than the lead, this one points beside it)
+SIDE_GUARD_CARS = ("KIA NIRO HYBRID 2019",   # selfdrive/car/hyundai/values.py CAR.KIA_NIRO_PHEV
+                   "KIA SOUL EV (SK3)")      # CAR.KIA_SOUL_EV_SK3 (= GHOST_GUARD_CAR)
 SIDE_GUARD_MAX_Y = 2.0                       # [m] carrot VISION_MATCH_FRESH_MAX_DPATH_M
 SIDE_GUARD_Y_PER_M = 0.04                    # [m per m of distance] beyond 50 m the limit grows (100 m: 4 m)
 
@@ -360,7 +363,7 @@ class RadarD():
     self.current_time = 0
     self.raw_tracks = raw_tracks  # optech: Mando front radar tracks (lead shield + seen-3-frames rule)
     self.ghost_guard = ghost_guard and raw_tracks  # optech: Soul EV SK3 only (GHOST_GUARD_CAR)
-    self.side_guard = side_guard and raw_tracks  # optech: Niro Hybrid 2019 only (SIDE_GUARD_CARS)
+    self.side_guard = side_guard and raw_tracks  # optech: Niro Hybrid 2019, Soul EV SK3 (SIDE_GUARD_CARS)
     self.last_block_log = 0.
     self.last_sticky_log = 0.
     self.last_low_log = 0.
