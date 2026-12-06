@@ -114,7 +114,7 @@ class DriveLog:
     self.events = set()
     self.next_line = time.monotonic()
     self.next_lag_event = 0.
-    # GPS (uno uBlox or phone, see OptechGpsSource): satellites from ubloxGnss.measurementReport, which shares the
+    # GPS (uno uBlox or phone, see selfdrive/optech_gps.py): satellites from ubloxGnss.measurementReport, which shares the
     # service with other uBlox messages, so it is drained instead of conflated
     self.gnss_sock = messaging.sub_sock("ubloxGnss")
     self.gps_sats = self.gps_strong = self.gps_cno = 0
@@ -523,16 +523,15 @@ def main():
   with open(path, "a", buffering=1, encoding="utf8") as out:
     out.write(HEADER + "\n")
     log = DriveLog(out)
-    # optech 2026-12-06: 고급 > 'GPS 종류' (OptechGpsSource 0 자동 / 1 판다 / 2 폰) and what boardd picked this boot
-    # (OptechGpsActive); 자동 switches to the phone GPS later if the panda uBlox never answers, so it is re-read every
-    # 5 s below (same lines as optech-spst)
+    # optech 2026-12-06: the GPS in use (OptechGpsActive, picked by selfdrive/optech_gps.py, which may switch during the
+    # drive: re-read every 5 s below) and the one that last had a fix (OptechGpsLearned)
     gps_params = gps_active = None
     try:
       from common.params import Params
       gps_params = Params()
-      choice = {"0": "auto", "1": "panda"}.get(gps_params.get("OptechGpsSource", encoding="utf8") or "2", "phone")
-      gps_active = gps_params.get("OptechGpsActive", encoding="utf8") or "none yet"
-      log.event(f"gps source: {gps_active} (menu {choice})")
+      learned = gps_params.get("OptechGpsLearned", encoding="utf8") or "none"
+      gps_active = gps_params.get("OptechGpsActive", encoding="utf8") or "phone"
+      log.event(f"gps source: {gps_active} (auto, last fix with {learned})")
     except Exception:  # noqa: BLE001
       gps_params = None
     # optech 2026-11-29: the detail record of the same drive (blackbox.py, 10 rows a second), next to this file
@@ -571,7 +570,7 @@ def main():
             bb.rename(path[:-4] + blackbox.SUFFIX)
         if gps_params is not None:
           try:
-            now_gps = gps_params.get("OptechGpsActive", encoding="utf8") or "none yet"
+            now_gps = gps_params.get("OptechGpsActive", encoding="utf8") or "phone"
             if now_gps != gps_active:
               log.event(f"gps source: {now_gps} (was {gps_active})")
               gps_active = now_gps

@@ -84,9 +84,6 @@ def manager_init() -> None:
     ("ShowGpsInfo", "1"),
     ("AutoShutdown", "0"),
     ("GpsSource", "1"),  # not read since 2026-12-06 (OptechGpsSource)
-    # 고급 > 'GPS 종류' (2026-12-06): 0 자동 (판다에 GPS가 있으면 판다, 응답 없으면 폰), 1 판다 GPS, 2 폰 내장 GPS.
-    # hkg default 2 = the phone GPS every C2 / EON has used since 11-18 (user: 기본은 폰으로); optech-spst uses the same key
-    ("OptechGpsSource", "2"),
     # ("EngageWithLong" '사용 방식' removed 2026-11-27: carrot's cruise button rule, nothing reads it any more)
     ("AngleSteerMaxGain", "100"),  # 기타 차종 (angle steering): max torque reduction gain, %
     ("CanfdHdaMode", "0"),         # CAN FD: 0 auto HDA1/HDA2, 1 HDA1, 2 HDA2 (기타 차종 page)
@@ -416,7 +413,7 @@ def manager_thread() -> None:
   while True:
     sm.update()
     not_run = ignore[:]
-    not_run += gps_not_run(params)  # optech 2026-12-06: ubloxd or gpsd, the GPS 'GPS 종류' picked
+    not_run += gps_not_run(params)  # optech 2026-12-06: ubloxd or gpsd, the one selfdrive/optech_gps.py picked
 
     started = sm['deviceState'].started
     driverview = params.get_bool("IsDriverViewEnabled")
