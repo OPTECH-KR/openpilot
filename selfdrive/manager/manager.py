@@ -17,7 +17,7 @@ from selfdrive.boardd.set_time import set_time
 from selfdrive.hardware import HARDWARE, PC, EON
 from selfdrive.manager.helpers import unblock_stdout
 from selfdrive.manager.process import ensure_running, launcher
-from selfdrive.manager.process_config import managed_processes
+from selfdrive.manager.process_config import managed_processes, gps_not_run
 from selfdrive.athena.registration import register, UNREGISTERED_DONGLE_ID
 from selfdrive.swaglog import cloudlog, add_file_handler
 from selfdrive.version import is_dirty, get_commit, get_version, get_origin, get_short_branch, \
@@ -92,7 +92,10 @@ def manager_init() -> None:
     ("ShowDeviceState", "1"),
     ("ShowGpsInfo", "1"),
     ("AutoShutdown", "1"),
-    ("GpsSource", "1"),
+    ("GpsSource", "1"),  # not read since 2026-12-06 (OptechGpsSource)
+    # 고급 > 'GPS 종류' (2026-12-06): 0 자동 (판다에 GPS가 있으면 판다, 응답 없으면 폰), 1 판다 GPS, 2 폰 내장 GPS.
+    # hkg default 2 = the phone GPS every C2 / EON has used since 11-18 (user: 기본은 폰으로); optech-spst uses the same key
+    ("OptechGpsSource", "2"),
     # ("EngageWithLong" '사용 방식' removed 2026-11-27: carrot's cruise button rule, nothing reads it any more)
     # Ray EV / Porter II EV (no SCC): each car its own settings page (start tab, shown when the car is chosen)
     ("RaySpeedButtons", "0"),      # let openpilot press the cruise buttons to set the speed (no pedal)
@@ -417,7 +420,7 @@ def manager_thread() -> None:
     ignore.append("pandad")
   ignore += [x for x in os.getenv("BLOCK", "").split(",") if len(x) > 0]
 
-  ensure_running(managed_processes.values(), started=False, not_run=ignore)
+  ensure_running(managed_processes.values(), started=False, not_run=ignore + gps_not_run(params))
 
   started_prev = False
   sm = messaging.SubMaster(['deviceState'])
@@ -427,6 +430,7 @@ def manager_thread() -> None:
   while True:
     sm.update()
     not_run = ignore[:]
+    not_run += gps_not_run(params)  # optech 2026-12-06: ubloxd or gpsd, the GPS 'GPS 종류' picked
 
     started = sm['deviceState'].started
     driverview = params.get_bool("IsDriverViewEnabled")
