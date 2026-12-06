@@ -188,8 +188,12 @@ class CarController:
     cam = CS.cam_lkas_diag if CS.cam_lkas_diag is not None else (-1, -1)
     fca = CS.fca_diag if CS.fca_diag is not None else (-1, -1)
     fcw = CS.cam_fcw_diag if CS.cam_fcw_diag is not None else (-1, -1)
-    return "OPT i={} a={} f={} m={} cl={} cw={} r0={} r1={} s={} g={} c={} fi={} fs={} cf={} cu={}".format(
+    text = "OPT i={} a={} f={} m={} cl={} cw={} r0={} r1={} s={} g={} c={} fi={} fs={} cf={} cu={}".format(
       *scc, *cam, *self.btn_counts, *fca, *fcw)
+    eng = getattr(CS, "engine_cruise_diag", None)  # K5 JF only (carstate): engine lamps, radar main, ESC ACC state
+    if eng is not None:
+      text += " em={} es={} rm={} ar={} ae={}".format(*eng)
+    return text
 
   def optech_res_allowed(self, CS, lead):
     """May RES go to the car now to turn its SCC on? Only when the car can accept it (see RES_MIN_KPH): every refused

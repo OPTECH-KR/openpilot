@@ -82,6 +82,7 @@ class CarState(CarStateBase):
     self.cam_lkas_diag = None
     self.fca_diag = None
     self.cam_fcw_diag = None
+    self.engine_cruise_diag = None  # K5 JF only, see update
 
     self.cruise_info = {}
 
@@ -214,6 +215,18 @@ class CarState(CarStateBase):
         self.scc_diag = (int(cp_cruise.vl["SCC11"]["SCCInfoDisplay"]), int(cp_cruise.vl["SCC11"]["DriverAlertDisplay"]),
                          int(cp_cruise.vl["SCC12"]["ACCFailInfo"]), int(cp_cruise.vl["SCC12"]["ACCMode"]))
       except KeyError:  # SCC module not read on this setup (openpilot long with the radar off)
+        pass
+    # optech 2026-12-06 (K5 JF 2016 tester, SCC2 long mod): SET/RES with the cruise main off -> openpilot asked for up to
+    # 2.5 m/s2, the ESC said ACC_REQ 1, but the car only coasted; with the cruise button pressed first it sped up. The
+    # engine reads the cruise main button itself (CF_Clu_CruiseSwMain -> EMS) and shows its own lamps in EMS16, so the
+    # drive record gets them: engine main / set lamp, the radar's own main, ESC ACC_REQ and ACCEnable. Record only.
+    self.engine_cruise_diag = None
+    if self.CP.carFingerprint == CAR.KIA_K5_JF:
+      try:
+        self.engine_cruise_diag = (int(cp.vl["EMS16"]["CRUISE_LAMP_M"]), int(cp.vl["EMS16"]["CRUISE_LAMP_S"]),
+                                   int(cp_cruise.vl["SCC11"]["MainMode_ACC"]), int(cp.vl["TCS13"]["ACC_REQ"]),
+                                   int(cp.vl["TCS13"]["ACCEnable"]))
+      except KeyError:
         pass
     # ... and the forward collision-avoidance (FCA / AEB) fault and state the radar reports to the car: a fault there
     # is the cluster's '전방 충돌방지 보조 시스템을 점검하세요' (tester + user 2026-11-23)
@@ -614,6 +627,8 @@ class CarState(CarStateBase):
         ("EMS12", 100),
         ("EMS16", 100),
       ]
+      if CP.carFingerprint == CAR.KIA_K5_JF:  # drive record only (engine_cruise_diag)
+        signals += [("CRUISE_LAMP_M", "EMS16"), ("CRUISE_LAMP_S", "EMS16")]
 
     if CP.carFingerprint in FEATURES["use_cluster_gears"]:
       signals.append(("CF_Clu_Gear", "CLU15"))

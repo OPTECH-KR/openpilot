@@ -68,6 +68,9 @@ BTN_KEYS = ("r0", "r1", "s", "g", "c")
 # fault (FCA_Failinfo / AEB_Failinfo, non-zero = the cluster's '전방 충돌방지 보조 시스템을 점검하세요') and state,
 # and the stock camera's FCW state and radar fusion state from LKAS11
 FCA_KEYS = ("fi", "fs", "cf", "cu")
+# added 2026-12-06, K5 JF only (-1 on other cars): the engine's own cruise main / set lamps (EMS16), the SCC radar's
+# own main (SCC11 MainMode_ACC) and the ESC's ACC_REQ / ACCEnable (TCS13)
+ENGINE_KEYS = ("em", "es", "rm", "ar", "ae")
 PANDA_ERR_EVENT_S = 10.  # at most one 'panda CAN errors' event this often
 # In the car the clock often starts at 1970-01-01 09:00: no network time yet and no panda RTC. From this year on the
 # clock (or a GPS time) is taken as right.
@@ -84,7 +87,7 @@ def parse_opt(text):
   try:
     d = dict(kv.split("=") for kv in text[4:].split())
     opt = {k: int(d[k]) for k in OPT_KEYS}
-    opt.update({k: int(d.get(k, -1)) for k in FCA_KEYS})
+    opt.update({k: int(d.get(k, -1)) for k in FCA_KEYS + ENGINE_KEYS})
     return opt
   except (ValueError, KeyError):
     return None
@@ -147,6 +150,7 @@ class DriveLog:
     self.res_off_n = 0         # RES sent while the car's SCC was off, in the current run
     self.res_off_last = None   # time of the last such RES
     self.prev_fca = None
+    self.prev_engine = None    # (engine main lamp, engine set lamp, radar main), K5 JF only
     # panda: safety mode (the moment openpilot takes the car's messages over), faults, CAN errors
     self.prev_panda = None
     self.prev_mdps_join = None
@@ -190,10 +194,22 @@ class DriveLog:
   def scc_events(self, cs, cc, ctl, opt, now):
     ctx = self.context(cs, cc, ctl)
     car_scc = (cs.cruiseState.available, cs.cruiseState.enabled)
+    eng = ""
+    if opt["em"] >= 0:
+      eng = (f"engine lamp main {opt['em']} set {opt['es']}, radar main {opt['rm']}, "
+             f"ESC ACC_REQ {opt['ar']} ACCEnable {opt['ae']} ")
     if self.prev_car_scc is not None and car_scc != self.prev_car_scc:
       what = "on" if car_scc[1] else ("off" if car_scc[0] else "main off")
-      self.event(f"car SCC {what} (mode {opt['m']}, cluster info {opt['i']}) {ctx}")
+      self.event(f"car SCC {what} (mode {opt['m']}, cluster info {opt['i']}) {eng}{ctx}")
     self.prev_car_scc = car_scc
+
+    # K5 JF (2026-12-06): the engine's own cruise lamps and the radar's main, written at the start and on every change
+    if opt["em"] >= 0:
+      engine = (opt["em"], opt["es"], opt["rm"])
+      if engine != self.prev_engine:
+        start = " (start)" if self.prev_engine is None else ""
+        self.event(f"engine cruise{start}: {eng}{ctx}")
+      self.prev_engine = engine
 
     disp = (opt["i"], opt["a"], opt["f"])
     if self.prev_disp is not None and disp != self.prev_disp:
@@ -559,16 +575,25 @@ def main():
     except Exception as e:  # noqa: BLE001
       bb = None
       log.event(f"detail record not started: {type(e).__name__}: {e}")
+    # optech 2026-12-06: device freeze watch (stallwatch.py, its own thread, /proc only) -> one diag line per freeze
+    try:
+      from selfdrive.carrot.tools.stallwatch import StallWatch
+      StallWatch(diag_write).start()
+    except Exception as e:  # noqa: BLE001
+      log.event(f"freeze watch not started: {type(e).__name__}: {e}")
     errors = bb_errors = 0
     next_sync = time.monotonic() + 5.
     next_tick = time.monotonic()
+    next_slow_line = 0.
     while True:
+      t0 = time.monotonic()
       try:
         log.step()
       except Exception as e:  # noqa: BLE001  (one bad message must not stop the log)
         errors += 1
         if errors <= 5:
           log.event(f"drivelog error: {type(e).__name__}: {e}")
+      t1 = time.monotonic()
       if bb is not None:
         try:
           bb.step()
@@ -576,12 +601,14 @@ def main():
           bb_errors += 1
           if bb_errors <= 5:
             log.event(f"detail record error: {type(e).__name__}: {e}")
-      if time.monotonic() >= next_sync:  # a power cut at ignition off otherwise leaves the last minutes as zeros
-        next_sync = time.monotonic() + 5.
+      t2 = t3 = time.monotonic()
+      if t2 >= next_sync:  # a power cut at ignition off otherwise leaves the last minutes as zeros
+        next_sync = t2 + 5.
         try:
           os.fsync(out.fileno())
         except OSError:
           pass
+        t3 = time.monotonic()
         if name_unset and clock_ok():
           name_unset = False
           path = rename_for_clock(log, path, start_mono)
@@ -595,6 +622,12 @@ def main():
               gps_active = now_gps
           except Exception:  # noqa: BLE001
             gps_params = None
+      # optech 2026-12-06: which part of this loop took long (the freeze watch says what the device did meanwhile):
+      # only the file sync slow = storage, every part slow = the whole device
+      if t3 - t0 >= 2. and t3 >= next_slow_line:
+        diag_write(f"주행 기록 한 번에 {t3 - t0:.1f}초 걸림 (읽기 {t1 - t0:.1f}초, 상세 기록 {t2 - t1:.1f}초, "
+                   f"파일 저장 {t3 - t2:.1f}초)")
+        next_slow_line = t3 + 10.
       # 10 times a second, whatever the work above took (the detail record has one row per tick)
       next_tick = max(next_tick + 0.1, time.monotonic() - 0.05)
       time.sleep(max(0., next_tick - time.monotonic()))
