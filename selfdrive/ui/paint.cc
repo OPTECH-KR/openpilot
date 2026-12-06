@@ -825,15 +825,15 @@ static void carrot_round_box(const UIState* s, float x, float y, float w, float 
 }
 
 // optech (user 2026-11-25): the navigation badge said APN / APM / NDA / HDA. Now it names the link by the port the data
-// came in on (roadLimitSpeed.naviSource): CARROT (7706: 당근내비, TmapNda in carrot mode), TMAP (843: TmapNda
-// in NDA mode); green while it delivers, grey while linked with nothing to show yet. (APM / Mappy is not received any
-// more; plain NAVI only if the source is unknown.) The purple HDA badge (the car's own navigation) is gone with the
+// came in on (roadLimitSpeed.naviSource): CARROT (1, 7706: 당근내비), TMAP (2, 843: TmapNda in NDA mode; 4, 7706:
+// TmapNda in carrot mode, told apart by its "navitype" key since 2026-12-06); green while it delivers, grey while
+// linked with nothing to show yet. (APM / Mappy is not received any more; plain NAVI only if the source is unknown.) The purple HDA badge (the car's own navigation) is gone with the
 // car navigation itself (user 2026-11-27: testers took it for a phone link). roadLimitSpeed.active: 200+ Tmap data,
 // 1-99 an NDA app linked (its cameras come in the road_limit fields). nullptr: nothing to show.
 static const char* optech_nav_badge(int active, int source, NVGcolor* fill) {
     const NVGcolor app = nvgRGBA(0, 170, 0, 230), idle = nvgRGBA(110, 110, 110, 220);
     // user 2026-11-25: the app names of the menu, short (NAVI CARROT / NAVI NDA were too long)
-    const char* name = source == 1 ? "CARROT" : source == 2 ? "TMAP" : "NAVI";
+    const char* name = source == 1 ? "CARROT" : (source == 2 || source == 4) ? "TMAP" : "NAVI";
     if (active >= 200) { *fill = app; return name; }
     if (active > 0 && active < 100) { *fill = app; return source == 0 || source == 2 ? "TMAP" : name; }
     if (active >= 100 || source > 0) { *fill = idle; return name; }
