@@ -1029,7 +1029,7 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   // '사용 방식' (EngageWithLong: 조향+가감속 / 조향만) was removed 2026-11-27 for carrot's cruise button rule (controlsd
   // engage_long_user, cruise_helper button_control / stock_scc_follow); this note at the top of 주행 says how the buttons work
   QLabel *button_note = new QLabel("● 크루즈 버튼: CAN 순정 SCC 차는 누르면 조향이 켜지고, 다시 누르면 모두 꺼집니다. CAN FD 차와 롱컨 차는 SET이나 RES로 켭니다.\n"
-                                   "● SET(-) / RES(+): 가감속을 켭니다. SET은 지금 속도로 켜집니다. RES는 CANCEL이나 브레이크로 잠깐 꺼졌을 때는 그 전 설정 속도로, 처음 켤 때는 지금 속도로 켜집니다. 켜져 있을 때는 설정 속도를 바꿉니다.\n"
+                                   "● SET(-) / RES(+): 가감속을 켭니다. SET은 지금 속도로 켜집니다. RES는 CANCEL이나 브레이크로 잠깐 꺼졌을 때는 그 전 설정 속도로, 처음 켤 때는 지금 속도로 켜집니다. 켜져 있을 때는 설정 속도를 바꿉니다: 짧게 누르면 1km/h씩, 0.4초 넘게 누르고 있으면 10km/h 단위로.\n"
                                    "● CANCEL: 짧게 누르면 가감속만 꺼지고 조향은 남습니다 (SET/RES로 다시 켜기). 0.4초 넘게 누르면 모두 꺼집니다.\n"
                                    "● 브레이크: 가감속만 꺼지고, 떼면 아래 '브레이크 후 다시 켜기'를 따릅니다.");
   button_note->setWordWrap(true);
@@ -1042,9 +1042,10 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   // OptechBrakeResumeMode (cruise_helper): what speed control does after the driver brakes and lets go (조향+가감속)
   auto brake_resume_btn = new ButtonControl("", "선택",
     "조향+가감속을 쓰는 중에 브레이크를 밟았다 뗐을 때 가감속을 어떻게 다시 켤지 고릅니다.\n"
-    "현재 속도로 (처음 값): 브레이크로 줄인 그 속도로 다시 켜집니다 (시속 30km 미만에서 앞차를 따라갈 때는 원래 설정 속도). "
+    "현재 속도로 (처음 값): 브레이크로 줄인 그 속도로 다시 켜집니다 (시속 30km 아래에서 떼면 원래 설정 속도). "
     "브레이크로 속도를 줄이면 줄인 속도가 유지됩니다.\n"
     "원래 설정 속도로: 브레이크를 밟기 전의 설정 속도로 다시 가속합니다.\n"
+    "두 방식 모두 시속 10km 아래에서 떼면 바로 켜지지 않고, 앞차가 10m 안에 있거나 직접 출발해 시속 10km를 넘긴 뒤 악셀에서 발을 떼면 켜집니다.\n"
     "다시 켜지 않음: 순정 크루즈처럼 꺼진 채로 있고, RES(+)나 SET(-)을 눌러야 다시 켜집니다. "
     "'스마트 크루즈 컨트롤 작동조건이 아님' 메시지가 자주 뜨면 이것을 고르세요.");
   const QStringList brake_resume_names = {"원래 설정 속도로", "현재 속도로", "다시 켜지 않음"};
@@ -1119,7 +1120,15 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   cruiseToggles->addItem(carrot_section("크루즈 버튼"));
   cruiseToggles->addItem(choice("LongControlActiveSound", "크루즈 알림음", "크루즈가 켜지고 꺼질 때 나는 알림음 크기입니다. 처음 값: 작게",
     {"끄기", "작게", "크게"}, 1));
-  cruiseToggles->addItem(new CValueControl("CruiseSpeedUnit", "버튼 한 번에 바뀌는 속도", "크루즈 속도 버튼을 한 번 누를 때 바뀌는 속도(km/h)입니다.", ROAD_ICON, 1, 20, 1));
+  // CruiseSpeedUnit only feeds cruise_helper.v_cruise_speed_up: the short gas tap (check_gas_cruise_on) and navi app
+  // commands. The steering wheel +/- never use it (CruiseButtonMode is pinned 0: 1 km/h short, 10 km/h held), so the old
+  // title '버튼 한 번에 바뀌는 속도' was wrong (checked on .246 2026-12-06, tests/hkg_fake/cruise_note_check.py)
+  cruiseToggles->addItem(new CValueControl("CruiseSpeedUnit", "악셀 짧게 밟기 속도 단위",
+    "가감속이 켜져 있을 때 악셀을 짧게(0.6초 안에) 밟았다 떼면, 설정 속도가 이 단위의 다음 값으로 올라갑니다 "
+    "(10이면 73 → 80, 5이면 73 → 75). 내비의 제한 속도가 설정 속도보다 높으면 제한 속도로 올라가고, "
+    "속도 탭 '가속페달 속도 맞춤 상한'까지만 올라갑니다. "
+    "핸들의 + / - 버튼은 이 값과 상관없이 짧게 누르면 1km/h씩, 0.4초 넘게 누르고 있으면 10km/h 단위로 바뀝니다.",
+    ROAD_ICON, 1, 20, 1));
   // PrevCruiseGap (cruise_helper longCruiseGap 1..4, read at start; the steering wheel GAP button cycles and saves it).
   // From optech-hkg-dev ea45f2de6 (2026-12-01, made there for the Kia Ray EV without a GAP button)
   {
