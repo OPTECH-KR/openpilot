@@ -1,7 +1,9 @@
 // optech 2026-12-05 (optech-hkg selfdrive/sensord/gpsd.cc, 2026-11-17): phone built-in GPS (LePro3 / OnePlus 3
 // msm8996 on EON and C2) through the Android GPS HAL. User: every spst drive record had no GPS fix at all (K5 on a LePro3
 // and on a C2, Ray EV), while optech-hkg, which uses this program, gets one. spst only had the panda uBlox path
-// (boardd pigeon_thread -> ubloxd); on EON that is now off and this program is the only publisher of:
+// (boardd pigeon_thread -> ubloxd); on EON that is now off and this program is the only publisher of
+// (2026-12-06: only when 고급 > 'GPS 종류' picks the phone GPS - 자동 does when the panda has no uBlox - since a Bolt EUV
+// tester's device saw 0-2 satellites here but 11-17 with its panda uBlox; then ubloxd does not run, see process_config.py):
 //   gpsLocationExternal: same message ubloxd sends, so locationd (UbloxAvailable -> gpsLocationExternal), the speed
 //                        camera, the screen, the drive records and their GPS clock work unchanged
 //   ubloxGnss.measurementReport: satellites seen with cno = HAL snr (dB-Hz), only for the screen GPS summary

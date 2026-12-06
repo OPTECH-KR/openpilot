@@ -44,17 +44,30 @@ def ublox_available() -> bool:
     return True
   return os.path.exists('/dev/ttyHS0') and not os.path.exists('/persist/comma/use-quectel-gps')
 
+def optech_gps_active(params: Params) -> str:
+  # optech 2026-12-06 고급 > 'GPS 종류': the receiver boardd picked at start ("panda" uBlox or "phone" built-in GPS,
+  # selfdrive/boardd/boardd.cc); "" until boardd has seen the panda, then neither runs
+  try:
+    return params.get("OptechGpsActive", encoding="utf8") or ""
+  except Exception:  # noqa: BLE001  (an old params build without the key)
+    return ""
+
 def ublox(started, params, CP: car.CarParams) -> bool:
   use_ublox = ublox_available()
   if use_ublox != params.get_bool("UbloxAvailable"):
     params.put_bool("UbloxAvailable", use_ublox)
-  # optech 2026-12-05 (optech-hkg): EON / C2 use the phone built-in GPS (gpsd below), which publishes the same
-  # gpsLocationExternal / ubloxGnss; the panda uBlox stays off (boardd pigeon_thread). UbloxAvailable stays set above,
-  # so locationd keeps reading gpsLocationExternal.
-  if EON:
+  # optech 2026-12-06: on EON / C2 only while the panda uBlox is the chosen GPS; otherwise the phone built-in GPS (gpsd
+  # below) publishes the same gpsLocationExternal / ubloxGnss, so only one of them may run. UbloxAvailable stays set
+  # above either way, so locationd keeps reading gpsLocationExternal.
+  if EON and optech_gps_active(params) != "panda":
     return False
   # optech 고급 > 'GPS 확인' runs it with the car off too
   return (started or params.get_bool("GpsCheck")) and use_ublox
+
+def phone_gps(started, params, CP: car.CarParams) -> bool:
+  # optech 2026-12-06: the phone built-in GPS (system/sensord/gpsd.cc) while it is the chosen GPS; it then keeps
+  # running with the car off too and starts the GPS engine itself only onroad or with GpsCheck
+  return EON and optech_gps_active(params) == "phone"
 
 def qcomgps(started, params, CP: car.CarParams) -> bool:
   return started and not ublox_available()
@@ -93,9 +106,9 @@ procs = [
   PythonProcess("pandad", "selfdrive.boardd.pandad", offroad=True),
   PythonProcess("paramsd", "selfdrive.locationd.paramsd"),
   NativeProcess("ubloxd", "system/ubloxd", ["./ubloxd"], enabled=not PC, onroad=False, callback=ublox),
-  # optech 2026-12-05 (optech-hkg): phone built-in GPS on EON / C2; always running, it starts the GPS engine itself only
-  # onroad or with GpsCheck (system/sensord/gpsd.cc)
-  NativeProcess("gpsd", "system/sensord", ["./gpsd"], enabled=EON, offroad=True),
+  # optech 2026-12-05 (optech-hkg): phone built-in GPS on EON / C2, 2026-12-06 only while it is the chosen GPS (phone_gps);
+  # it starts the GPS engine itself only onroad or with GpsCheck (system/sensord/gpsd.cc)
+  NativeProcess("gpsd", "system/sensord", ["./gpsd"], enabled=EON, onroad=False, callback=phone_gps),
   # PythonProcess("pigeond", "system.sensord.pigeond", enabled=TICI, onroad=False, callback=ublox),
   PythonProcess("plannerd", "selfdrive.controls.plannerd"),
   PythonProcess("radard", "selfdrive.controls.radard"),

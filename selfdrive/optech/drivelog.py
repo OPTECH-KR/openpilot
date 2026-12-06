@@ -477,7 +477,11 @@ def main():
     log = DriveLog(out)
     try:
       from openpilot.common.params import Params
-      log.event("gps source: " + ("phone" if Params().get("GpsSource", encoding="utf8") == "1" else "panda/uno"))
+      # spst 2026-12-06: 고급 > 'GPS 종류' (OptechGpsSource 0 자동 / 1 판다 / 2 폰) and what boardd picked this boot
+      # (OptechGpsActive); optech-hkg's GpsSource key does not exist here
+      p = Params()
+      choice = {"1": "panda", "2": "phone"}.get(p.get("OptechGpsSource", encoding="utf8") or "0", "auto")
+      log.event(f"gps source: {p.get('OptechGpsActive', encoding='utf8') or 'none yet'} (menu {choice})")
     except Exception:  # noqa: BLE001
       pass
     # the detail record of the same drive (blackbox.py, 10 rows a second), next to this file

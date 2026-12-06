@@ -1155,6 +1155,38 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     optech_web_choice(off_btn, "OptechOffShutdown", off_names, optech_int_values(off_secs), false, "offShutdown");
     adv->addItem(off_btn);
   }
+  // OptechGpsSource 'GPS 종류' (2026-12-06, selfdrive/boardd/boardd.cc reads it at start, process_config.py runs ubloxd
+  // or gpsd): 12-05 made spst use the phone GPS only (the user's C2 got nothing from the uno uBlox), then the Bolt EUV
+  // tester's device saw 0-2 satellites with it but 11-17 with its panda uBlox. 자동 = the panda's when it has one.
+  {
+    const QStringList gps_names = {"자동", "판다 GPS", "폰 내장 GPS"};
+    const QString gps_desc =
+      "기기에는 GPS가 두 개 있습니다. 판다(차와 연결하는 장치)의 GPS와 폰(기기) 안의 GPS입니다. 기기마다 잘 잡히는 쪽이 다릅니다.\n"
+      "[자동] 판다에 GPS가 있으면 판다 GPS를, 없으면 폰 내장 GPS를 씁니다. 잘 모르면 그대로 두세요.\n"
+      "[판다 GPS] 판다 GPS만 씁니다.\n"
+      "[폰 내장 GPS] 폰 안의 GPS만 씁니다.\n"
+      "탁 트인 곳을 달리는데도 주행 화면 왼쪽 위 'GPS'가 계속 빨간색(안 잡힘)이면 다른 쪽을 골라 보세요. "
+      "제목 옆 '지금'은 이번에 켤 때 고른 GPS입니다. 바꾼 뒤 기기를 다시 켜야 적용됩니다. 처음 값: 자동";
+    ButtonControl *gps_btn = new ButtonControl("", "선택", gps_desc);
+    auto gps_mode = [=]() { return std::clamp(QString::fromStdString(params.get("OptechGpsSource")).toInt(), 0, 2); };
+    auto gps_refresh = [=]() {
+      const std::string act = params.get("OptechGpsActive");
+      const QString now = act == "panda" ? " (지금 판다 GPS)" : act == "phone" ? " (지금 폰 내장 GPS)" : "";
+      gps_btn->setTitle("GPS 종류: " + gps_names[gps_mode()] + now);
+    };
+    QObject::connect(gps_btn, &ButtonControl::clicked, [=]() {
+      const QString cur = gps_names[gps_mode()];
+      const QString sel = MultiOptionDialog::getSelection("GPS 종류", gps_names, cur, this);
+      if (sel.isEmpty() || sel == cur) return;
+      params.put("OptechGpsSource", std::to_string(gps_names.indexOf(sel)));
+      gps_refresh();
+      ConfirmationDialog::alert("기기를 다시 켜야 적용됩니다.", this);
+    });
+    gps_refresh();
+    choice_refresh.append(gps_refresh);
+    optech_web_choice(gps_btn, "OptechGpsSource", gps_names, optech_index_values(gps_names.size()), true);
+    adv->addItem(gps_btn);
+  }
   toggle(adv, "OpkrHotspotOnBoot", "부팅 시 핫스팟 켜기",
          "켜 두면 기기가 켜질 때 핫스팟(테더링)이 자동으로 켜집니다. 재부팅해야 적용됩니다.");
   // OptechWebServer '웹 접속' (selfdrive/optech_web/server.py, port 7000; optech-hkg 2026-11-27, like carrot's page)

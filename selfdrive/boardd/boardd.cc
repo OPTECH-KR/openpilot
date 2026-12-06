@@ -776,10 +776,25 @@ void boardd_main_thread(std::vector<std::string> serials) {
     threads.emplace_back(panda_state_thread, pandas, getenv("STARTED") != nullptr);
     threads.emplace_back(peripheral_control_thread, pandas[0], getenv("NO_FAN_CONTROL") != nullptr);
     #ifdef QCOM
-    // optech 2026-12-05 (optech-hkg): EON / C2 use the phone built-in GPS (system/sensord/gpsd.cc); no spst drive record
-    // ever had a fix from the panda uBlox. The uBlox is never started (stays powered down) and ubloxd does not run
-    // (process_config.py). The phone always has a GPS, so dp_no_gps_ctrl (was: the panda has none) is 0 now.
-    Params().putBool("dp_no_gps_ctrl", false);
+    // optech 2026-12-06 고급 > 'GPS 종류' (OptechGpsSource 0 자동 / 1 판다 GPS / 2 폰 내장 GPS), read once here:
+    // EON / C2 have two GPS receivers and which one works differs per device. The user's C2 got nothing from the uno
+    // uBlox (antenna), so 12-05 switched spst to the phone GPS only (system/sensord/gpsd.cc, as optech-hkg); then the
+    // Bolt EUV tester's device, which had 11-17 satellites with the panda uBlox on 12-01, saw 0-2 with the phone GPS
+    // (12-06). 자동 = the panda uBlox when the panda has one (grey / black / uno), else the phone GPS. Only one of them
+    // runs (both publish gpsLocationExternal / ubloxGnss): ubloxd and gpsd follow OptechGpsActive (process_config.py).
+    {
+      Params gps_params;
+      const std::string src = gps_params.get("OptechGpsSource");
+      const bool use_panda = src == "1" || (src != "2" && pandas[0]->has_gps);
+      gps_params.put("OptechGpsActive", use_panda ? "panda" : "phone");
+      LOGW("GPS: %s (OptechGpsSource '%s', panda has GPS %d)", use_panda ? "panda uBlox" : "phone", src.c_str(),
+           pandas[0]->has_gps);
+      if (use_panda) {
+        threads.emplace_back(pigeon_thread, pandas[0]);  // sets dp_no_gps_ctrl = the panda has no GPS
+      } else {
+        gps_params.putBool("dp_no_gps_ctrl", false);  // the phone GPS; the uBlox is never started (stays powered down)
+      }
+    }
     #endif
 
     threads.emplace_back(can_send_thread, pandas, getenv("FAKESEND") != nullptr);
