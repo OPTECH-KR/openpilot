@@ -1,6 +1,6 @@
 // Phone built-in GPS (LePro3 / OnePlus3 msm8996 on EON and C2) through the Android GPS HAL, for pandas without a uBlox.
-// Runs only while it is the GPS picked for this boot (고급 > 'GPS 종류', OptechGpsSource: 폰 내장 GPS = the hkg default,
-// or 자동 without a panda uBlox; process_config.py gps_not_run, 2026-12-06); ubloxd does not run then, so this is the
+// Runs while it is the GPS in use (selfdrive/optech_gps.py picks the phone or the panda uBlox, whichever gets a fix;
+// the phone unless it switched; process_config.py gps_not_run, 2026-12-06); ubloxd does not run then, so this is the
 // only publisher of:
 //   gpsLocationExternal: same message ubloxd sends, so locationd, the speed camera DB and the UI work unchanged
 //   ubloxGnss.measurementReport: satellites seen with cno = HAL snr (dB-Hz), only for the UI GPS summary

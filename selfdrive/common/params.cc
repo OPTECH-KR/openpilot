@@ -226,9 +226,12 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "AutoShutdown", PERSISTENT },
     { "GpsCheck", CLEAR_ON_MANAGER_START },
     { "GpsSource", PERSISTENT },  // not read since 2026-12-06 (OptechGpsSource below)
-    // 고급 > 'GPS 종류' (2026-12-06, same key and values as optech-spst): 0 자동, 1 판다 GPS, 2 폰 내장 GPS (hkg default)
-    { "OptechGpsSource", PERSISTENT },
-    { "OptechGpsActive", CLEAR_ON_MANAGER_START },  // the GPS picked this boot: "panda" or "phone" (boardd, manager)
+    { "OptechGpsSource", PERSISTENT },  // optech-spst 'GPS 종류' menu; hkg picks by itself (selfdrive/optech_gps.py)
+    // GPS 자동 선택 (2026-12-06, selfdrive/optech_gps.py): the GPS in use "panda" / "phone" (boardd, manager read it),
+    // the one that last had a fix (start with it next boot), the panda uBlox did not answer this boot (boardd)
+    { "OptechGpsActive", CLEAR_ON_MANAGER_START },
+    { "OptechGpsLearned", PERSISTENT },
+    { "OptechGpsPandaDead", CLEAR_ON_MANAGER_START },
     { "EngageWithLong", PERSISTENT },
     { "RaySpeedButtons", PERSISTENT },
     { "RayPedal", PERSISTENT },
