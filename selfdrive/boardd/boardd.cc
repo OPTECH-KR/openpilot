@@ -684,6 +684,15 @@ static void pigeon_publish_raw(PubMaster &pm, const std::string &dat) {
   pm.send("ubloxRaw", msg);
 }
 
+// optech 2026-12-06: the local time offset, taken before main: sync_time() sets TZ=UTC for the panda RTC (uno / dos,
+// so the C2), after which localtime_r gives UTC (optech-hkg saw its diag lines 9 hours early on the C2 .246)
+static const long OPTECH_LOCAL_OFFSET = []() {
+  time_t now = time(nullptr);
+  struct tm lt;
+  localtime_r(&now, &lt);
+  return (long)lt.tm_gmtoff;
+}();
+
 // optech 2026-12-06: one line in /data/drivelog/diag.txt (in the drive log zip), same format as system/sensord/gpsd.cc;
 // the text goes through fputs, not a format string (NEOS printf cuts a format at Korean text)
 static void optech_gps_diag(const std::string &text) {
@@ -691,8 +700,9 @@ static void optech_gps_diag(const std::string &text) {
   if (f == nullptr) return;
   struct timespec ts;
   clock_gettime(CLOCK_REALTIME, &ts);
+  const time_t local = ts.tv_sec + OPTECH_LOCAL_OFFSET;
   struct tm tm;
-  localtime_r(&ts.tv_sec, &tm);
+  gmtime_r(&local, &tm);  // local wall time whatever TZ says now
   char stamp[32];
   strftime(stamp, sizeof(stamp), "%m-%d %H:%M:%S", &tm);
   fprintf(f, "%s.%03ld ", stamp, ts.tv_nsec / 1000000L);
