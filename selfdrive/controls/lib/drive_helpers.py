@@ -134,7 +134,11 @@ class VCruiseHelper:
       return
 
     # 250kph or above probably means we never had a set speed
-    if any(b.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for b in CS.buttonEvents) and self.v_cruise_kph_last < 250:
+    # optech 2026-12-06 (K5 JF tester, SCC2 long): update_v_cruise() is not called here (cruise_helper keeps the set
+    # speed), so v_cruise_kph_last stayed 0: engaging from off with RES (+) gave set speed 0 ('--') and openpilot
+    # stopped the car with nothing ahead. Only a real earlier set speed is taken; otherwise the current speed, like SET.
+    if any(b.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for b in CS.buttonEvents) and \
+       V_CRUISE_ENABLE_MIN <= self.v_cruise_kph_last < 250:
       self.v_cruise_kph = self.v_cruise_kph_last
     else:
       self.v_cruise_kph = int(round(clip(CS.vEgo * CV.MS_TO_KPH, V_CRUISE_ENABLE_MIN, V_CRUISE_MAX)))
