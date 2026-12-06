@@ -248,10 +248,15 @@ class RoadLimitSpeedServer:
   def navi_source(self):
     """roadLimitSpeed.naviSource, by the port the data came in on (user 2026-11-25: show which link is on, not
     APM / APN): 1 carrot (7706) while it sends - its Tmap values are the ones used -, else 2 NDA (843) while that app
-    sends, else 0. 6 s like the other timeouts in this file. (3 was APM, no longer received.)"""
+    sends, else 0. 6 s like the other timeouts in this file. (3 was APM, no longer received.)
+    4 (optech-hkg 714fc2a70 2026-12-06, testers: TmapNda showed CARROT): TmapNda in its carrot mode sends the same keys
+    as 당근내비 on 7706 plus "navitype": "tmap" in every packet (its UdpSenderService.kt); 당근내비 (CarrotNavi) never
+    sends that key, so a packet with it = TmapNda over 7706 (screen TMAP). Display and logs only, the values are used
+    the same way."""
     now = sec_since_boot()
-    if self.json_carrot is not None and now - self.carrot_updated < 6.:
-      return 1
+    json_carrot = self.json_carrot
+    if json_carrot is not None and now - self.carrot_updated < 6.:
+      return 4 if json_carrot.get("navitype") else 1
     if now - self.sock_updated < 6.:
       return 2
     return 0

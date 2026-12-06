@@ -760,7 +760,7 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   cam_group.append(choice(drive, "OptechNaviLinkMode", "내비 연동 방식",
         "폰 내비 앱에서 카메라·과속방지턱·길안내 정보를 받습니다. 쓰는 앱에 맞춰 고르세요.\n"
         "사용 안 함: 내비 앱 정보를 받지 않고 내장 카메라 DB만 씁니다.\n"
-        "TmapNda: 앱의 오픈파일럿 연결이 당근 방식이든 NDA 방식이든 모두 받습니다. 앱에서 NDA 방식으로 두면 주행 화면에 TMAP으로 떠서 당근내비(CARROT)와 구별됩니다.\n"
+        "TmapNda: 앱의 오픈파일럿 연결이 당근 방식이든 NDA 방식이든 모두 받습니다. 주행 화면에는 어느 방식이든 TMAP으로 떠서 당근내비(CARROT)와 구별됩니다.\n"
         "당근내비: 당근 방식으로 받습니다.\n"
         "TmapNda·당근내비 공통: 폰과 이 기기가 같은 와이파이(핫스팟)에 붙어 있어야 합니다. 앱 정보가 없을 때는 내장 카메라 DB로 채웁니다.\n"
         "바꾼 뒤 재부팅해야 적용됩니다.",
@@ -1100,8 +1100,8 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
          "  일반(남색): 어댑티브 크루즈가 없는 차, 오픈파일럿은 조향만\n"
          "  롱컨(빨강): 어댑티브 크루즈가 없는 차에서 오픈파일럿이 가감속\n"
          "  E2E(청록): 오픈파일럿이 가감속하는 차에서 지금 주행 모델이 판단하며 가감속 (실험 모드, E2E 모드)\n"
-         "TMAP: TmapNda가 NDA 방식으로 보내는 중\n"
-         "CARROT: 당근 방식으로 들어옴 (당근내비, 당근 방식으로 설정한 TmapNda)\n"
+         "TMAP: TmapNda가 보내는 중 (NDA 방식, 당근 방식 모두)\n"
+         "CARROT: 당근내비가 보내는 중\n"
          "초록은 정보가 들어오는 중, 회색은 연결됐지만 아직 정보가 없음\n"
          "RADAR(주황): 레이더가 여러 물체를 보내는 차");
   // '운전자 모니터링 아이콘' (ShowDmInfo 0 / 1); the mode itself is chosen on the 토글 page

@@ -1375,11 +1375,12 @@ void AnnotatedCameraWidget::drawOptechHud(QPainter &p) {
       }
       badge(lbl, lc);
     }
-    // navigation link by the port the data came in on (roadLimitSpeed.naviSource): CARROT (7706: 당근내비, TmapNda
-    // in carrot mode), TMAP (843: TmapNda in NDA mode); green while it delivers, grey while linked with nothing yet
+    // navigation link by the port the data came in on (roadLimitSpeed.naviSource): CARROT (1, 7706: 당근내비), TMAP
+    // (2, 843: TmapNda in NDA mode; 4, 7706: TmapNda in carrot mode, told apart by its "navitype" key since optech-hkg
+    // 2026-12-06); green while it delivers, grey while linked with nothing yet
     {
       const QColor app(0, 170, 0, 230), idle(110, 110, 110, 220);
-      const QString name = optech_navi_source == 1 ? "CARROT" : optech_navi_source == 2 ? "TMAP" : "NAVI";
+      const QString name = optech_navi_source == 1 ? "CARROT" : (optech_navi_source == 2 || optech_navi_source == 4) ? "TMAP" : "NAVI";
       if (optech_navi_active >= 200) badge(name, app);
       else if (optech_navi_active > 0 && optech_navi_active < 100) badge(optech_navi_source == 1 ? name : QString("TMAP"), app);
       else if (optech_navi_active >= 100 || optech_navi_source > 0) badge(name, idle);

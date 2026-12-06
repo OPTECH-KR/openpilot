@@ -231,7 +231,7 @@ class DriveLog:
     if msg is None:
       return
     r = msg.roadLimitSpeed
-    src = {1: "CARROT", 2: "NDA"}.get(r.naviSource, "-")
+    src = {1: "CARROT", 2: "NDA", 4: "TMAP(7706)"}.get(r.naviSource, "-")  # 4: TmapNda in carrot mode
     link = ("guidance" if r.active >= 200 else "linked" if r.active > 0 or r.naviSource > 0 else "none") + " via " + src
     turn = r.xTurnInfo if r.xDistToTurn > 0 else -1
     cam = (r.xSpdLimit, r.camType) if r.xSpdLimit > 0 and r.xSpdDist > 0 else None
