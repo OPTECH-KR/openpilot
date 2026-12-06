@@ -1157,12 +1157,14 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   }
   // OptechGpsSource 'GPS 종류' (2026-12-06, selfdrive/boardd/boardd.cc reads it at start, process_config.py runs ubloxd
   // or gpsd): 12-05 made spst use the phone GPS only (the user's C2 got nothing from the uno uBlox), then the Bolt EUV
-  // tester's device saw 0-2 satellites with it but 11-17 with its panda uBlox. 자동 = the panda's when it has one.
+  // tester's device saw 0-2 satellites with it but 11-17 with its panda uBlox. 자동 = the panda's when it has one,
+  // the phone's when the panda has none or its uBlox never answers (boardd pigeon_thread phone_fallback).
   {
     const QStringList gps_names = {"자동", "판다 GPS", "폰 내장 GPS"};
     const QString gps_desc =
       "기기에는 GPS가 두 개 있습니다. 판다(차와 연결하는 장치)의 GPS와 폰(기기) 안의 GPS입니다. 기기마다 잘 잡히는 쪽이 다릅니다.\n"
-      "[자동] 판다에 GPS가 있으면 판다 GPS를, 없으면 폰 내장 GPS를 씁니다. 잘 모르면 그대로 두세요.\n"
+      "[자동] 판다에 GPS가 있으면 판다 GPS를 씁니다. 판다에 GPS가 없거나, 있어도 응답하지 않으면 폰 내장 GPS를 씁니다. "
+      "잘 모르면 그대로 두세요.\n"
       "[판다 GPS] 판다 GPS만 씁니다.\n"
       "[폰 내장 GPS] 폰 안의 GPS만 씁니다.\n"
       "탁 트인 곳을 달리는데도 주행 화면 왼쪽 위 'GPS'가 계속 빨간색(안 잡힘)이면 다른 쪽을 골라 보세요. "

@@ -475,15 +475,18 @@ def main():
   with open(path, "a", buffering=1, encoding="utf8") as out:
     out.write(HEADER + "\n")
     log = DriveLog(out)
+    # spst 2026-12-06: 고급 > 'GPS 종류' (OptechGpsSource 0 자동 / 1 판다 / 2 폰) and what boardd picked this boot
+    # (OptechGpsActive); 자동 switches to the phone GPS later if the panda uBlox never answers, so it is re-read every
+    # 5 s below. optech-hkg's GpsSource key does not exist here.
+    gps_params = gps_active = None
     try:
       from openpilot.common.params import Params
-      # spst 2026-12-06: 고급 > 'GPS 종류' (OptechGpsSource 0 자동 / 1 판다 / 2 폰) and what boardd picked this boot
-      # (OptechGpsActive); optech-hkg's GpsSource key does not exist here
-      p = Params()
-      choice = {"1": "panda", "2": "phone"}.get(p.get("OptechGpsSource", encoding="utf8") or "0", "auto")
-      log.event(f"gps source: {p.get('OptechGpsActive', encoding='utf8') or 'none yet'} (menu {choice})")
+      gps_params = Params()
+      choice = {"1": "panda", "2": "phone"}.get(gps_params.get("OptechGpsSource", encoding="utf8") or "0", "auto")
+      gps_active = gps_params.get("OptechGpsActive", encoding="utf8") or "none yet"
+      log.event(f"gps source: {gps_active} (menu {choice})")
     except Exception:  # noqa: BLE001
-      pass
+      gps_params = None
     # the detail record of the same drive (blackbox.py, 10 rows a second), next to this file
     try:
       bb = blackbox.BlackBox(path[:-4] + blackbox.SUFFIX) if blackbox is not None else None
@@ -520,6 +523,14 @@ def main():
           path = rename_for_clock(log, path, start_mono)
           if bb is not None:
             bb.rename(path[:-4] + blackbox.SUFFIX)
+        if gps_params is not None:
+          try:
+            now_gps = gps_params.get("OptechGpsActive", encoding="utf8") or "none yet"
+            if now_gps != gps_active:
+              log.event(f"gps source: {now_gps} (was {gps_active})")
+              gps_active = now_gps
+          except Exception:  # noqa: BLE001
+            gps_params = None
       # 10 times a second, whatever the work above took (the detail record has one row per tick)
       next_tick = max(next_tick + 0.1, time.monotonic() - 0.05)
       time.sleep(max(0., next_tick - time.monotonic()))
