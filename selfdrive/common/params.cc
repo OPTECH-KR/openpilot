@@ -401,6 +401,7 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "LateralTorqueFriction", PERSISTENT },
     { "NNFF", PERSISTENT },
     { "NNFFLite", PERSISTENT },
+    { "OptechSteerMax", PERSISTENT },  // 조향 탭 '최대 조향 힘' (hyundai values.optech_steer_max)
     { "ScreenAlwaysOn", PERSISTENT },
     { "BrakeResumeSpeedMode", PERSISTENT },
     { "ShowAdvancedSettings", PERSISTENT },

@@ -251,6 +251,7 @@ def manager_init() -> None:
     ("LateralTorqueFriction", "100"),       
     ("NNFF", "0"),
     ("NNFFLite", "0"),
+    ("OptechSteerMax", "0"),  # 조향 탭 '최대 조향 힘': 0 = the car's own STEER_MAX
     ("ScreenAlwaysOn", "0"),
     ("BrakeResumeSpeedMode", "1"),
     ("ShowAdvancedSettings", "0"),

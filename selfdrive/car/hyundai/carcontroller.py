@@ -5,7 +5,8 @@ from common.realtime import DT_CTRL
 from opendbc.can.packer import CANPacker
 from selfdrive.car import apply_driver_steer_torque_limits, create_gas_interceptor_command
 from selfdrive.car.hyundai import hyundaicanfd, hyundaican
-from selfdrive.car.hyundai.values import HyundaiFlags, Buttons, CarControllerParams, CANFD_CAR, CAR, FEATURES, LEGACY_SAFETY_MODE_CAR
+from selfdrive.car.hyundai.values import HyundaiFlags, Buttons, CarControllerParams, CANFD_CAR, CAR, FEATURES, LEGACY_SAFETY_MODE_CAR, \
+                                         optech_steer_max
 import random
 from random import randint
 from common.params import Params
@@ -74,11 +75,36 @@ def process_hud_alert(enabled, fingerprint, hud_control):
   return sys_warning, sys_state, left_lane_warning, right_lane_warning
 
 
+def optech_driver_steer_limits(apply_torque, apply_torque_last, driver_torque, P, base, limit):
+  """selfdrive.car.apply_driver_steer_torque_limits for a '최대 조향 힘' above the car's own (values.optech_steer_max).
+  The driver override is the car's own: the same driver torque gives the same cap as with STEER_MAX = base. Only while
+  the driver is not holding against openpilot (the cap would be the full base) may the torque go on past base, up to
+  limit. Same rate limits (STEER_DELTA_UP / DOWN), so a cap coming down is a ramp, not a jump. limit == base gives
+  exactly apply_driver_steer_torque_limits."""
+  driver_max_torque = base + (P.STEER_DRIVER_ALLOWANCE + driver_torque * P.STEER_DRIVER_FACTOR) * P.STEER_DRIVER_MULTIPLIER
+  driver_min_torque = -base + (-P.STEER_DRIVER_ALLOWANCE + driver_torque * P.STEER_DRIVER_FACTOR) * P.STEER_DRIVER_MULTIPLIER
+  max_steer_allowed = limit if driver_max_torque >= base else max(driver_max_torque, 0)
+  min_steer_allowed = -limit if driver_min_torque <= -base else min(driver_min_torque, 0)
+  apply_torque = clip(apply_torque, min_steer_allowed, max_steer_allowed)
+
+  if apply_torque_last > 0:
+    apply_torque = clip(apply_torque, max(apply_torque_last - P.STEER_DELTA_DOWN, -P.STEER_DELTA_UP),
+                        apply_torque_last + P.STEER_DELTA_UP)
+  else:
+    apply_torque = clip(apply_torque, apply_torque_last - P.STEER_DELTA_UP,
+                        min(apply_torque_last + P.STEER_DELTA_DOWN, P.STEER_DELTA_UP))
+
+  return int(round(float(apply_torque)))
+
+
 class CarController:
   def __init__(self, dbc_name, CP, VM):
     self.CP = CP
     self.params = CarControllerParams(CP)
-    self.ldws_car = Params().get_bool("OptechLdwsCar")  # 토글 > LDWS 차량 (read at start: reboot to apply)
+    # 조향 탭 '최대 조향 힘' (values.optech_steer_max): torque counted in units of the car's own STEER_MAX (steer_base),
+    # only the limit may be higher. steer_base == steer_limit (menu 0) = exactly the old code path
+    self.steer_base, self.steer_limit = optech_steer_max(CP, self.params.STEER_MAX)
+    self.ldws_car =Params().get_bool("OptechLdwsCar")  # 토글 > LDWS 차량 (read at start: reboot to apply)
     # MDPS 저속개조: LKAS11 and CLU11 also to the MDPS on bus 1 (HyundaiFlags.MDPS_BUS1, set from the fingerprint)
     self.mdps_bus1 = bool(CP.flags & HyundaiFlags.MDPS_BUS1)
     # Kia Ray EV: own 8-byte LFAHDA_MFC and the LKA icon in LKAS11, like carrot (HyundaiFlags.SEND_LFA_8BYTE)
@@ -191,10 +217,14 @@ class CarController:
     hud_control = CC.hudControl
 
     # steering torque
-    new_steer = int(round(actuators.steer * self.params.STEER_MAX))
+    new_steer = int(round(actuators.steer * self.steer_base))
     self.params.STEER_DELTA_UP = self.steerDeltaUp
     self.params.STEER_DELTA_DOWN = self.steerDeltaDown
-    apply_steer = apply_driver_steer_torque_limits(new_steer, self.apply_steer_last, CS.out.steeringTorque, self.params)
+    if self.steer_limit == self.steer_base:
+      apply_steer = apply_driver_steer_torque_limits(new_steer, self.apply_steer_last, CS.out.steeringTorque, self.params)
+    else:
+      apply_steer = optech_driver_steer_limits(new_steer, self.apply_steer_last, CS.out.steeringTorque, self.params,
+                                               self.steer_base, self.steer_limit)
 
     if not CC.latActive:
       apply_steer = 0
@@ -488,7 +518,7 @@ class CarController:
         can_sends.append(hyundaican.create_frt_radar_opt(self.packer))
 
     new_actuators = actuators.copy()
-    new_actuators.steer = apply_steer / self.params.STEER_MAX
+    new_actuators.steer = apply_steer / self.steer_base  # above 1.0 only with a higher '최대 조향 힘'
     new_actuators.accel = accel
 
     try:

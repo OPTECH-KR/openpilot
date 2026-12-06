@@ -1331,6 +1331,40 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
     {"사용 안 함", "도로 설계 기준", "당근 방식"}, 2));
   steerToggles->addItem(new CValueControl("AutoCurveSpeedFactor", "커브 감속 비율", "커브 감속 정도입니다(%). 높이면 커브에서 더 빨리 달리고, 낮추면 더 많이 감속합니다.", ROAD_ICON, 50, 300, 1));
   steerToggles->addItem(carrot_section("조향 세부 (커브에서 덜 꺾이거나 너무 꺾일 때)"));
+  // OptechSteerMax '최대 조향 힘' (hyundai values.optech_steer_max, read when controlsd starts). 2026-12-06 Niro Hybrid
+  // 2019 tester: 255 ran out in tight curves. Only the LIMIT goes up: torque below the car's own STEER_MAX is exactly
+  // as before (unlike carrot's CustomSteerMax, which scales all steering). 0 = the car's own value
+  {
+    auto sm_btn = new ButtonControl("", "선택",
+      "급한 커브에서 핸들을 끝까지 못 꺾고 바깥으로 밀릴 때 올립니다. "
+      "평소 핸들 힘은 그대로이고, 차 기본값보다 더 큰 힘이 필요할 때만 여기서 고른 값까지 더 씁니다.\n"
+      "차 기본값: 일부 차(니로 하이브리드 2019, K7 2016~2019, 쏘렌토 2018 등)는 255, 대부분의 차는 409입니다. "
+      "차 기본값보다 낮은 값을 고르면 차 기본값을 씁니다.\n"
+      "너무 올리면 차의 조향 장치(MDPS)가 오류를 내서 계기판 경고와 함께 조향이 잠시 끊길 수 있습니다. "
+      "한 단계씩 올려 보고, 오류가 나면 한 단계 내리세요. "
+      "운전자가 핸들을 반대로 잡으면 지금과 똑같이 힘이 줄어듭니다. "
+      "CAN FD 차는 판다 한계(270) 때문에 바뀌지 않습니다. 바꾼 뒤 재부팅해야 적용됩니다.");
+    const QList<int> sm_vals = {0, 300, 330, 360, 384, 409, 450, 509};
+    QStringList sm_names;
+    for (int v : sm_vals) sm_names << (v == 0 ? QString("차 기본값") : QString::number(v));
+    auto sm_index = [=]() {
+      const int i = sm_vals.indexOf(std::atoi(Params().get("OptechSteerMax").c_str()));
+      return i < 0 ? 0 : i;
+    };
+    auto sm_refresh = [=]() { sm_btn->setTitle("최대 조향 힘: " + sm_names[sm_index()]); };
+    QObject::connect(sm_btn, &ButtonControl::clicked, [=]() {
+      const QString cur = sm_names[sm_index()];
+      const QString sel = MultiOptionDialog::getSelection("최대 조향 힘", sm_names, cur, this);
+      if (sel.isEmpty() || sel == cur) return;
+      Params().put("OptechSteerMax", std::to_string(sm_vals[sm_names.indexOf(sel)]));
+      sm_refresh();
+      ConfirmationDialog::alert("기기를 다시 켜야 적용됩니다.", this);
+    });
+    sm_refresh();
+    choice_refresh.append(sm_refresh);
+    optech_web_choice(sm_btn, "OptechSteerMax", sm_names, optech_int_values(sm_vals), true);
+    steerToggles->addItem(sm_btn);
+  }
   steerToggles->addItem(new CValueControl("SteerRatioApply", "조향비 고정", "핸들을 돌린 만큼 바퀴가 꺾이는 비율(조향비)을 고정합니다(0.1 단위, 150=15.0). 0:자동 학습값 사용", ROAD_ICON, 0, 300, 2));
   steerToggles->addItem(new CValueControl("LiveSteerRatioApply", "실시간 조향비 적용", "자동으로 학습한 조향비를 몇 %로 쓸지 정합니다. 커브에서 너무 많이 꺾이면(오버스티어) 낮추세요.", ROAD_ICON, 50, 110, 1));
   steerToggles->addItem(new CValueControl("SteerActuatorDelay", "조향 반응 지연 보정", "조향 명령을 보낸 뒤 실제로 핸들이 움직이기까지 걸리는 시간 보정입니다(0.01초 단위). 커브에서 늦게 꺾이면 조금 올려 보세요.", ROAD_ICON, 0, 100, 1));

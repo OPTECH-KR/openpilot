@@ -61,6 +61,34 @@ class CarControllerParams:
       self.STEER_DELTA_DOWN = 5
 
 
+# 조향 탭 '최대 조향 힘' (OptechSteerMax, 0 = the car's own STEER_MAX). 2026-12-06, Niro Hybrid 2019 tester (얌므): the
+# car's 255 ran out in tight curves (17:34 went wide). OPKR uses 384 for every HKG car, carrot lets the user set
+# CustomSteerMax. Unlike carrot this only raises the LIMIT: the torque still counts in units of the car's own STEER_MAX
+# (latcontrol steer_max = limit / base, carcontroller multiplies by base), so whatever stayed under the old limit is
+# exactly as before; only a request beyond it may now go up to the chosen value. The panda allows 509 (CAN,
+# safety_hyundai.h) and 270 (CAN FD), so the value is capped there; read once when the car starts.
+OPTECH_STEER_MAX_PANDA = 509
+OPTECH_STEER_MAX_PANDA_CANFD = 270
+
+
+def optech_steer_max(CP, base=None, value=None):
+  """(base, limit) torque units for '최대 조향 힘'. limit == base when the menu is 0, below the car's own, an
+  angle-steering car or unreadable, so everything stays as it was."""
+  if base is None:
+    base = CarControllerParams(CP).STEER_MAX
+  if CP.steerControlType == car.CarParams.SteerControlType.angle:
+    return base, base
+  if value is None:
+    try:
+      from common.params import Params
+      value = int(Params().get("OptechSteerMax", encoding="utf8") or 0)
+    except Exception:  # noqa: BLE001
+      value = 0
+  cap = OPTECH_STEER_MAX_PANDA_CANFD if CP.carFingerprint in CANFD_CAR else OPTECH_STEER_MAX_PANDA
+  limit = min(int(value), cap)
+  return base, (limit if limit > base else base)
+
+
 class HyundaiFlags(IntFlag):
   CANFD_HDA2 = 1
   CANFD_ALT_BUTTONS = 2
