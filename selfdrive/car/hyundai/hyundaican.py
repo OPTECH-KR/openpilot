@@ -308,3 +308,28 @@ def create_frt_radar_opt(packer):
     "CF_FCA_Equip_Front_Radar": 1,
   }
   return packer.make_can_msg("FRT_RADAR11", 0, frt_radar11_values)
+
+
+def create_clu11_to_mdps(packer, clu11, counter, speed):
+  """optech MDPS 저속개조 (from optech-hkg, OPKR enabled_speed): a copy of the car's CLU11 for the MDPS on bus 1 with the
+  speed replaced; its own alive counter (one step per message). The car's own copy keeps its buttons and speed."""
+  values = dict(clu11)
+  values["CF_Clu_Vanz"] = speed
+  values["CF_Clu_AliveCnt1"] = counter
+  return packer.make_can_msg("CLU11", 1, values)
+
+
+def create_mdps12(packer, frame, mdps12):
+  """optech MDPS 저속개조 (from optech-hkg, OPKR "send mdps12 to LKAS to prevent LKAS error"): the MDPS's MDPS12 for the
+  camera with 'not taking torque' (ToiActive 0 / ToiUnavail 1): the MDPS now steers at low speed, which the stock camera
+  must not see. The panda gives the camera this one instead of the real one while openpilot sends it."""
+  values = dict(mdps12)
+  values["CF_Mdps_ToiActive"] = 0
+  values["CF_Mdps_ToiUnavail"] = 1
+  values["CF_Mdps_MsgCount2"] = frame % 0x100
+  values["CF_Mdps_Chksum2"] = 0
+
+  dat = packer.make_can_msg("MDPS12", 2, values)[2]
+  values["CF_Mdps_Chksum2"] = sum(dat) % 256
+
+  return packer.make_can_msg("MDPS12", 2, values)

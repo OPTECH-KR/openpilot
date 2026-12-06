@@ -21,7 +21,8 @@ int get_health_pkt(void *dat) {
   health->safety_rx_invalid_pkt = safety_rx_invalid;
   health->tx_buffer_overflow_pkt = tx_buffer_overflow;
   health->rx_buffer_overflow_pkt = rx_buffer_overflow;
-  health->gmlan_send_errs_pkt = gmlan_send_errs;
+  // optech 2026-12-06: no GMLAN on a comma two - the MDPS 저속개조 report instead (safety/safety_mdps_probe.h)
+  health->gmlan_send_errs_pkt = (gmlan_send_errs != 0U) ? gmlan_send_errs : mdps_probe_report();
   health->car_harness_status_pkt = harness.status;
   health->safety_mode_pkt = (uint8_t)(current_safety_mode);
   health->safety_param_pkt = current_safety_param;
@@ -312,6 +313,11 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
 
     // **** 0xdc: set safety mode
     case 0xdc:
+      // optech 2026-12-06 MDPS 저속개조: NOOUTPUT param bit 0 from boardd = openpilot drives another brand here
+      // (OptechMdpsProbeOff): the panda stops looking for an MDPS line (safety/safety_mdps_probe.h)
+      if (req->param1 == SAFETY_NOOUTPUT) {
+        mdps_probe_set_off((req->param2 & 1U) != 0U);
+      }
       set_safety_mode(req->param1, (uint16_t)req->param2);
       break;
     // **** 0xdd: get healthpacket and CANPacket versions

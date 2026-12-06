@@ -21,6 +21,13 @@ const int HYUNDAI_PARAM_NON_SCC_NO_TCS = 2048;
 // the cars without SCC). Set only while one of those menus is on (selfdrive/car/hyundai/interface.py); without it
 // nothing below changes. See hyundai_optech_resume_update
 const int HYUNDAI_PARAM_OPTECH_RESUME = 4096;
+// MDPS 저속개조 (optech 2026-12-06, from optech-hkg 2026-11-29..12-05): the MDPS is cut from the car's C-CAN and wired
+// to the panda bus 1 only (OPKR mdpsBus). The panda joins the two (car + camera <-> MDPS), takes the driver torque from
+// bus 1, and openpilot sends LKAS11 and CLU11 (speed shown as 60 km/h below 60 while steering, so the MDPS steers at
+// low speed) to bus 1
+const int HYUNDAI_PARAM_MDPS_BUS1 = 8192;
+// ... wired to the harness pins of the OBD-II lines: bus 1 stays in CAN_MODE_OBD_CAN2 in the Hyundai car modes
+const int HYUNDAI_PARAM_MDPS_OBD = 16384;
 const uint32_t HYUNDAI_RESUME_ARM_WINDOW = 1000000U;  // us: the brake may show up to 1 s after controls went off
 
 const uint8_t HYUNDAI_PREV_BUTTON_SAMPLES = 8;  // roughly 160 ms
@@ -45,6 +52,8 @@ bool hyundai_non_scc_pedal = false;
 bool hyundai_non_scc_pedal_strong = false;
 bool hyundai_non_scc_no_tcs = false;
 bool hyundai_optech_resume = false;
+bool hyundai_mdps_bus1 = false;  // MDPS 저속개조 (HYUNDAI_PARAM_MDPS_BUS1, or found by the panda: safety_mdps_probe.h)
+bool hyundai_mdps_obd = false;   // ... on the OBD-II lines (HYUNDAI_PARAM_MDPS_OBD)
 bool hyundai_resume_armed = false;      // controls went off with the brake while openpilot stayed on
 bool hyundai_resume_blocked = true;     // the driver's CANCEL / cruise button, or openpilot off, since controls came on
 bool hyundai_resume_allowed_prev = false;
@@ -64,6 +73,9 @@ void hyundai_common_init(uint16_t param) {
   hyundai_non_scc_pedal_strong = hyundai_non_scc_pedal && GET_FLAG(param, HYUNDAI_PARAM_NON_SCC_PEDAL_STRONG);
   hyundai_non_scc_no_tcs = hyundai_non_scc && GET_FLAG(param, HYUNDAI_PARAM_NON_SCC_NO_TCS);
   hyundai_optech_resume = !hyundai_non_scc && GET_FLAG(param, HYUNDAI_PARAM_OPTECH_RESUME);
+  // openpilot's flag, or the panda found the MDPS itself at power-on (safety_mdps_probe.h): keep it joined to the car
+  hyundai_mdps_bus1 = GET_FLAG(param, HYUNDAI_PARAM_MDPS_BUS1) || mdps_probe_found();
+  hyundai_mdps_obd = GET_FLAG(param, HYUNDAI_PARAM_MDPS_BUS1) && GET_FLAG(param, HYUNDAI_PARAM_MDPS_OBD);
   hyundai_resume_armed = false;
   hyundai_resume_blocked = true;
   hyundai_resume_allowed_prev = false;

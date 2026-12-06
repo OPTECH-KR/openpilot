@@ -60,6 +60,14 @@ safety_config current_safety_config;
 bool safety_rx_hook(const CANPacket_t *to_push) {
   bool controls_allowed_prev = controls_allowed;
 
+  // optech 2026-12-06: MDPS 저속개조 found by the panda itself (safety/safety_mdps_probe.h), only in the modes it
+  // matters (idle before / without openpilot, openpilot's VIN / FW query, Hyundai / Kia)
+  if ((current_safety_mode == SAFETY_SILENT) || (current_safety_mode == SAFETY_NOOUTPUT) ||
+      (current_safety_mode == SAFETY_ELM327) || (current_safety_mode == SAFETY_HYUNDAI) ||
+      (current_safety_mode == SAFETY_HYUNDAI_LEGACY)) {
+    mdps_probe_rx(to_push);
+  }
+
   bool valid = rx_msg_safety_check(to_push, &current_safety_config, current_hooks);
   if (valid) {
     current_hooks->rx(to_push);
@@ -701,3 +709,6 @@ void pcm_cruise_check(bool cruise_engaged) {
   }
   cruise_engaged_prev = cruise_engaged;
 }
+
+// optech 2026-12-06: MDPS 저속개조 (after the safety globals; declared in safety_declarations.h)
+#include "safety/safety_mdps_probe.h"

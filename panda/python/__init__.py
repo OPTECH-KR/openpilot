@@ -252,6 +252,8 @@ class Panda:
   FLAG_HYUNDAI_NON_SCC_PEDAL_STRONG = 1024  # optech: ... Ray EV strong pedal scaling
   FLAG_HYUNDAI_NON_SCC_NO_TCS = 2048  # optech: ... no TCS13 (Porter II EV)
   FLAG_HYUNDAI_OPTECH_RESUME = 4096  # optech: HKG > 브레이크 후 다시 켜기 / 악셀로 다시 켜기 (CAN with SCC)
+  FLAG_HYUNDAI_MDPS_BUS1 = 8192  # optech 2026-12-06: MDPS 저속개조 - the MDPS on the panda's bus 1 only (from optech-hkg)
+  FLAG_HYUNDAI_MDPS_OBD = 16384  # optech: ... wired to the OBD-II lines (bus 1 stays there)
 
   FLAG_TESLA_POWERTRAIN = 1
   FLAG_TESLA_LONG_CONTROL = 2

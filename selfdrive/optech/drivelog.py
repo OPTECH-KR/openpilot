@@ -133,6 +133,7 @@ class DriveLog:
     self.prev_vset = None      # set speed as the screen shows it, while on (set_speed_events)
     # panda: safety mode (the moment openpilot takes the car's messages over), faults, CAN errors
     self.prev_panda = None
+    self.prev_mdps_join = None
     self.prev_panda_errs = None
     self.next_panda_err_event = 0.
 
@@ -389,6 +390,18 @@ class DriveLog:
       self.event("panda safety {} ({}) allowed {} fault {} [{}] harness {} heartbeatLost {} ign {}".format(*state)
                  + (f" (was {self.prev_panda[0]})" if self.prev_panda is not None else ""))
     self.prev_panda = state
+    # optech 2026-12-06 MDPS 저속개조 (from optech-hkg): when the panda joined the MDPS after its power-on (panda
+    # safety_mdps_probe.h report in gmlanSendErrs; a comma two has no GMLAN). Only when an MDPS talked on bus 1;
+    # ordinary cars get no line.
+    rep = getattr(p, "gmlanSendErrs", 0)
+    if rep != self.prev_mdps_join and (rep >> 31) & 1 and (rep >> 12) & 4095:
+      how = {0: "not joined by the panda", 1: "fast (MDPS-only line)", 2: "after CLU11+WHL+EMS", 3: "harness bus 1"}
+      delay = rep & 4095
+      flags = [n for bit, n in ((27, "MDPS on bus 0"), (26, "car msgs on OBD"), (25, "other ids on OBD")) if (rep >> bit) & 1]
+      self.event(f"panda MDPS join: {how.get((rep >> 28) & 7, '?')}, first MDPS frame {((rep >> 12) & 4095) / 100:.2f} s "
+                 f"after the panda's power-on, joined " + ("-" if delay == 4095 else f"{delay / 100:.2f} s later")
+                 + (f" [{', '.join(flags)}]" if flags else ""))
+    self.prev_mdps_join = rep
     # spst's pandaState (legacypilot) has no CAN error counters (and the C2 boardd fills no canState): count
     # controlsd's CAN receive errors (controlsState.canErrorCounter) and the panda's rx / tx buffer overflows.
     # (It read pandaState.canErrorCounter, which does not exist: every step stopped here, so the drive file had

@@ -6,6 +6,18 @@
 
 int power_save_status = POWER_SAVE_STATUS_DISABLED;
 
+// optech 2026-12-06 MDPS 저속개조 (safety/safety_mdps_probe.h, from optech-hkg): once the panda joined an MDPS line,
+// that line stays on in power save too (car off with the panda kept powered: the MDPS joins at once at the next
+// start, and an MDPS still awake never loses the car)
+static void mdps_keep_line_on(bool power_save) {
+  if (power_save && mdps_probe_found()) {
+    current_board->enable_can_transceiver(2U, true);
+    if (current_board->has_obd) {
+      current_board->enable_can_transceiver(4U, true);
+    }
+  }
+}
+
 void set_power_save_state(int state) {
 
   bool is_valid_state = (state == POWER_SAVE_STATUS_ENABLED) || (state == POWER_SAVE_STATUS_DISABLED);
@@ -24,7 +36,9 @@ void set_power_save_state(int state) {
       } else {
         llcan_irq_disable(cans[2]);
       }
-      llcan_irq_disable(cans[1]);
+      if (!mdps_probe_found()) {  // optech: bus 1 joins an MDPS line (mdps_keep_line_on)
+        llcan_irq_disable(cans[1]);
+      }
     } else {
       print("disable power savings\n");
       if (current_board->has_gps) {
@@ -44,6 +58,7 @@ void set_power_save_state(int state) {
     }
 
     current_board->enable_can_transceivers(enable);
+    mdps_keep_line_on(!enable);
 
     // Switch EPS/GPS
     if (enable) {

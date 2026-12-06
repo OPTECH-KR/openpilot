@@ -277,3 +277,16 @@ int alternative_experience = 0;
 uint32_t safety_mode_cnt = 0U;
 // allow 1s of transition timeout after relay changes state before assessing malfunctioning
 const uint32_t RELAY_TRNS_TIMEOUT = 1U;
+
+// optech 2026-12-06 (from optech-hkg, car-tested there 12-05): MDPS 저속개조 found by the panda itself from power-on
+// (safety/safety_mdps_probe.h, included at the end of safety.h); the board side is in main.c
+bool mdps_probe_found(void);
+bool mdps_probe_loop(void);
+bool mdps_probe_idle_join(void);  // safety_defaults.h: join in SILENT / NOOUTPUT / ELM327 (relay off)
+void mdps_probe_rx(const CANPacket_t *to_push);
+bool mdps_probe_wants_obd(void);
+bool mdps_probe_keep_live(void);
+void mdps_probe_set_off(bool off);
+uint32_t mdps_probe_report(void);
+extern bool mdps_probe_obd_lines;
+extern void (*mdps_probe_can_mode_hook)(void);  // main.c: the board's CAN mode switch (PC tests / libpanda: none)

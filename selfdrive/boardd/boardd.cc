@@ -118,6 +118,13 @@ void sync_time(Panda *panda, SyncTimeDir dir) {
   }
 }
 
+// optech 2026-12-06 MDPS 저속개조: NOOUTPUT param bit 0 = openpilot drives another brand here (OptechMdpsProbeOff,
+// written by selfdrive/car/car_helpers.py get_car): the panda stops looking for an MDPS line on the OBD-II lines
+// (panda/board/safety/safety_mdps_probe.h). Read only when NOOUTPUT is sent (a change of state).
+static uint16_t optech_nooutput_param() {
+  return Params().getBool("OptechMdpsProbeOff") ? 1U : 0U;
+}
+
 bool safety_setter_thread(std::vector<Panda *> pandas) {
   LOGD("Starting safety setter thread");
 
@@ -357,7 +364,7 @@ std::optional<bool> send_panda_states(PubMaster *pm, const std::vector<Panda *> 
 
     // Make sure CAN buses are live: safety_setter_thread does not work if Panda CAN are silent and there is only one other CAN node
     if (health.safety_mode_pkt == (uint8_t)(cereal::CarParams::SafetyModel::SILENT)) {
-      panda->set_safety_model(cereal::CarParams::SafetyModel::NO_OUTPUT);
+      panda->set_safety_model(cereal::CarParams::SafetyModel::NO_OUTPUT, optech_nooutput_param());
     }
 
     bool power_save_desired = !ignition_local;
@@ -370,7 +377,7 @@ std::optional<bool> send_panda_states(PubMaster *pm, const std::vector<Panda *> 
 
     // set safety mode to NO_OUTPUT when car is off. ELM327 is an alternative if we want to leverage athenad/connect
     if (!ignition_local && (health.safety_mode_pkt != (uint8_t)(cereal::CarParams::SafetyModel::NO_OUTPUT))) {
-      panda->set_safety_model(cereal::CarParams::SafetyModel::NO_OUTPUT);
+      panda->set_safety_model(cereal::CarParams::SafetyModel::NO_OUTPUT, optech_nooutput_param());
     }
 
     if (!panda->comms_healthy()) {

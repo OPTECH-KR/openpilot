@@ -16,7 +16,7 @@ from openpilot.system.swaglog import cloudlog
 from openpilot.system.version import is_release_branch, get_short_branch
 from openpilot.selfdrive.boardd.boardd import can_list_to_can_capnp
 from openpilot.selfdrive.car.car_helpers import get_car, get_startup_event, get_one_can
-from openpilot.selfdrive.car.hyundai.values import optech_cruise_rule
+from openpilot.selfdrive.car.hyundai.values import optech_cruise_rule, HyundaiFlags
 from openpilot.selfdrive.car.hyundai import pedal as hkg_pedal
 from openpilot.selfdrive.controls.lib.lateral_planner import CAMERA_OFFSET
 from openpilot.selfdrive.controls.lib.drive_helpers import VCruiseHelper, get_lag_adjusted_curvature, V_CRUISE_MAX, \
@@ -184,6 +184,20 @@ class Controls:
     self.ray_auto_engage = self.ray_pedal and self.params.get_bool(hkg_pedal.AUTO_ENGAGE_PARAM)
     self.ray_auto_engage_frames = 0
     self.ray_auto_engaged = False  # the last engage came from 오토인게이지 (steering only)
+    # optech MDPS 저속개조 (2026-12-06, from optech-hkg 11c058c65, OPKR's way: the Niro tester steered 3.5-40 km/h with
+    # the cruise main only, SET never pressed). The cruise button rule already turns steering on when the driver turns
+    # the cruise standby on (interface pcmEnable) - but only at that instant: main pressed in P or during calibration,
+    # or any disengage later (R gear, a fault) left steering off until the main was pressed again. Here, while the main
+    # is on, steering comes back by itself 0.5 s after nothing blocks it. The driver's CANCEL (held) or main off stops
+    # that until the next main off -> on. MDPS 저속개조 cars only (HyundaiFlags.MDPS_BUS1), every other car as before.
+    # Only where the car itself shows the cruise main (the car's SCC / regular cruise control): with openpilot long the
+    # main is not the car's (cruiseState.available is on all the time) and SET / RES turn openpilot on, as before
+    self.mdps_main_engage = self.CP.carName == "hyundai" and bool(self.CP.flags & HyundaiFlags.MDPS_BUS1) and \
+                            self.cruise_rule and not self.CP.openpilotLongitudinalControl
+    self.mdps_main_armed = False
+    self.mdps_main_prev = False
+    self.mdps_main_wait = 0
+    self.mdps_main_engaged = False  # the last engage came from it (steering only)
     self.ray_gas_prev = False
     # HKG > 오토홀드 때 오픈파일럿 유지 (hyundai interface auto_hold_keep, as optech-hkg): while the car's auto hold holds,
     # speed control waits (no accel and no override, so the SCC messages say off and the car keeps holding) and steering
@@ -661,6 +675,7 @@ class Controls:
     self.soft_disable_timer = max(0, self.soft_disable_timer - 1)
 
     self.current_alert_types = [ET.PERMANENT]
+    self.mdps_main_arm_step(CS)  # optech MDPS 저속개조: cruise main on = steering comes back by itself
 
     # ENABLED, SOFT DISABLING, PRE ENABLING, OVERRIDING
     if self.state != State.disabled:
@@ -718,11 +733,16 @@ class Controls:
     # DISABLED
     elif self.state == State.disabled:
       auto_engage = self.ray_auto_engage_step(CS)
-      if self.events.contains(ET.ENABLE) or auto_engage:
+      mdps_main = self.mdps_main_step()
+      if self.events.contains(ET.ENABLE) or auto_engage or mdps_main:
         if self.events.contains(ET.NO_ENTRY):
           self.current_alert_types.append(ET.NO_ENTRY)
 
         else:
+          self.mdps_main_engaged = mdps_main and not auto_engage and not self.events.contains(ET.ENABLE)
+          self.mdps_main_wait = 0
+          if self.mdps_main_engaged:
+            self.mdps_diag(f"크루즈 메인 켜짐 -> 조향 저절로 다시 켜짐 ({CS.vEgo * 3.6:.0f} km/h)")
           self.ray_auto_engaged = auto_engage and not self.events.contains(ET.ENABLE)
           self.ray_auto_engage = False  # once per drive, and not after the driver's own SET / RES (carrot)
           if self.events.contains(ET.PRE_ENABLE):
@@ -917,6 +937,35 @@ class Controls:
     if not getattr(self.CI.CS, "ray_ipedal", True):
       return "not in i-pedal mode"
     return ""
+
+  def mdps_main_arm_step(self, CS):
+    """optech MDPS 저속개조: the cruise main turning on arms steering-only engage; main off or the driver's CANCEL
+    (held, buttonCancel) disarms it"""
+    if not self.mdps_main_engage:
+      return
+    main_on = CS.cruiseState.available
+    if main_on and not self.mdps_main_prev:
+      self.mdps_main_armed = True
+    elif not main_on:
+      self.mdps_main_armed = False
+    if self.mdps_main_armed and EventName.buttonCancel in self.events.names:
+      self.mdps_main_armed = False
+      self.mdps_diag("CANCEL -> 크루즈 메인을 껐다 켤 때까지 조향 저절로 켜기 멈춤")
+    self.mdps_main_prev = main_on
+
+  def mdps_main_step(self):
+    """optech MDPS 저속개조: True once the main is on (armed) and nothing has blocked an engage for 0.5 s (D, calibration
+    done, ...); waits silently while something does, so no '사용 불가' alert keeps popping up"""
+    if self.mdps_main_armed and not self.events.contains(ET.NO_ENTRY) and not self.events.contains(ET.ENABLE):
+      self.mdps_main_wait += 1
+      return self.mdps_main_wait >= int(0.5 / DT_CTRL)
+    self.mdps_main_wait = 0
+    return False
+
+  @staticmethod
+  def mdps_diag(text):
+    from openpilot.selfdrive.optech.drivelog import diag_write
+    diag_write("MDPS 저속개조: " + text)
 
   def ray_auto_engage_step(self, CS):
     """Kia Ray EV comma pedal 오토인게이지 (RayAutoEngage, carrot AutoEngage 2): True once the car has been in D with
