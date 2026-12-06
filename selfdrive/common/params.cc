@@ -225,7 +225,10 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "ShowGpsInfo", PERSISTENT },
     { "AutoShutdown", PERSISTENT },
     { "GpsCheck", CLEAR_ON_MANAGER_START },
-    { "GpsSource", PERSISTENT },
+    { "GpsSource", PERSISTENT },  // not read since 2026-12-06 (OptechGpsSource below)
+    // 고급 > 'GPS 종류' (2026-12-06, same key and values as optech-spst): 0 자동, 1 판다 GPS, 2 폰 내장 GPS (hkg default)
+    { "OptechGpsSource", PERSISTENT },
+    { "OptechGpsActive", CLEAR_ON_MANAGER_START },  // the GPS picked this boot: "panda" or "phone" (boardd, manager)
     { "EngageWithLong", PERSISTENT },
     { "AngleSteerMaxGain", PERSISTENT },
     { "CcOnlySpeedButtons", PERSISTENT },

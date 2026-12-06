@@ -21,7 +21,7 @@ class Pigeon {
   static Pigeon* connect(const char * tty);
   virtual ~Pigeon(){};
 
-  void init();
+  bool init();  // optech 2026-12-06: false when the uBlox never answered (10 tries, ~17 s)
   void stop();
   bool wait_for_ack();
   bool wait_for_ack(const std::string &ack, const std::string &nack, int timeout_ms = 1000);

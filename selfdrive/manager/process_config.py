@@ -1,4 +1,5 @@
 import os
+from typing import List
 
 from cereal import car
 from common.params import Params
@@ -15,10 +16,25 @@ else:
   dp_dm = True
   Params().put("ShowDmInfo", "1")
 
-# GPS: always the phone built-in GPS on the C2/EON (gpsd). The panda/uno uBlox (ubloxd) path stays in the code but is
-# not used: with the selector removed, GpsSource is pinned to "1" in manager.py.
-# Only one of them runs, since both publish gpsLocationExternal and ubloxGnss.
-gps_phone = EON  # not read from GpsSource: process_config is imported before manager pins the params
+# GPS on the C2 / EON (고급 > 'GPS 종류', OptechGpsSource 0 자동 / 1 판다 GPS / 2 폰 내장 GPS, 2026-12-06): the panda
+# uBlox (boardd pigeon_thread -> ubloxd) or the phone built-in GPS (gpsd). Only one of them may run, since both publish
+# gpsLocationExternal and ubloxGnss: manager_thread passes the other one in not_run (gps_not_run below).
+# boardd picks at start and writes OptechGpsActive ("panda" / "phone"). Until then the phone GPS runs when the menu says
+# 폰 내장 GPS (the hkg default: exactly as every C2 / EON since 11-18), else neither.
+def gps_active(params: Params) -> str:
+  try:
+    active = params.get("OptechGpsActive", encoding="utf8") or ""
+    if active in ("panda", "phone"):
+      return active
+    return "" if params.get("OptechGpsSource", encoding="utf8") in ("0", "1") else "phone"
+  except Exception:  # noqa: BLE001
+    return "phone"
+
+def gps_not_run(params: Params) -> List[str]:
+  if not EON:
+    return []
+  active = gps_active(params)
+  return [name for name, src in (("ubloxd", "panda"), ("gpsd", "phone")) if active != src]
 
 def isdriverview(started: bool, params: Params, CP: car.CarParams) -> bool:
   return dp_dm and params.get_bool("IsDriverViewEnabled")  # type: ignore
@@ -35,9 +51,10 @@ procs = [
   NativeProcess("proclogd", "selfdrive/proclogd", ["./proclogd"]),
   NativeProcess("sensord", "selfdrive/sensord", ["./sensord"], enabled=not PC, persistent=EON, sigkill=EON),
   # persistent: also parses offroad, for the GPS check screen (it idles when boardd publishes no ubloxRaw)
-  NativeProcess("ubloxd", "selfdrive/locationd", ["./ubloxd"], enabled=(not PC or WEBCAM) and not gps_phone, persistent=True),
+  # ubloxd / gpsd: only the one 'GPS 종류' picked runs on EON (gps_not_run above)
+  NativeProcess("ubloxd", "selfdrive/locationd", ["./ubloxd"], enabled=(not PC or WEBCAM), persistent=True),
   # phone GPS; it starts the GPS engine only onroad or during the GPS check
-  NativeProcess("gpsd", "selfdrive/sensord", ["./_gpsd"], enabled=gps_phone, persistent=True),
+  NativeProcess("gpsd", "selfdrive/sensord", ["./_gpsd"], enabled=EON, persistent=True),
   NativeProcess("ui", "selfdrive/ui", ["./ui"], persistent=True, watchdog_max_dt=(5 if TICI else None)),
   NativeProcess("soundd", "selfdrive/ui/soundd", ["./soundd"], persistent=True),
   NativeProcess("locationd", "selfdrive/locationd", ["./locationd"]),
