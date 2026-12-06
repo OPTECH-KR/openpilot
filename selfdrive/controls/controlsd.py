@@ -45,6 +45,7 @@ NOSENSOR = "NOSENSOR" in os.environ
 IGNORE_PROCESSES = {"uploader", "drivelog", "deleter", "loggerd", "logmessaged", "tombstoned", "statsd",
                     "logcatd", "proclogd", "clocksd", "updated", "timezoned", "manage_athenad", "laikad"} | \
                    {k for k, v in managed_processes.items() if not v.enabled}
+GPS_PROCESSES = ("ubloxd", "gpsd")  # only one of them runs on EON / C2 (process_config.py gps_not_run)
 
 ThermalStatus = log.DeviceState.ThermalStatus
 State = log.ControlsState.OpenpilotState
@@ -528,7 +529,11 @@ class Controls:
 
       # Check if all manager processes are running
       if self.sm.updated['managerState']:  # 2 Hz; rebuilding the set every frame cost about 0.1 ms
-        self.not_running = {p.name for p in self.sm['managerState'].processes if not p.running}
+        # optech 2026-12-06: ubloxd / gpsd (고급 > 'GPS 종류'): the manager runs only the GPS picked, the other one is
+        # enabled but never started (not_run, shouldBeRunning False). e5a08052f counted it as not running: every C2 /
+        # EON got '프로그램 일부가 멈춤' and could not engage (K5 JF tester). A started GPS program that died still counts.
+        self.not_running = {p.name for p in self.sm['managerState'].processes
+                            if not p.running and (p.shouldBeRunning or p.name not in GPS_PROCESSES)}
       if self.sm.rcv_frame['managerState'] and (self.not_running - IGNORE_PROCESSES):
         self.events.add(EventName.processNotRunning)
 
