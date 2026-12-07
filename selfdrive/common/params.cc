@@ -335,6 +335,7 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "StopAccelApply", PERSISTENT },
     { "StartAccelApply", PERSISTENT },
     { "dp_long_use_krkeegen_tune", PERSISTENT },
+    { "OptechE2EStopPull", PERSISTENT },
     { "TrafficStopDistanceAdjust", PERSISTENT },
     { "AutoSpeedUptoRoadSpeedLimit", PERSISTENT },
     { "ApplyLongDynamicCost", PERSISTENT },
