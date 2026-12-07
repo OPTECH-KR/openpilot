@@ -91,7 +91,7 @@ def desired_follow_distance(v_ego, v_lead):
 E2E_STOP_PULL_MAX_DECEL = 2.0  # m/s^2: never pull the stop point closer than this braking from the current speed allows
 
 def optech_e2e_stop_pull(x, v, a, pull, v_ego, t_idxs=T_IDXS):
-  """optech 2026-12-07 'E2E 정지 위치 당기기' (K5 JF tester: E2E red-light stops ~1 car length past the stop line).
+  """optech 2026-12-07 'E2E 정지선 앞 여유' (K5 JF tester: E2E red-light stops ~1 car length past the stop line).
   When the model plans a full stop (end speed ~0), make the same plan stop `pull` m earlier: space is shrunk by
   d_new/d while the speed profile over distance is kept (v(0) stays the current speed), i.e. times shrink by
   d_new/d, speeds are read at stretched times and accels grow by d/d_new. The blended MPC follows the model
@@ -273,7 +273,7 @@ class LongitudinalMpc:
     self.trafficStopDistanceAdjust = 0.
     self.applyLongDynamicCost = False
     self.startAssist = False  # optech '정체 구간 출발 보조' (dp_long_use_krkeegen_tune, same key as optech-spst)
-    self.e2eStopPull = 0.  # optech 'E2E 정지 위치 당기기' (OptechE2EStopPull, m), see optech_e2e_stop_pull
+    self.e2eStopPull = 0.  # optech 'E2E 정지선 앞 여유' (OptechE2EStopPull, m), see optech_e2e_stop_pull
     self.e2eStopPullUsed = 0.
     self.trafficStopAccel = 1.
     self.trafficStopModelSpeed = True
@@ -544,7 +544,7 @@ class LongitudinalMpc:
 
       x_obstacles = np.column_stack([lead_0_obstacle,
                                      lead_1_obstacle])
-      # optech 'E2E 정지 위치 당기기': only for a model stop without any lead (red light / stop line)
+      # optech 'E2E 정지선 앞 여유': only for a model stop without any lead (red light / stop line)
       self.e2eStopPullUsed = 0.
       if self.e2eStopPull > 0. and not radarstate.leadOne.status:
         x, v, a, self.e2eStopPullUsed = optech_e2e_stop_pull(x, v, a, self.e2eStopPull, v_ego)
