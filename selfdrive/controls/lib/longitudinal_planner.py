@@ -28,6 +28,17 @@ A_CRUISE_MIN = -1.2
 A_CRUISE_MAX_VALS = [2.0, 1.4, 0.5, 0.2, 0.15]
 A_CRUISE_MAX_BP = [0., 40 * CV.KPH_TO_MS, 60 * CV.KPH_TO_MS, 80 * CV.KPH_TO_MS, 110 * CV.KPH_TO_MS, 140 * CV.KPH_TO_MS]
 
+# optech: Soul EV SK3 resume hold (2026-12-07 tester drive, 18:16-18:23). Openpilot long stayed on while the car's ESC
+# stopped taking the accel request for 1-6 s (TCS13 ACC_REQ 0 = carState.cruiseState.enabled, no brake pedal; the
+# car slowed by regen, e.g. 81 -> 61 km/h): the plan's speed ran on ahead, the PID wound up to 2.5, and when the ESC
+# took the request again the car shot past the set speed (+5..+11 km/h) and closed in on the lead. So, at 20 km/h or
+# more: while the car does not take the request the plan stays at the car's speed, and for a few seconds after it
+# takes it again (also after a brake resume, RES / + button, gas resume) the plan starts at most 1 km/h above it.
+RESUME_HOLD_CAR = "KIA SOUL EV (SK3)"  # selfdrive/car/hyundai/values.py CAR.KIA_SOUL_EV_SK3
+RESUME_HOLD_TIME = 4.0  # s
+RESUME_HOLD_MARGIN = 1.0 * CV.KPH_TO_MS
+RESUME_HOLD_MIN_V = 20.0 * CV.KPH_TO_MS  # slower (stop-and-go launches) unchanged
+
 # Lookup table for turns
 #_A_TOTAL_MAX_V = [1.7, 3.2]
 _A_TOTAL_MAX_V = [2.5, 3.2]
@@ -92,6 +103,63 @@ class LongitudinalPlanner:
     self.dynamic_endtoend_controller = DynamicEndtoEndController()
     self.auto_e2e_prev = None
     self.auto_e2e_log_frame = -1000
+    # optech Soul EV SK3 resume hold (RESUME_HOLD_CAR)
+    self.resume_hold_car = CP.carFingerprint == RESUME_HOLD_CAR and CP.openpilotLongitudinalControl
+    self.resume_hold_frames = 0
+    self.resume_hold_max_lead = 0.
+    self.resume_hold_prev_following = False
+    self.resume_hold_prev_active = False
+    self.resume_hold_why = ""
+    self.car_off_frames = 0
+    self.car_off_v0 = 0.
+    if self.resume_hold_car:
+      diag_write(f"resume hold on ({RESUME_HOLD_CAR}): at >= {RESUME_HOLD_MIN_V * CV.MS_TO_KPH:.0f} km/h the plan stays at "
+                 f"the car's speed while the car's ACC does not take the request, and for {RESUME_HOLD_TIME:.0f} s after it "
+                 f"(or a resume) starts <= {RESUME_HOLD_MARGIN * CV.MS_TO_KPH:.0f} km/h above the car")
+
+  def update_resume_hold(self, sm, v_ego):
+    """optech Soul EV SK3 (RESUME_HOLD_CAR): 'stay' = keep the plan at the car's speed, 'hold' = at most
+    RESUME_HOLD_MARGIN above it, None = unchanged"""
+    if not self.resume_hold_car:
+      return None
+    ctl = sm['controlsState']
+    active = ctl.enabled and ctl.longActiveUser > 0
+    car_takes = sm['carState'].cruiseState.enabled  # TCS13 ACC_REQ on op-long SCC0 cars
+    following = active and car_takes
+    fast = v_ego >= RESUME_HOLD_MIN_V
+
+    car_off = active and not car_takes and fast
+    if car_off:
+      if self.car_off_frames == 0:
+        self.car_off_v0 = v_ego
+      self.car_off_frames += 1
+    elif self.car_off_frames > 0:
+      if self.car_off_frames * DT_MDL >= 0.5:
+        diag_write(f"resume hold: the car's ACC did not take the request for {self.car_off_frames * DT_MDL:.1f} s with "
+                   f"speed control on ({self.car_off_v0 * CV.MS_TO_KPH:.0f} -> {v_ego * CV.MS_TO_KPH:.0f} km/h), "
+                   f"the plan stayed at the car's speed")
+      self.car_off_frames = 0
+
+    if following and not self.resume_hold_prev_following and fast:
+      self.resume_hold_frames = int(RESUME_HOLD_TIME / DT_MDL)
+      self.resume_hold_max_lead = 0.
+      # speed control was already on (the car did not take it) -> the car's ACC came back; else a resume / RES
+      self.resume_hold_why = "the car's ACC came back" if self.resume_hold_prev_active else "speed control came back on"
+    elif not following:
+      self.resume_hold_frames = 0
+    self.resume_hold_prev_following = following
+    self.resume_hold_prev_active = active
+
+    if car_off:
+      return 'stay'
+    if self.resume_hold_frames <= 0:
+      return None
+    self.resume_hold_frames -= 1
+    if self.resume_hold_frames == 0 and self.resume_hold_max_lead > 0.05:
+      diag_write(f"resume hold: after {self.resume_hold_why} the plan wanted up to "
+                 f"{self.resume_hold_max_lead * CV.MS_TO_KPH:.1f} km/h above the car, held to "
+                 f"{RESUME_HOLD_MARGIN * CV.MS_TO_KPH:.0f} (now {v_ego * CV.MS_TO_KPH:.0f} km/h)")
+    return 'hold'
 
   def read_param(self):
     #try:
@@ -243,6 +311,14 @@ class LongitudinalPlanner:
 
     # Prevent divergence, smooth in current v_ego
     self.v_desired_filter.x = max(0.0, self.v_desired_filter.update(v_ego))
+    hold = self.update_resume_hold(sm, v_ego)
+    if hold == 'stay':
+      self.v_desired_filter.x = v_ego
+    elif hold == 'hold':
+      lead = self.v_desired_filter.x - v_ego
+      self.resume_hold_max_lead = max(self.resume_hold_max_lead, lead)
+      if lead > RESUME_HOLD_MARGIN:
+        self.v_desired_filter.x = v_ego + RESUME_HOLD_MARGIN
     # Compute model v_ego error
     self.v_model_error = get_speed_error(sm['modelV2'], v_ego)
 
