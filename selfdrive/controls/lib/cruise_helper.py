@@ -591,6 +591,21 @@ class CruiseHelper:
           break
     return clip(v_cruise_kph, self.cruiseSpeedMin, MAX_SET_SPEED_KPH)
 
+  def gas_tap_raise_blocked(self, v_cruise_kph):
+    """optech 2026-12-07 (Soul EV tester, carrot's way): a short gas tap does not raise the set speed
+    - while a camera / navi limit or the curve speed holds the applied speed under the set speed: the screen shows the
+      limit, so the raise was invisible and the car went to it when the zone ended (school zone 30: set 47 -> 70 -> 80);
+      carrot spends a tap in a camera zone on the camera, not on the set speed
+    - below 10 km/h (stopped / moving off): taps there are the driver starting off, not asking for more speed
+    The +/- buttons and holding the gas ('가속페달 속도 맞춤 상한') still raise it. Returns the reason, or None."""
+    if self.v_ego_kph < 10:
+      return "below 10 km/h"
+    if self.autoNaviSpeedCtrl > 0 and 0 < self.naviSpeed < v_cruise_kph:
+      return f"camera limit {self.naviSpeed:.0f}"
+    if self.autoCurveSpeedCtrlUse > 0 and self.curveSpeed < v_cruise_kph:
+      return f"curve limit {self.curveSpeed:.0f}"
+    return None
+
   def send_apilot_event(self, controls, eventName, waiting = 20):
     #if eventName != self.apilotEventPrev or (controls.sm.frame - self.apilotEventFrame)*DT_CTRL > self.apilotEventWait: 
     if (controls.sm.frame - self.apilotEventFrame)*DT_CTRL > self.apilotEventWait: # 시끄러..
@@ -627,10 +642,15 @@ class CruiseHelper:
               longActiveUser = 3
             v_cruise_kph = self.v_ego_kph_set  # 현재속도로 세트~
         elif v_cruise_kph > self.autoResumeFromGasSpeed + 5.0 and v_cruise_kph < self.autoSyncCruiseSpeedMax:  
-          v_cruise_kph = self.v_cruise_speed_up(v_cruise_kph, self.roadSpeed)
-          if self.autoSyncCruiseSpeedMax > 0 and v_cruise_kph > self.autoSyncCruiseSpeedMax:
-            v_cruise_kph = self.autoSyncCruiseSpeedMax
-    
+          blocked = self.gas_tap_raise_blocked(v_cruise_kph)
+          if blocked:
+            diag_write(f"cruise: gas tap ignored ({blocked}), set speed stays {v_cruise_kph:.0f} km/h "
+                       f"({self.v_ego_kph} km/h now)")
+          else:
+            v_cruise_kph = self.v_cruise_speed_up(v_cruise_kph, self.roadSpeed)
+            if self.autoSyncCruiseSpeedMax > 0 and v_cruise_kph > self.autoSyncCruiseSpeedMax:
+              v_cruise_kph = self.autoSyncCruiseSpeedMax
+
     #  (autoResumeFromGasSpeed보다 빠거나 60%이상 밟으면
     #    - autoResumeFromGasSpeedMode에 따라 속도 설정(기존속도, 현재속도)
     elif longActiveUser <= 0:
