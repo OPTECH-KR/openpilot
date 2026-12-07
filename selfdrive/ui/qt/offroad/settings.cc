@@ -306,16 +306,14 @@ static bool optech_poweroff_ok(const UIState &s) {
 // 있어요'): with stock SCC openpilot steers - is engaged - the whole drive, so '재부팅 하려면 해제하세요' blocked the reboot
 // until the cruise main switch was turned off. While engaged it is now allowed when the driver holds the car: stopped
 // with the brake pressed, or in P. (A reboot drops openpilot for about a minute and the panda stops passing the camera's
-// messages on: the car must not depend on openpilot then.) Moving and engaged: still blocked.
-static bool optech_reboot_held(const UIState &s) {
-  if (s.sm->rcv_frame("carState") <= s.scene.started_frame) return false;
-  const auto cs = (*s.sm)["carState"].getCarState();
-  if (cs.getGearShifter() == cereal::CarState::GearShifter::PARK) return true;
-  return cs.getVEgo() < 0.3 && cs.getBrakePressed();
-}
-
-static bool optech_reboot_ok(const UIState &s) {
-  return !s.engaged() || optech_reboot_held(s);
+// messages on: the car must not depend on openpilot then.)
+// 2026-12-07 (user: an error now and then while driving sometimes needs a reboot -> allow it always): the reboot is
+// never blocked. While driving (openpilot engaged or the car moving) the confirm box says openpilot is off for about a
+// minute and the driver must drive.
+static bool optech_driving(const UIState &s) {
+  if (s.engaged()) return true;
+  if (!s.scene.started || s.sm->rcv_frame("carState") <= s.scene.started_frame) return false;
+  return (*s.sm)["carState"].getCarState().getVEgo() >= 0.3;
 }
 
 DevicePanel::DevicePanel(SettingsWindow *parent) : ListWidget(parent) {
@@ -485,20 +483,12 @@ void DevicePanel::updateCalibDescription() {
 }
 
 void DevicePanel::reboot() {
-  if (optech_reboot_ok(*uiState())) {
-    const QString msg = uiState()->engaged()
-      ? QString("약 1분 동안 조향이 꺼지고 계기판에 경고가 뜰 수 있어요. 재부팅할까요?")
-      : tr("Are you sure you want to reboot?");
-    if (ConfirmationDialog::confirm(msg, tr("Reboot"), this)) {
-      // Check again in case it changed while the dialog was open
-      if (optech_reboot_ok(*uiState())) {
-        Params().putBool("DoReboot", true);
-      } else {
-        ConfirmationDialog::alert("차가 움직여서 재부팅하지 않았어요. 정차한 뒤 브레이크를 밟은 채로 다시 눌러 주세요.", this);
-      }
-    }
-  } else {
-    ConfirmationDialog::alert("주행 중에는 재부팅할 수 없어요. 차를 세우고 브레이크를 밟은 채로(또는 P 기어에서) 누르세요.", this);
+  const QString msg = optech_driving(*uiState())
+    ? QString("주행 중이에요. 재부팅하면 약 1분 동안 오픈파일럿의 조향과 가감속이 꺼지고 계기판에 경고가 뜰 수 있어요. "
+              "핸들을 꼭 잡고 직접 운전해 주세요. 재부팅할까요?")
+    : tr("Are you sure you want to reboot?");
+  if (ConfirmationDialog::confirm(msg, tr("Reboot"), this)) {
+    Params().putBool("DoReboot", true);
   }
 }
 

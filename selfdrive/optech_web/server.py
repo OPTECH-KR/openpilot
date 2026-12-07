@@ -385,14 +385,16 @@ def api_tool(name):
       return jsonify(ok=False, msg="업데이트 서버에 연결하지 못했어요. 와이파이 연결을 확인해 주세요.")
     return jsonify(ok=True, local=local, remote=remote, update=remote != local, changes=changes)
 
+  # 2026-12-07 (user: an error now and then while driving sometimes needs a reboot): reboot is always allowed,
+  # also while driving; the page asks first and says openpilot is off for about a minute.
+  if name == 'reboot':
+    background(['/usr/bin/bash', '-c', 'sync; sleep 1; /system/bin/reboot || reboot'])
+    return jsonify(ok=True, msg="기기를 다시 켜요. 1~2분 뒤 이 페이지를 새로 고쳐 주세요.")
   if not can_change():
     return change_refused()
   if name == 'update':
     background(['/usr/bin/bash', SH + '/gitpull.sh'])
     return jsonify(ok=True, msg="업데이트를 받는 중이에요. 새 버전이 있으면 받은 뒤 자동으로 다시 켜져요 (켤 때 몇 분 빌드).")
-  if name == 'reboot':
-    background(['/usr/bin/bash', '-c', 'sync; sleep 1; /system/bin/reboot || reboot'])
-    return jsonify(ok=True, msg="기기를 다시 켜요. 1~2분 뒤 이 페이지를 새로 고쳐 주세요.")
   if name == 'soft_restart':
     params.put_bool('SoftRestartTriggered', True)
     return jsonify(ok=True, msg="오픈파일럿을 다시 시작해요 (기기는 꺼지지 않아요).")
