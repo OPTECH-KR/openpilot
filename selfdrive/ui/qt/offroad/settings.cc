@@ -462,11 +462,14 @@ void DevicePanel::updateCalibDescription() {
 }
 
 void DevicePanel::reboot() {
-  const QString msg = optech_driving(*uiState())
-    ? QString("주행 중이에요. 재부팅하면 약 1분 동안 오픈파일럿의 조향과 가감속이 꺼지고 계기판에 경고가 뜰 수 있어요. "
-              "핸들을 꼭 잡고 직접 운전해 주세요. 재부팅할까요?")
-    : tr("Are you sure you want to reboot?");
-  if (ConfirmationDialog::confirm(msg, tr("Reboot"), this)) {
+  // while driving: the long warning goes in the scrollable small-text dialog (the normal 70 px dialog shows only 2 lines)
+  const bool ok = optech_driving(*uiState())
+    ? ConfirmationDialog::richConfirm("<b>주행 중이에요.</b><br><br>"
+                                      "재부팅하면 약 1분 동안 오픈파일럿의 조향과 가감속이 꺼져요.<br>"
+                                      "계기판에 경고가 뜰 수도 있어요.<br>"
+                                      "핸들을 꼭 잡고 직접 운전해 주세요.<br><br>재부팅할까요?", tr("Reboot"), this)
+    : ConfirmationDialog::confirm(tr("Are you sure you want to reboot?"), tr("Reboot"), this);
+  if (ok) {
     Params().putBool("DoReboot", true);
   }
 }
