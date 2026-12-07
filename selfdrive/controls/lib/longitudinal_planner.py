@@ -62,7 +62,7 @@ class LongitudinalPlanner:
     self.a_desired = init_a
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, DT_MDL)
     self.v_model_error = 0.0
-    self.e2e_pull_logged = False  # optech 'E2E 정지 위치 당기기': one diag line per stop
+    self.e2e_pull_logged = False  # optech 'E2E 정지선 앞 여유': one diag line per stop
     self.e2e_pull_max = 0.
     self.e2e_pull_idle = 0
 
@@ -296,7 +296,7 @@ class LongitudinalPlanner:
                                       and not sm['carState'].gasPressed and not force_slow_decel)
 
     self.mpc.update(sm['carState'], radar_state, sm['modelV2'], sm['controlsState'], v_cruise, x, v, a, j, y, prev_accel_constraint, reset_state)
-    # optech 'E2E 정지 위치 당기기' (long_mpc.optech_e2e_stop_pull): one drivelog diag.txt line per stop with the
+    # optech 'E2E 정지선 앞 여유' (long_mpc.optech_e2e_stop_pull): one drivelog diag.txt line per stop with the
     # most the model's stop point was pulled on the way in (at the stop itself it can be 0 if the car rolled past it)
     pull_used = self.mpc.e2eStopPullUsed
     if sm['carState'].standstill:

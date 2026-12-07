@@ -181,7 +181,7 @@ def manager_init() -> None:
     ("LongControlActiveSound", "1"),
     ("StartAccelApply", "0"),
     ("dp_long_use_krkeegen_tune", "0"),  # 속도 > 정체 구간 출발 보조 (2026-12-07, off = as before)
-    ("OptechE2EStopPull", "0"),  # 고급 > E2E 정지 위치 당기기 (cm, 2026-12-07, 0 = as before)
+    ("OptechE2EStopPull", "0"),  # 고급 > E2E 정지선 앞 여유 (cm, 2026-12-07, 0 = as before)
     ("StopAccelApply", "30"),
     ("TrafficStopDistanceAdjust", "400"),
     ("AutoSpeedUptoRoadSpeedLimit", "100"),
