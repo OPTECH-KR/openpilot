@@ -331,6 +331,7 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "LongControlActiveSound", PERSISTENT },
     { "StopAccelApply", PERSISTENT },
     { "StartAccelApply", PERSISTENT },
+    { "dp_long_use_krkeegen_tune", PERSISTENT },
     { "TrafficStopDistanceAdjust", PERSISTENT },
     { "AutoSpeedUptoRoadSpeedLimit", PERSISTENT },
     { "ApplyLongDynamicCost", PERSISTENT },

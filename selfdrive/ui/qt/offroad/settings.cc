@@ -1300,6 +1300,9 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   speedToggles->addItem(carrot_section("출발·정지 (출발이 굼뜨거나 정지가 거칠 때)"));
   speedToggles->addItem(new CValueControl("JerkStartLimit", "재출발 가속", "멈췄다가 다시 출발할 때 얼마나 빨리 속도를 붙일지 정합니다(0.1 단위). 높이면 빠르게, 낮추면 부드럽게 출발합니다. 출발 전에 기다리는 시간과는 상관없습니다.", ROAD_ICON, 1, 50, 1));
   speedToggles->addItem(new CValueControl("StartAccelApply", "출발 가속", "정차 후 출발할 때 처음 가속을 몇 % 더 줄지 정합니다. 출발이 굼뜨면 올려 보세요. 0:사용 안 함", ROAD_ICON, 0, 100, 10));
+  // 2026-12-07 Santa Fe TM tester: long_mpc.py startAssist (KRKeegan lead offset below 27 km/h), same key as optech-spst
+  speedToggles->addItem(new ParamControl("dp_long_use_krkeegen_tune", "정체 구간 출발 보조",
+    "막히는 길에서 앞차가 출발할 때 조금 더 일찍 같이 출발합니다. 앞차가 내 차보다 빨라지고 있으면 앞차와의 거리를 조금(최대 '앞차 뒤 정지 거리'의 절반) 더 멀게 계산합니다. 그래서 시속 27km 아래에서는 앞차를 조금 더 가깝게 따라가고, 앞차가 갑자기 서면 조금 더 가까이 멈출 수 있습니다. 시속 27km 아래에서, 오픈파일럿이 가감속을 맡을 때만 동작합니다. (krkeegan 튠, optech-spst와 같은 기능)", ROAD_ICON));
   speedToggles->addItem(new CValueControl("StopAccelApply", "정지 유지 힘", "멈춰 있을 때 브레이크를 얼마나 세게 잡을지 정합니다(%). 정차 중 차가 밀리면 올려 보세요. 0:사용 안 함", ROAD_ICON, 0, 100, 10));
   speedToggles->addItem(new CValueControl("StopDistance", "앞차 뒤 정지 거리", "앞차 뒤에 멈출 때의 거리(cm)입니다. 600이면 약 6m 뒤에 멈춥니다.", ROAD_ICON, 200, 1000, 50));
   speedToggles->addItem(carrot_section("속도별 가속 세기 (가속이 너무 세거나 약할 때)"));
