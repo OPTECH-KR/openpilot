@@ -83,6 +83,7 @@ class CarState(CarStateBase):
     self.fca_diag = None
     self.cam_fcw_diag = None
     self.engine_cruise_diag = None  # K5 JF only, see update
+    self.k5jf_radar_main_frames = None  # K5 JF SCC2 long only: frames the radar's cruise main has been on, see update
 
     self.cruise_info = {}
 
@@ -228,6 +229,17 @@ class CarState(CarStateBase):
                                    int(cp.vl["TCS13"]["ACCEnable"]))
       except KeyError:
         pass
+    # optech 2026-12-07 (same tester, logs 12-06 + 12-07, 13 of 13 engages): openpilot's speed control only worked when
+    # the car's own cruise main was on before SET / RES. The radar's SCC11 MainMode_ACC follows that button (the EMS16
+    # lamps above stayed 0 all the time). Main off: the ESC took openpilot's SCC messages (ACC_REQ 1) and braked, but the
+    # engine never added gas, the car coasted. How many frames the radar's main has been on without a break - controlsd
+    # (k5jf_main_first) turns speed control on only after 0.5 s of it.
+    if self.CP.carFingerprint == CAR.KIA_K5_JF and self.CP.openpilotLongitudinalControl and self.CP.sccBus == 2:
+      try:
+        on = cp_cruise.vl["SCC11"]["MainMode_ACC"] == 1
+        self.k5jf_radar_main_frames = min((self.k5jf_radar_main_frames or 0) + 1, 1000) if on else 0
+      except KeyError:
+        self.k5jf_radar_main_frames = None
     # ... and the forward collision-avoidance (FCA / AEB) fault and state the radar reports to the car: a fault there
     # is the cluster's '전방 충돌방지 보조 시스템을 점검하세요' (tester + user 2026-11-23)
     self.fca_diag = None

@@ -1033,5 +1033,14 @@ EVENTS: Dict[int, Dict[str, Union[Alert, AlertCallbackType]]] = {
   EventName.audioTurn: {
      ET.WARNING: EngagementAlert(AudibleAlert.audioTurn),
   },
+  EventName.cruiseMainFirst: {
+    # optech 2026-12-07 (K5 JF 2016 tester, SCC2 long mod): SET / RES with the car's cruise main off - the engine adds no
+    # gas then, so openpilot turned on steering only (controlsd k5jf_main_first)
+    ET.WARNING: Alert(
+      "크루즈 버튼을 먼저 누르세요",
+      "지금은 조향만 켜져 있어요",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 4.),
+  },
 
 }

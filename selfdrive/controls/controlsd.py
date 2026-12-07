@@ -234,6 +234,7 @@ class Controls:
     from selfdrive.car.hyundai.values import CAR as HKG_CAR
     self.k5jf_long = self.CP.carName == "hyundai" and self.CP.carFingerprint == HKG_CAR.KIA_K5_JF and \
                      self.CP.openpilotLongitudinalControl
+    self.k5jf_lau_prev = 0  # speed control state (longActiveUser) one frame ago, see k5jf_main_first
     # MDPS 저속개조 (2026-12-04, Niro HEV tester; OPKR's way, its canlogs: steering 3.5-40 km/h with the cruise main
     # only, SET never pressed). Stock SCC cars already engage steering only on the cruise main's rising edge
     # (interfaces.py pcmEnable) - but only at that instant: main pressed in P / during calibration, or any disengage
@@ -745,6 +746,23 @@ class Controls:
     if self.active:
       self.current_alert_types.append(ET.WARNING)
 
+  def k5jf_main_first(self, CS):
+    """K5 JF 2016-2019, SCC2 long mod (tester 2026-12-06/07, user '크루즈 먼저 안내'): openpilot's speed control only
+    works when the car's own cruise main was on before SET / RES (13 of 13 engages; main off = the car coasted while
+    openpilot asked for gas, braking still worked). So with the main off, speed control does not come on - whatever
+    turned it on (SET / RES engage, SET / RES while steering only, resume after the brake or the gas) - steering stays
+    and the driver is asked for the cruise button first (carrot's way: main first). 'Main on' = the radar's
+    MainMode_ACC on for 0.5 s without a break (carstate k5jf_radar_main_frames; the radar follows the button in 0.1-0.3 s,
+    the tester pressed SET 2 s after the main at the quickest): after an engage with the main off it flickered on and off. Speed control that is already on is left alone."""
+    frames = getattr(self.CI.CS, "k5jf_radar_main_frames", None)
+    lau = self.cruise_helper.longActiveUser
+    if frames is not None and lau > 0 and self.k5jf_lau_prev <= 0 and frames * DT_CTRL < 0.5:
+      self.cruise_helper.longActiveUser = 0
+      self.events.add(EventName.cruiseMainFirst)
+      diag_write(f"cruise: K5 JF - car cruise main off -> speed control stays off, steering only "
+                 f"(radar main on for {frames * DT_CTRL:.1f} s, {CS.vEgo * 3.6:.0f} km/h)")
+    self.k5jf_lau_prev = self.cruise_helper.longActiveUser
+
   def state_control(self, CS):
     """Given the state, this function returns a CarControl packet"""
 
@@ -782,6 +800,8 @@ class Controls:
     #CC.longActive = self.active and not self.events.any(ET.OVERRIDE_LONGITUDINAL) and self.CP.openpilotLongitudinalControl
     CC.latOverride = CC.latActive and self.events.any(ET.OVERRIDE_LATERAL)
     longOverrideFlag = self.events.any(ET.OVERRIDE_LONGITUDINAL) or CS.brakeHoldActive
+    if self.k5jf_long:
+      self.k5jf_main_first(CS)
     longActiveUser = self.cruise_helper.longActiveUser
     longActiveEnabled = CC.longEnabled and longActiveUser > 0 #롱컨 레디~
 
