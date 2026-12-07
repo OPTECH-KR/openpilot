@@ -193,6 +193,7 @@ def manager_init() -> None:
     ("AutoResumeFromBrakeReleaseTrafficSign", "1"),
     ("LongControlActiveSound", "1"),
     ("StartAccelApply", "0"),
+    ("dp_long_use_krkeegen_tune", "0"),  # 속도 > 정체 구간 출발 보조 (2026-12-07, off = as before)
     ("StopAccelApply", "30"),
     ("TrafficStopDistanceAdjust", "400"),
     ("AutoSpeedUptoRoadSpeedLimit", "100"),

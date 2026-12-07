@@ -230,6 +230,7 @@ class LongitudinalMpc:
     self.trafficState = 0
     self.trafficStopDistanceAdjust = 0.
     self.applyLongDynamicCost = False
+    self.startAssist = False  # optech '정체 구간 출발 보조' (dp_long_use_krkeegen_tune, same key as optech-spst)
     self.trafficStopAccel = 1.
     self.trafficStopModelSpeed = True
     self.trafficStopMode = 1
@@ -437,8 +438,15 @@ class LongitudinalMpc:
     # To estimate a safe distance from a moving lead, we calculate how much stopping
     # distance that lead needs as a minimum. We can add that to the current distance
     # and then treat that as a stopped car/obstacle at this new distance.
-    lead_0_obstacle = lead_xv_0[:,0] + get_stopped_equivalence_factor(lead_xv_0[:,1], self.x_sol[:,1], self.t_follow, self.stopDistance, krkeegan=self.applyLongDynamicCost)
-    lead_1_obstacle = lead_xv_1[:,0] + get_stopped_equivalence_factor(lead_xv_1[:,1], self.x_sol[:,1], self.t_follow, self.stopDistance, krkeegan=self.applyLongDynamicCost)
+    # optech 2026-12-07 '정체 구간 출발 보조' (Santa Fe TM tester: start together with a departing lead in traffic):
+    # only the KRKeegan lead offset of get_stopped_equivalence_factor, below 7.5 m/s (27 km/h), compared with the
+    # CURRENT speed like optech-spst / dragonpilot (dp_long_use_krkeegen_tune). The old ApplyLongDynamicCost path
+    # (pinned off by the manager) compares with the planned speeds (x_sol): then the plan itself catches up with
+    # the lead and the offset is almost never used (test phone 2026-12-07: start moment unchanged).
+    krkeegan = self.applyLongDynamicCost or (self.startAssist and v_ego <= 7.5)
+    krk_v_ego = self.x_sol[:,1] if self.applyLongDynamicCost else v_ego
+    lead_0_obstacle = lead_xv_0[:,0] + get_stopped_equivalence_factor(lead_xv_0[:,1], krk_v_ego, self.t_follow, self.stopDistance, krkeegan=krkeegan)
+    lead_1_obstacle = lead_xv_1[:,0] + get_stopped_equivalence_factor(lead_xv_1[:,1], krk_v_ego, self.t_follow, self.stopDistance, krkeegan=krkeegan)
     self.params[:,0] = MIN_ACCEL if not reset_state else a_ego
     self.params[:,1] = self.max_a if not reset_state else a_ego
 
@@ -590,6 +598,7 @@ class LongitudinalMpc:
       self.trafficStopDistanceAdjust = float(int(Params().get("TrafficStopDistanceAdjust", encoding="utf8"))) / 100.
     elif self.lo_timer == 60:
       self.applyLongDynamicCost = Params().get_bool("ApplyLongDynamicCost")
+      self.startAssist = Params().get_bool("dp_long_use_krkeegen_tune")
       self.trafficStopAccel = float(int(Params().get("TrafficStopAccel", encoding="utf8"))) / 100.
     elif self.lo_timer == 80:
       self.trafficStopModelSpeed = Params().get_bool("TrafficStopModelSpeed")
