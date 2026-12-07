@@ -986,7 +986,7 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   // (no 'GPS 확인' button on 고급 since 2026-11-26, user; boardd still powers the uBlox while GpsCheck is set)
   // '사용 방식' (EngageWithLong: 조향+가감속 / 조향만) was removed 2026-11-27 for carrot's cruise button rule (controlsd
   // engage_long_user, cruise_helper button_control / stock_scc_follow); this note at the top of 주행 says how the buttons work
-  QLabel *button_note = new QLabel("● 크루즈 버튼: 순정 SCC 차는 누르면 조향이 켜지고, 다시 누르면 모두 꺼집니다. 롱컨 차는 SET이나 RES로 켭니다.\n"
+  QLabel *button_note = new QLabel("● 크루즈 버튼: 켜져 있을 때 누르면 조향과 가감속이 모두 꺼집니다. 켤 때 순정 SCC 차는 조향만 켜지고, 롱컨 차는 SET이나 RES로 켭니다. 단, SCC2 배선 개조 롱컨 차는 크루즈 버튼으로 차 크루즈가 켜지면 조향과 가감속이 같이 켜집니다.\n"
                                    "● SET(-) / RES(+): 가감속을 켭니다. SET은 지금 속도로 켜집니다. RES는 CANCEL이나 브레이크로 잠깐 꺼졌을 때는 그 전 설정 속도로, 처음 켤 때는 지금 속도로 켜집니다. 켜져 있을 때는 설정 속도를 바꿉니다: 짧게 누르면 1km/h씩, 0.4초 넘게 누르고 있으면 10km/h 단위로.\n"
                                    "● CANCEL: 짧게 누르면 가감속만 꺼지고 조향은 남습니다 (SET/RES로 다시 켜기). 0.4초 넘게 누르면 모두 꺼집니다.\n"
                                    "● 브레이크: 가감속만 꺼지고, 떼면 아래 '브레이크 후 다시 켜기'를 따릅니다.");
