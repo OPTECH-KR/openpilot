@@ -1120,6 +1120,8 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
     "가감속이 켜져 있을 때 악셀을 짧게(0.6초 안에) 밟았다 떼면, 설정 속도가 이 단위의 다음 값으로 올라갑니다 "
     "(10이면 73 → 80, 5이면 73 → 75). 내비의 제한 속도가 설정 속도보다 높으면 제한 속도로 올라가고, "
     "속도 탭 '가속페달 속도 맞춤 상한'까지만 올라갑니다. "
+    "커브나 과속 카메라 때문에 속도를 줄이고 있을 때, 그리고 시속 10km 아래에서는 짧게 밟아도 올라가지 않습니다 "
+    "(그때는 + 버튼을 길게 누르거나 악셀을 꾹 밟으세요). "
     "핸들의 + / - 버튼은 이 값과 상관없이 짧게 누르면 1km/h씩, 0.4초 넘게 누르고 있으면 10km/h 단위로 바뀝니다.",
     ROAD_ICON, 1, 20, 1));
   // PrevCruiseGap (cruise_helper longCruiseGap 1..4, read at start; the steering wheel GAP button cycles and saves it).
