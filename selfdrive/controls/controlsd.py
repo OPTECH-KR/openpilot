@@ -198,6 +198,15 @@ class Controls:
     self.mdps_main_prev = False
     self.mdps_main_wait = 0
     self.mdps_main_engaged = False  # the last engage came from it (steering only)
+    # optech 2026-12-07 (Ray EV tester: '즉시 핸들 잡으세요 / 후진 기어' every time he backed up; comma turns openpilot off
+    # in R with its loudest alert). sunnypilot MADS' way on the cruise button rule cars: with only steering on (speed
+    # control off), R - or P / N slower than 9 km/h - turns openpilot off quietly (no alert, no sound; the screen still
+    # says 후진 기어), and back in D steering comes back by itself 0.5 s after nothing blocks it (speed control stays off,
+    # the set speed is kept for RES). The driver's CANCEL or cruise main off ends that wait. Speed control on: as before.
+    self.gear_pause_car = self.cruise_rule
+    self.gear_paused = False
+    self.gear_resume_wait = 0
+    self.gear_resumed = False  # the last engage came from it (steering only)
     self.ray_gas_prev = False
     # HKG > 오토홀드 때 오픈파일럿 유지 (hyundai interface auto_hold_keep, as optech-hkg): while the car's auto hold holds,
     # speed control waits (no accel and no override, so the SCC messages say off and the car keeps holding) and steering
@@ -676,6 +685,7 @@ class Controls:
 
     self.current_alert_types = [ET.PERMANENT]
     self.mdps_main_arm_step(CS)  # optech MDPS 저속개조: cruise main on = steering comes back by itself
+    self.gear_pause_step(CS)  # optech: R / P / N with only steering on = quiet off, steering back in D
 
     # ENABLED, SOFT DISABLING, PRE ENABLING, OVERRIDING
     if self.state != State.disabled:
@@ -734,7 +744,8 @@ class Controls:
     elif self.state == State.disabled:
       auto_engage = self.ray_auto_engage_step(CS)
       mdps_main = self.mdps_main_step()
-      if self.events.contains(ET.ENABLE) or auto_engage or mdps_main:
+      gear_resume = self.gear_resume_step()
+      if self.events.contains(ET.ENABLE) or auto_engage or mdps_main or gear_resume:
         if self.events.contains(ET.NO_ENTRY):
           self.current_alert_types.append(ET.NO_ENTRY)
 
@@ -743,6 +754,12 @@ class Controls:
           self.mdps_main_wait = 0
           if self.mdps_main_engaged:
             self.mdps_diag(f"크루즈 메인 켜짐 -> 조향 저절로 다시 켜짐 ({CS.vEgo * 3.6:.0f} km/h)")
+          self.gear_resumed = gear_resume and not auto_engage and not self.mdps_main_engaged and \
+                              not self.events.contains(ET.ENABLE)
+          self.gear_paused = False
+          self.gear_resume_wait = 0
+          if self.gear_resumed:
+            self.gear_diag(f"D -> 조향 저절로 다시 켜짐 ({CS.vEgo * 3.6:.0f} km/h)")
           self.ray_auto_engaged = auto_engage and not self.events.contains(ET.ENABLE)
           self.ray_auto_engage = False  # once per drive, and not after the driver's own SET / RES (carrot)
           if self.events.contains(ET.PRE_ENABLE):
@@ -752,7 +769,9 @@ class Controls:
           else:
             self.state = State.enabled
           self.current_alert_types.append(ET.ENABLE)
-          self.v_cruise_helper.initialize_v_cruise(CS, self.experimental_mode)
+          # back from R: the set speed stays what it was before (RES brings it back)
+          if not (self.gear_resumed and self.v_cruise_helper.v_cruise_initialized):
+            self.v_cruise_helper.initialize_v_cruise(CS, self.experimental_mode)
 
     # Check if openpilot is engaged and actuators are enabled
     self.enabled = self.state in ENABLED_STATES
@@ -775,6 +794,11 @@ class Controls:
     self.ray_gas_prev = CS.gasPressed
     if not (self.cruise_rule and self.CP.openpilotLongitudinalControl) or not self.enabled or not was_enabled:
       self.long_paused = False
+      if self.cruise_rule and self.CP.openpilotLongitudinalControl and self.enabled and not was_enabled and \
+         self.gear_resumed:
+        self.long_paused = True  # steering back after R / P / N: speed control stays off (SET / RES)
+        cloudlog.info("optech cruise: steering back after R / P / N, speed control stays off")
+        return
       if self.ray_pedal and self.enabled and not was_enabled:
         why = "auto engage" if self.ray_auto_engaged else self.ray_long_block(CS)
         if why:
@@ -961,6 +985,44 @@ class Controls:
       return self.mdps_main_wait >= int(0.5 / DT_CTRL)
     self.mdps_main_wait = 0
     return False
+
+  def gear_pause_step(self, CS):
+    """optech (cruise button rule cars): only steering on and R - or P / N slower than 9 km/h - turns openpilot off
+    quietly, before the state machine sees wrongGear / reverseGear (no '즉시 핸들 잡으세요', no sound); steering comes
+    back in D (gear_resume_step). The driver's CANCEL or cruise main off while it waits ends the wait."""
+    if not self.gear_pause_car:
+      return
+    if self.gear_paused:
+      if self.state != State.disabled:
+        self.gear_paused = False
+      elif any(be.type == ButtonType.cancel for be in CS.buttonEvents) or not CS.cruiseState.available:
+        self.gear_paused = False
+        self.gear_diag("CANCEL / 크루즈 메인 끔 -> D 에서 조향 다시 켜기 취소")
+      return
+    if self.state == State.disabled:
+      return
+    steer_only = self.long_paused if self.CP.openpilotLongitudinalControl else not CS.cruiseState.enabled
+    reverse = EventName.reverseGear in self.events.names
+    if not steer_only or not (reverse or (EventName.wrongGear in self.events.names and CS.vEgo < 2.5)):
+      return
+    self.state = State.disabled
+    self.gear_paused = True
+    self.gear_resume_wait = 0
+    self.gear_diag(f"{'R' if reverse else 'P / N'} -> 조향 조용히 멈춤 ({CS.vEgo * 3.6:.0f} km/h), D 에서 다시 켜짐")
+
+  def gear_resume_step(self):
+    """optech: True once steering was paused by R / P / N and nothing has blocked an engage for 0.5 s (D again, ...);
+    waits silently while something does"""
+    if self.gear_paused and not self.events.contains(ET.NO_ENTRY) and not self.events.contains(ET.ENABLE):
+      self.gear_resume_wait += 1
+      return self.gear_resume_wait >= int(0.5 / DT_CTRL)
+    self.gear_resume_wait = 0
+    return False
+
+  @staticmethod
+  def gear_diag(text):
+    from openpilot.selfdrive.optech.drivelog import diag_write
+    diag_write("기어: " + text)
 
   @staticmethod
   def mdps_diag(text):
