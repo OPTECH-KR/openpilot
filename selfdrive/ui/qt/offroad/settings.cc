@@ -1665,6 +1665,12 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
       SHELL_ICON, this);
     auto_e2e->setConfirmation(true, false);
     advancedToggles->addItem(auto_e2e);
+    // 2026-12-07 K5 JF tester: long_mpc.py optech_e2e_stop_pull (blended mode, model stop without a lead)
+    advancedToggles->addItem(new CValueControl("OptechE2EStopPull", "E2E 정지 위치 당기기",
+      "E2E(실험 모드, E2E 모드)로 앞차 없이 빨간불·정지선에 설 때, 주행 모델이 정한 정지 위치보다 이만큼(cm) 앞에서 서게 합니다. "
+      "정지선을 넘어서 서면 100~200부터 조금씩 올려 보세요. 조금 일찍 감속해서 넘어 밀려가던 만큼도 줄어들어, 설정 값보다 더 앞에서 설 수 있습니다. "
+      "이미 가까이 와서 급하게 서야 하면 덜 당깁니다. 앞차가 있을 때, 출발할 때, 레이더로 따라갈 때(SCC2)는 바뀌는 것이 없습니다. "
+      "0: 사용 안 함", ROAD_ICON, 0, 500, 50));
   }
   advancedToggles->addItem(carrot_section("개발용"));
   advancedToggles->addItem(new ParamControl("ShowDebugUI", "디버그 정보", "켜 두면 주행 화면에 개발용 상세 정보를 글자로 보여줍니다.", SHELL_ICON, this));

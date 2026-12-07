@@ -62,6 +62,9 @@ class LongitudinalPlanner:
     self.a_desired = init_a
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, DT_MDL)
     self.v_model_error = 0.0
+    self.e2e_pull_logged = False  # optech 'E2E 정지 위치 당기기': one diag line per stop
+    self.e2e_pull_max = 0.
+    self.e2e_pull_idle = 0
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
@@ -293,6 +296,25 @@ class LongitudinalPlanner:
                                       and not sm['carState'].gasPressed and not force_slow_decel)
 
     self.mpc.update(sm['carState'], radar_state, sm['modelV2'], sm['controlsState'], v_cruise, x, v, a, j, y, prev_accel_constraint, reset_state)
+    # optech 'E2E 정지 위치 당기기' (long_mpc.optech_e2e_stop_pull): one drivelog diag.txt line per stop with the
+    # most the model's stop point was pulled on the way in (at the stop itself it can be 0 if the car rolled past it)
+    pull_used = self.mpc.e2eStopPullUsed
+    if sm['carState'].standstill:
+      pull_max = max(self.e2e_pull_max, pull_used)
+      if not self.e2e_pull_logged and pull_max > 0.:
+        diag_write(f"e2e stop pull: stopped, the model's stop point was pulled up to {pull_max:.1f} m on the way in "
+                   f"(setting {self.mpc.e2eStopPull:.1f} m)")
+        self.e2e_pull_logged = True
+      self.e2e_pull_max = 0.
+    else:
+      self.e2e_pull_logged = False
+      if pull_used > 0.:
+        self.e2e_pull_max = max(self.e2e_pull_max, pull_used)
+        self.e2e_pull_idle = 0
+      else:
+        self.e2e_pull_idle += 1
+        if self.e2e_pull_idle > 100:  # 5 s without a pull (e.g. green before the stop): forget it
+          self.e2e_pull_max = 0.
 
     self.v_desired_trajectory_full = np.interp(T_IDXS, T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory_full = np.interp(T_IDXS, T_IDXS_MPC, self.mpc.a_solution)
