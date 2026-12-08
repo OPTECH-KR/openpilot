@@ -15,6 +15,9 @@ if dp_dm_str:
 else:
   dp_dm = True
   Params().put("ShowDmInfo", "1")
+# the processes started by manager inherit this: controlsd (events.py) shows the warning texts of the monitor that
+# really runs, even when the menu was changed after boot (applies only at reboot)
+os.environ["OPTECH_DM_LIGHT"] = "0" if dp_dm else "1"
 
 # GPS on the C2 / EON (2026-12-06, user: GPS는 주행에 영향을 주면 안 되고 알아서 자동으로 바뀌어야 함): the panda
 # uBlox (boardd pigeon_thread -> ubloxd) or the phone built-in GPS (gpsd). Only one of them may run, since both publish
