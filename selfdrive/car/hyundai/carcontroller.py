@@ -5,9 +5,11 @@ from common.realtime import DT_CTRL
 from opendbc.can.packer import CANPacker
 from selfdrive.car import apply_driver_steer_torque_limits, create_gas_interceptor_command
 from selfdrive.car.hyundai import hyundaicanfd, hyundaican
+from selfdrive.car.hyundai.esc_acc_watch import EscAccWatch, sent_scc12
 from selfdrive.car.hyundai.values import HyundaiFlags, Buttons, CarControllerParams, CANFD_CAR, CAR, FEATURES, LEGACY_SAFETY_MODE_CAR, \
                                          optech_steer_max
 import random
+import time
 from random import randint
 from common.params import Params
 
@@ -116,6 +118,10 @@ class CarController:
     self.sk3 = CP.carFingerprint == CAR.KIA_SOUL_EV_SK3
     self.mdps_noact_frames = 0  # SK3: frames the MDPS has not taken our torque while steering is on
     self.lkas_noact_frames = 0  # SK3: the same while moving (cluster warning)
+    # SK3 openpilot long: 0.5 s around every ACC_REQ drop for the drive record (esc_acc_watch.py, record only)
+    self.esc_watch = None
+    if self.sk3 and CP.openpilotLongitudinalControl:
+      self.esc_watch = EscAccWatch()
 
     self.accel_last = 0
     self.apply_steer_last = 0
@@ -193,6 +199,8 @@ class CarController:
     eng = getattr(CS, "engine_cruise_diag", None)  # K5 JF only (carstate): engine lamps, radar main, ESC ACC state
     if eng is not None:
       text += " em={} es={} rm={} ar={} ae={}".format(*eng)
+    if self.esc_watch is not None:  # SK3 openpilot long only
+      text += self.esc_watch.text()
     return text
 
   def optech_res_allowed(self, CS, lead):
@@ -526,6 +534,8 @@ class CarController:
     new_actuators.accel = accel
 
     try:
+      if self.esc_watch is not None:
+        self.esc_watch.update(getattr(CS, "esc_acc_diag", None), sent_scc12(can_sends), CC.enabled, time.monotonic())
       CC.debugTextCC = self.drive_record_text(CS, can_sends)
     except Exception:  # noqa: BLE001  (the drive record must never stop the car's messages)
       pass

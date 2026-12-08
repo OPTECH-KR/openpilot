@@ -84,6 +84,7 @@ class CarState(CarStateBase):
     self.cam_fcw_diag = None
     self.engine_cruise_diag = None  # K5 JF only, see update
     self.k5jf_radar_main_frames = None  # K5 JF SCC2 long only: frames the radar's cruise main has been on, see update
+    self.esc_acc_diag = None  # Soul EV (SK3) openpilot long only: the ESC's view of openpilot's speed control, see update
 
     self.cruise_info = {}
 
@@ -240,6 +241,20 @@ class CarState(CarStateBase):
         self.k5jf_radar_main_frames = min((self.k5jf_radar_main_frames or 0) + 1, 1000) if on else 0
       except KeyError:
         self.k5jf_radar_main_frames = None
+    # optech 2026-12-08 (Soul EV SK3 tester, records 12-07 + 12-08): the ESC drops ACC_REQ for 1-7 s a few times a drive
+    # with no brake, gas or ACCEnable change in the 10 Hz record. What else the ESC says about openpilot's speed control,
+    # every frame (carcontroller EscAccWatch keeps 0.5 s of it around a drop): ACC_REQ, DriverBraking, its SCC request
+    # limit, driver override, DCEnable, ACC equipment, VSM availability, the engine torque it asks for, its accel
+    # reference and base (x100). Record only.
+    self.esc_acc_diag = None
+    if self.CP.carFingerprint == CAR.KIA_SOUL_EV_SK3 and self.CP.openpilotLongitudinalControl:
+      try:
+        t = cp.vl["TCS13"]
+        self.esc_acc_diag = (int(t["ACC_REQ"]), int(t["DriverBraking"]), int(t["SCCReqLim"]), int(t["DriverOverride"]),
+                             int(t["DCEnable"]), int(t["ACC_EQUIP"]), int(t["CF_VSM_Avail"]), int(round(t["TQI_SCC"])),
+                             int(round(t["ACCEL_REF_ACC"] * 100)), int(round(t["aBasis"] * 100)))
+      except KeyError:
+        pass
     # ... and the forward collision-avoidance (FCA / AEB) fault and state the radar reports to the car: a fault there
     # is the cluster's '전방 충돌방지 보조 시스템을 점검하세요' (tester + user 2026-11-23)
     self.fca_diag = None
@@ -641,6 +656,8 @@ class CarState(CarStateBase):
       ]
       if CP.carFingerprint == CAR.KIA_K5_JF:  # drive record only (engine_cruise_diag)
         signals += [("CRUISE_LAMP_M", "EMS16"), ("CRUISE_LAMP_S", "EMS16")]
+    if CP.carFingerprint == CAR.KIA_SOUL_EV_SK3 and CP.openpilotLongitudinalControl:  # drive record only (esc_acc_diag)
+      signals += [(s, "TCS13") for s in ("SCCReqLim", "TQI_SCC", "ACCEL_REF_ACC", "aBasis", "ACC_EQUIP", "CF_VSM_Avail")]
 
     if CP.carFingerprint in FEATURES["use_cluster_gears"]:
       signals.append(("CF_Clu_Gear", "CLU15"))

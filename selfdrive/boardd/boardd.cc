@@ -203,6 +203,85 @@ Panda *usb_connect(std::string serial="", uint32_t index=0) {
   return panda.release();
 }
 
+// optech 2026-12-08 (Kia Soul EV SK3 tester, records 12-07 + 12-08): a few times a drive the ESC drops ACC_REQ for
+// 1-7 s with nothing in the 10 Hz drive record to explain it (no brake, gas, panda or controlsd change). Did openpilot's
+// SCC12 (1057, 50 Hz) really reach the car's bus without a gap? controlsd -> sendcan (can_send_thread) and the panda's
+// copy of every frame it sent OK (returned, src 128, can_recv_thread: 100 Hz, so 10 ms steps). A gap of SCC_GAP_NS or
+// more while SCC12 was being sent -> one line in /data/drivelog/diag.txt (at most one a second), and every
+// SCC_SUMMARY_NS a summary while SCC12 goes out. Record only: nothing sent changes.
+static void optech_gps_diag(const std::string &text);
+
+namespace {
+const uint32_t SCC12_ADDR = 1057;
+const uint64_t SCC_GAP_NS = 60ULL * 1000000ULL;      // two SCC12 on the bus this far apart is written (normal 20 ms)
+const uint64_t SCC_IDLE_NS = 2000ULL * 1000000ULL;   // longer: openpilot was not sending (start / stop), not a gap
+const uint64_t SCC_SUMMARY_NS = 300ULL * 1000000000ULL;
+std::atomic<uint64_t> scc_sent_last_ns(0);
+std::atomic<uint32_t> scc_sent_gap_max_ms(0);  // longest wait between two SCC12 from controlsd, since the last line
+std::atomic<uint32_t> scc_sent_n(0);
+
+// the GPS diag writer below (local time kept from before main(): after sync_time() localtime_r gives UTC here)
+void diag_line(const char *text) { optech_gps_diag(text); }
+
+void scc_sent(capnp::List<cereal::CanData>::Reader can_list) {  // can_send_thread
+  for (const auto &c : can_list) {
+    if (c.getAddress() == SCC12_ADDR && c.getSrc() == 0) {
+      uint64_t now = nanos_since_boot();
+      uint64_t last = scc_sent_last_ns.exchange(now);
+      if (last != 0 && now - last < SCC_IDLE_NS) {
+        uint32_t ms = (uint32_t)((now - last) / 1000000ULL);
+        uint32_t cur = scc_sent_gap_max_ms.load();
+        while (ms > cur && !scc_sent_gap_max_ms.compare_exchange_weak(cur, ms)) {}
+      }
+      scc_sent_n++;
+      return;
+    }
+  }
+}
+
+struct SccBusWatch {  // can_recv_thread only
+  uint64_t last_ns = 0, loop_prev_ns = 0, next_line_ns = 0, next_summary_ns = 0;
+  uint32_t ret_n = 0, gaps = 0, gap_max_ms = 0, loop_late_max_ms = 0;
+
+  void update(const std::vector<can_frame> &frames, uint64_t now) {
+    uint32_t loop_ms = loop_prev_ns == 0 ? 0 : (uint32_t)((now - loop_prev_ns) / 1000000ULL);
+    loop_prev_ns = now;
+    loop_late_max_ms = std::max(loop_late_max_ms, loop_ms);
+    for (const auto &f : frames) {
+      if (f.address != SCC12_ADDR || f.src != CANPACKET_RETURNED) continue;
+      ret_n++;
+      if (last_ns != 0 && now - last_ns < SCC_IDLE_NS && now - last_ns >= SCC_GAP_NS) {
+        uint32_t gap_ms = (uint32_t)((now - last_ns) / 1000000ULL);
+        gaps++;
+        gap_max_ms = std::max(gap_max_ms, gap_ms);
+        if (now >= next_line_ns) {
+          next_line_ns = now + 1000000000ULL;
+          char t[320];
+          snprintf(t, sizeof(t), "SCC12 bus gap: %u ms with no SCC12 sent OK on the car's bus (normal 20 ms); "
+                   "longest wait for controlsd's SCC12 since the last line %u ms, this boardd receive loop came %u ms "
+                   "after the previous one (normal 10)", gap_ms, scc_sent_gap_max_ms.exchange(0), loop_ms);
+          diag_line(t);
+        }
+      }
+      last_ns = now;
+    }
+    if (next_summary_ns == 0) next_summary_ns = now + SCC_SUMMARY_NS;
+    if (now >= next_summary_ns) {
+      uint32_t sent = scc_sent_n.exchange(0);
+      if (ret_n > 0 || sent > 0) {
+        char t[320];
+        snprintf(t, sizeof(t), "SCC12 bus summary %d min: controlsd sent %u, panda sent OK %u, gaps of %llu ms or "
+                 "more %u (longest %u ms), boardd receive loop late up to %u ms", (int)(SCC_SUMMARY_NS / 60000000000ULL),
+                 sent, ret_n, (unsigned long long)(SCC_GAP_NS / 1000000ULL), gaps, gap_max_ms, loop_late_max_ms);
+        diag_line(t);
+      }
+      ret_n = gaps = gap_max_ms = loop_late_max_ms = 0;
+      next_summary_ns = now + SCC_SUMMARY_NS;
+    }
+  }
+};
+}  // namespace
+
 void can_send_thread(std::vector<Panda *> pandas, bool fake_send) {
   util::set_thread_name("boardd_can_send");
 
@@ -232,6 +311,7 @@ void can_send_thread(std::vector<Panda *> pandas, bool fake_send) {
         panda->can_send(event.getSendcan());
         LOGT("sendcan sent to panda: %s", (panda->usb_serial).c_str());
       }
+      scc_sent(event.getSendcan());
     }
   }
 }
@@ -246,6 +326,7 @@ void can_recv_thread(std::vector<Panda *> pandas) {
   const uint64_t dt = 10000000ULL;
   uint64_t next_frame_time = nanos_since_boot() + dt;
   std::vector<can_frame> raw_can_data;
+  SccBusWatch scc_watch;
 
   while (!do_exit && check_all_connected(pandas)) {
     bool comms_healthy = true;
@@ -253,6 +334,7 @@ void can_recv_thread(std::vector<Panda *> pandas) {
     for (const auto& panda : pandas) {
       comms_healthy &= panda->can_receive(raw_can_data);
     }
+    scc_watch.update(raw_can_data, nanos_since_boot());
 
     MessageBuilder msg;
     auto evt = msg.initEvent();

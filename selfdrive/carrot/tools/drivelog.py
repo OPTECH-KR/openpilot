@@ -71,6 +71,13 @@ FCA_KEYS = ("fi", "fs", "cf", "cu")
 # added 2026-12-06, K5 JF only (-1 on other cars): the engine's own cruise main / set lamps (EMS16), the SCC radar's
 # own main (SCC11 MainMode_ACC) and the ESC's ACC_REQ / ACCEnable (TCS13)
 ENGINE_KEYS = ("em", "es", "rm", "ar", "ae")
+# added 2026-12-08, Soul EV (SK3) openpilot long only (carcontroller EscAccWatch, selfdrive/car/hyundai/esc_acc_watch.py):
+# xe = the ESC's view of openpilot's speed control now (ESC_NAMES), xn = ACC_REQ drops while engaged so far, and for 1 s
+# after each drop: xs its number, xb / xd the ESC values the frame before / at the drop, xa the accel openpilot last sent
+# (x100), xh the frames 0.5 s before to 0.2 s after (10 ms each: ACC_REQ, DriverBraking, SCCReqLim, DriverOverride, the
+# ACCMode openpilot sent or '-' for none, '~ms' a late frame, '|' the drop frame)
+ESC_NAMES = ("req", "brk", "lim", "ovr", "dc", "equip", "vsm", "tq", "ref", "base")
+ESC_STATE_EVENT_S = 2.  # at most one 'ESC state' event this often
 PANDA_ERR_EVENT_S = 10.  # at most one 'panda CAN errors' event this often
 # In the car the clock often starts at 1970-01-01 09:00: no network time yet and no panda RTC. From this year on the
 # clock (or a GPS time) is taken as right.
@@ -88,9 +95,53 @@ def parse_opt(text):
     d = dict(kv.split("=") for kv in text[4:].split())
     opt = {k: int(d[k]) for k in OPT_KEYS}
     opt.update({k: int(d.get(k, -1)) for k in FCA_KEYS + ENGINE_KEYS})
+    opt.update({k: int(d.get(k, -1)) for k in ("xn", "xs")})
+    opt["xa"] = int(d.get("xa", 0))
+    opt.update({k: esc_values(d.get(k)) for k in ("xe", "xb", "xd")})
+    opt["xh"] = d.get("xh", "")
     return opt
   except (ValueError, KeyError):
     return None
+
+
+def esc_values(s):
+  """'1,0,0,0,1,1,1,12,35,30' -> tuple of ESC_NAMES values, None when not given (other cars) or malformed"""
+  try:
+    v = tuple(int(x) for x in s.split(","))
+  except (AttributeError, ValueError):
+    return None
+  return v if len(v) == len(ESC_NAMES) else None
+
+
+def esc_text(v):
+  if v is None:
+    return "-"
+  return (f"ACC_REQ {v[0]} brake {v[1]} reqLim {v[2]} override {v[3]} DCEnable {v[4]} equip {v[5]} VSM {v[6]} "
+          f"torque {v[7]}% ref {v[8] / 100:.2f} base {v[9] / 100:.2f}")
+
+
+def esc_frames_summary(frames):
+  """The 0.5 s before an ACC_REQ drop in numbers (see ESC_NAMES for the frame format)."""
+  toks = frames.split(".") if frames else []
+  drop = next((i for i, t in enumerate(toks) if t.startswith("|")), len(toks))
+  before = [t for t in toks[:drop] if len(t) >= 5]
+  brk = sum(1 for t in before if t[1] == "1")
+  lim = sum(1 for t in before if t[2] != "0")
+  ovr = sum(1 for t in before if t[3] != "0")
+  modes = {}
+  for t in before:
+    if t[4] != "-":
+      modes[t[4]] = modes.get(t[4], 0) + 1
+  late = []
+  for t in toks:
+    if "~" in t:
+      try:
+        late.append(int(t.split("~", 1)[1]))
+      except ValueError:
+        pass
+  sent = " ".join(f"{m}:{n}" for m, n in sorted(modes.items())) or "-"
+  return (f"0.5 s before: brake {brk} frames, reqLim {lim}, override {ovr}, ACCMode sent {sent}; "
+          f"late frames {len(late)} (max {max(late) if late else 0} ms)")
 
 
 DIAG_FILE = os.path.join(LOG_DIR, "diag.txt")
@@ -151,6 +202,9 @@ class DriveLog:
     self.res_off_last = None   # time of the last such RES
     self.prev_fca = None
     self.prev_engine = None    # (engine main lamp, engine set lamp, radar main), K5 JF only
+    self.prev_esc_snap = None  # number of the last ACC_REQ drop written (Soul EV SK3 openpilot long)
+    self.prev_esc_state = None  # (reqLim, DCEnable, equip, VSM) last written
+    self.next_esc_event = 0.
     # panda: safety mode (the moment openpilot takes the car's messages over), faults, CAN errors
     self.prev_panda = None
     self.prev_mdps_join = None
@@ -198,10 +252,28 @@ class DriveLog:
     if opt["em"] >= 0:
       eng = (f"engine lamp main {opt['em']} set {opt['es']}, radar main {opt['rm']}, "
              f"ESC ACC_REQ {opt['ar']} ACCEnable {opt['ae']} ")
+    esc = f"ESC {esc_text(opt['xe'])} " if opt["xe"] is not None else ""
     if self.prev_car_scc is not None and car_scc != self.prev_car_scc:
       what = "on" if car_scc[1] else ("off" if car_scc[0] else "main off")
-      self.event(f"car SCC {what} (mode {opt['m']}, cluster info {opt['i']}) {eng}{ctx}")
+      self.event(f"car SCC {what} (mode {opt['m']}, cluster info {opt['i']}) {eng}{esc}{ctx}")
     self.prev_car_scc = car_scc
+
+    # Soul EV SK3 openpilot long (2026-12-08): every ACC_REQ drop while engaged, 0.5 s before it frame by frame
+    if opt["xs"] > 0 and opt["xs"] != self.prev_esc_snap:
+      self.prev_esc_snap = opt["xs"]
+      self.event(f"ESC ACC_REQ drop #{opt['xs']} ({opt['xn']} so far): {esc_frames_summary(opt['xh'])}; frame before "
+                 f"[{esc_text(opt['xb'])}], at the drop [{esc_text(opt['xd'])}], openpilot accel {opt['xa'] / 100:.2f} {ctx}")
+      self.event(f"ESC ACC_REQ drop #{opt['xs']} frames (10 ms each: ACC_REQ brake reqLim override sentMode, "
+                 f"~ms late, | drop): {opt['xh']}")
+    # ... and the ESC's own state, at the start and on a change
+    if opt["xe"] is not None:
+      v = opt["xe"]
+      state = (v[2], v[4], v[5], v[6])
+      if state != self.prev_esc_state and (self.prev_esc_state is None or now >= self.next_esc_event):
+        start = " (start)" if self.prev_esc_state is None else ""
+        self.event(f"ESC state{start}: reqLim {state[0]} DCEnable {state[1]} equip {state[2]} VSM {state[3]} {ctx}")
+        self.prev_esc_state = state
+        self.next_esc_event = now + ESC_STATE_EVENT_S
 
     # K5 JF (2026-12-06): the engine's own cruise lamps and the radar's main, written at the start and on every change
     if opt["em"] >= 0:
