@@ -241,6 +241,51 @@ def below_engage_speed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.
   return NoEntryAlert(f"{get_display_speed(CP.minEnableSpeed, metric)} 미만에서는 켤 수 없음")
 
 
+# optech '운전자 모니터링: 경도 사용' (ShowDmInfo < 0 -> dpmonitoringd, no camera): it warns after 5 min without any
+# steering / pedal / button input, so the camera texts ("얼굴이 안 보입니다") were wrong there (2026-12-08, Soul EV tester)
+_light_dm: Optional[bool] = None
+
+
+def is_light_dm() -> bool:
+  global _light_dm
+  if _light_dm is None:
+    v = os.environ.get("OPTECH_DM_LIGHT")  # manager/process_config.py: the monitor that really runs since boot
+    if v is None:
+      try:
+        from common.params import Params
+        v = "1" if int(Params().get("ShowDmInfo", encoding="utf8") or "1") < 0 else "0"
+      except Exception:  # noqa: BLE001
+        v = "0"
+    _light_dm = v == "1"
+  return _light_dm
+
+
+def pre_driver_unresponsive_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int) -> Alert:
+  text = "핸들을 잡으세요: 5분 동안 운전 조작 없음" if is_light_dm() else "핸들을 잡으세요: 얼굴이 안 보입니다"
+  return Alert(
+    text,
+    "",
+    AlertStatus.normal, AlertSize.small,
+    Priority.LOW, VisualAlert.steerRequired, AudibleAlert.none, .1, alert_rate=0.75)
+
+
+def prompt_driver_unresponsive_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int) -> Alert:
+  return Alert(
+    "핸들을 잡으세요",
+    "핸들을 살짝 좌우로 돌리면 꺼집니다" if is_light_dm() else "운전자 반응 없음",
+    AlertStatus.userPrompt, AlertSize.mid,
+    Priority.MID, VisualAlert.steerRequired, AudibleAlert.promptDistracted, .1)
+
+
+def driver_unresponsive_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int) -> Alert:
+  # red: dpmonitoringd / dmonitoringd only clear it when openpilot is off (driver_monitor.update_events)
+  return Alert(
+    "즉시 핸들 잡으세요",
+    "운전자 반응 없음: 오픈파일럿을 끄면 풀립니다" if is_light_dm() else "운전자 반응 없음",
+    AlertStatus.critical, AlertSize.full,
+    Priority.HIGH, VisualAlert.steerRequired, AudibleAlert.warningImmediate, .1)
+
+
 def below_steer_speed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int) -> Alert:
   return Alert(
     f"{get_display_speed(CP.minSteerSpeed, metric)} 미만에서는 조향 안 됨",
@@ -475,27 +520,15 @@ EVENTS: Dict[int, Dict[str, Union[Alert, AlertCallbackType]]] = {
   },
 
   EventName.preDriverUnresponsive: {
-    ET.WARNING: Alert(
-      "핸들을 잡으세요: 얼굴이 안 보입니다",
-      "",
-      AlertStatus.normal, AlertSize.small,
-      Priority.LOW, VisualAlert.steerRequired, AudibleAlert.none, .1, alert_rate=0.75),
+    ET.WARNING: pre_driver_unresponsive_alert,
   },
 
   EventName.promptDriverUnresponsive: {
-    ET.WARNING: Alert(
-      "핸들을 잡으세요",
-      "운전자 반응 없음",
-      AlertStatus.userPrompt, AlertSize.mid,
-      Priority.MID, VisualAlert.steerRequired, AudibleAlert.promptDistracted, .1),
+    ET.WARNING: prompt_driver_unresponsive_alert,
   },
 
   EventName.driverUnresponsive: {
-    ET.WARNING: Alert(
-      "즉시 핸들 잡으세요",
-      "운전자 반응 없음",
-      AlertStatus.critical, AlertSize.full,
-      Priority.HIGH, VisualAlert.steerRequired, AudibleAlert.warningImmediate, .1),
+    ET.WARNING: driver_unresponsive_alert,
   },
 
   EventName.manualRestart: {
