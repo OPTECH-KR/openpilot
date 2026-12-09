@@ -32,6 +32,7 @@ from selfdrive.locationd.calibrationd import Calibration
 from selfdrive.hardware import HARDWARE, TICI, EON
 from selfdrive.manager.process_config import managed_processes
 from selfdrive.controls.lib.cruise_helper import CruiseHelper, engage_long_user
+from selfdrive.controls.lib.optech_resume import StandstillResumeGate
 
 GearShifter = car.CarState.GearShifter
 
@@ -216,6 +217,7 @@ class Controls:
 
     #ajouatom
     self.cruise_helper = CruiseHelper()
+    self.resume_gate = StandstillResumeGate()
     self.debugText1 = ""
     self.debugText2 = ""
     self.pcmLongSpeed = 100.0
@@ -846,7 +848,16 @@ class Controls:
 
     speeds = self.sm['longitudinalPlan'].speeds
     if len(speeds):
-      CC.cruiseControl.resume = self.enabled and CS.cruiseState.standstill and speeds[-1] > 0.1
+      resume = self.enabled and CS.cruiseState.standstill and speeds[-1] > 0.1
+      if not self.CP.openpilotLongitudinalControl:
+        # stock SCC: no RES while a stopped lead is in front (the car's radar picks the gap, see optech_resume.py)
+        lead = self.sm['radarState'].leadOne
+        resume_ok = self.resume_gate.update(CS.cruiseState.standstill, lead.status, lead.dRel, lead.vLead)
+        if resume and not resume_ok and not self.resume_gate.logged:
+          diag_write(f"standstill RES held: lead={lead.status} d={lead.dRel:.1f} v={lead.vLead:.1f} closest={self.resume_gate.closest}")
+          self.resume_gate.logged = True
+        resume = resume and resume_ok
+      CC.cruiseControl.resume = resume
     else:
       self.pcmLongSpeed = 255.
 
