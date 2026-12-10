@@ -140,7 +140,8 @@ class DesireHelper:
       self.autoTurnControl = int(Params().get("AutoTurnControl", encoding="utf8"))
       self.autoTurnControlSpeedLaneChange = int(Params().get("AutoTurnControlSpeedLaneChange", encoding="utf8"))
       self.autoTurnControlSpeedTurn = int(Params().get("AutoTurnControlSpeedTurn", encoding="utf8"))
-      self.autoLaneChangeSpeed = int(Params().get("AutoLaneChangeSpeed", encoding="'utf8"))
+      # optech 2026-12-10: 차선변경 최소 속도는 30 km/h 부터 (메뉴 30~60, 예전에 더 낮게 넣은 값도 30 으로 봄)
+      self.autoLaneChangeSpeed = max(30, int(Params().get("AutoLaneChangeSpeed", encoding="utf8")))
       self.paramsCount = 0
 
   def detect_road_edge(self, md):
