@@ -228,6 +228,7 @@ public:
   bool batt_less = false;        // '배터리리스 사용' (OpkrBattLess, as OPKR): no battery boxes
   bool radar_tracks = false;     // EnableRadarTracks (badge)
   int path_offset = 0;           // PathOffset cm (optech wheel panel)
+  bool blinker_steer_pause = false;  // OptechBlinkerSteerPause '깜빡이 켜면 조향 잠시 멈춤': 멈춘 동안 핸들 그림 회색
   bool optech_tune_open = false; // optech wheel panel shown
 
 signals:
