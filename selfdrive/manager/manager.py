@@ -125,6 +125,7 @@ def manager_init() -> None:
     ("AutoTurnControlSpeedTurn", "20"),
     ("AutoTurnControlTurnEnd", "3"),
     ("AutoLaneChangeSpeed", "30"),
+    ("OptechBlinkerSteerPause", "0"),
     ("AutoNaviSpeedCtrl", "0"),  # 카메라 감속 off on a new install (2026-12-02, same as optech-hkg)
     ("AutoNaviSpeedCtrlMode", "0"),
     ("AutoNaviSpeedCtrlStart", "22"),

@@ -33,6 +33,7 @@ from selfdrive.hardware import HARDWARE, TICI, EON
 from selfdrive.manager.process_config import managed_processes
 from selfdrive.controls.lib.cruise_helper import CruiseHelper, engage_long_user
 from selfdrive.controls.lib.optech_resume import StandstillResumeGate
+from selfdrive.controls.lib.blinker_steer_pause import BlinkerSteerPause
 
 GearShifter = car.CarState.GearShifter
 
@@ -189,6 +190,7 @@ class Controls:
     self.cruise_mismatch_counter = 0
     self.can_rcv_timeout_counter = 0
     self.last_blinker_frame = 0
+    self.blinker_pause = BlinkerSteerPause(self.params)  # optech '깜빡이 켜면 조향 잠시 멈춤' (기본 꺼짐)
     self.last_steering_pressed_frame = 0
     self.distance_traveled = 0
     self.last_functional_fan_frame = 0
@@ -709,6 +711,9 @@ class Controls:
     CC.longEnabled = True if self.enabled and CS.gearShifter in [GearShifter.drive] else False
     CC.latActive = self.active and not CS.steerFaultTemporary and not CS.steerFaultPermanent and \
                    (not standstill or self.joystick_mode) and CC.latEnabled
+    # optech 2026-12-10 '깜빡이 켜면 조향 잠시 멈춤' (기본 꺼짐): 차선변경 최소 속도보다 느릴 때 깜박이를 켜면 조향만 멈춤
+    if self.blinker_pause.update(CS, DT_CTRL):
+      CC.latActive = False
     #CC.longActive = self.active and not self.events.any(ET.OVERRIDE_LONGITUDINAL) and self.CP.openpilotLongitudinalControl
     CC.latOverride = CC.latActive and self.events.any(ET.OVERRIDE_LATERAL)
     longOverrideFlag = self.events.any(ET.OVERRIDE_LONGITUDINAL) or CS.brakeHoldActive
@@ -1079,6 +1084,7 @@ class Controls:
     if self.sm.frame % 100 == 0:  # two param file reads every frame cost about 2% of the C2 CPU; once a second is enough
       self.is_metric = self.params.get_bool("IsMetric")
       self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
+      self.blinker_pause.read_params()
     #self.experimental_mode = self.experimental_mode or self.sm['lateralPlan'].desireReady != 0
     #self.experimental_mode = self.sm['longitudinalPlan'].xState in [XState.e2eStop, XState.e2eCruisePrepare]
 

@@ -1661,7 +1661,12 @@ static void drawOptechHud(const UIState* s) {
         // steering wheel like OPKR: the comma wheel picture on a circle in the status colour, turning with the wheel.
         // Tap: path offset panel
         carrot_round_box(s, rx, top, colw, boxh, box_fill, box_line, 14, 3);
-        const QColor& sc = bg_colors[s->status];
+        // optech 2026-12-10: '깜빡이 켜면 조향 잠시 멈춤'을 켠 사람만, 조향이 멈춘 동안(오픈파일럿 켜짐, 조향 안 함,
+        // 움직이는 중) 핸들 그림을 회색으로 (메뉴를 끈 사람은 예전 그대로)
+        const auto optech_cc = sm["carControl"].getCarControl();
+        const bool steer_paused = enabled && s->blinker_steer_pause && optech_cc.getLatEnabled() &&
+                                  !optech_cc.getLatActive() && car_state.getVEgo() > 1.0f;
+        const QColor& sc = bg_colors[steer_paused ? STATUS_OVERRIDE : s->status];
         const NVGcolor wc = enabled ? nvgRGBA(sc.red(), sc.green(), sc.blue(), sc.alpha()) : nvgRGBA(0x17, 0x33, 0x49, 0xc8);
         ui_draw_circle_image_rotation(s, rcx, top + boxh / 2, 66, "wheel", wc, 1.0f, car_state.getSteeringAngleDeg());
 
