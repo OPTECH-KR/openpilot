@@ -327,6 +327,14 @@ def manager_init() -> None:
     params.put("AutoNaviSpeedSafetyFactor", "100")
     params.put("OptechCamTuneSet", "1")
 
+  # optech 2026-12-10: 차선변경 최소 속도(AutoLaneChangeSpeed)는 30 km/h 부터 (메뉴 30~60). 예전 메뉴는 5 까지
+  # 내려갔으므로, 30 보다 낮게 저장된 값은 켤 때마다 30 으로 올려 메뉴에도 실제로 쓰는 값이 보이게 함
+  try:
+    if int(params.get("AutoLaneChangeSpeed", encoding="utf8") or "30") < 30:
+      params.put("AutoLaneChangeSpeed", "30")
+  except ValueError:
+    params.put("AutoLaneChangeSpeed", "30")
+
   optech_navi_link_migrate(params)
 
   # is this dashcam?
