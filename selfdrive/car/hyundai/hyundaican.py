@@ -1,7 +1,7 @@
 import copy
 
 import crcmod
-from selfdrive.car.hyundai.values import CAR, CHECKSUM, CAMERA_SCC_CAR
+from selfdrive.car.hyundai.values import CAR, CHECKSUM, CAMERA_SCC_CAR, HyundaiFlags
 from common.numpy_fast import clip
 
 hyundai_checksum = crcmod.mkCrcFun(0x11D, initCrc=0xFD, rev=False, xorOut=0xdf)
@@ -201,6 +201,13 @@ def create_acc_commands_mix_scc(CP, packer, enabled, accel, upper_jerk, lower_je
     stopReq = 0
 
   makeNewCommands = True if CP.sccBus == 0 else False
+  # optech 2026-12-05 (Niro HEV 2018 MDPS tester, 공짜롱컨): a car without FCA11 (USE_FCA not set) keeps its forward
+  # collision state in SCC12. Its radar sent CF_VSM_ConfMode 1 / AEB_Status 2 there; ours sent 0 / 0 plus an FCA11 the
+  # car never had, and 1 s after the radar went off the ESC said TCS13 ACCEnable 2 (accFaulted + wrongCarMode,
+  # '크루즈 장치 오류'). comma and carrot-wip (create_acc_commands, "prevent a TCS fault on non-FCA cars"): ConfMode 1,
+  # AEB_Status 1 (AEB off) and no FCA11. 공짜롱컨 cars without FCA11 only; every other long setup sends as before.
+  non_fca_free_long = makeNewCommands and bool(CP.flags & HyundaiFlags.FREE_LONG.value) and \
+                      not (CP.flags & HyundaiFlags.USE_FCA.value)
   commands = []
   if makeNewCommands:
     scc11_values = {
@@ -245,6 +252,9 @@ def create_acc_commands_mix_scc(CP, packer, enabled, accel, upper_jerk, lower_je
       "aReqValue": accel, # stock ramps up and down respecting jerk limit until it reaches aReqRaw
       "CR_VSM_Alive": idx % 0xF,
     }
+    if non_fca_free_long:
+      scc12_values["CF_VSM_ConfMode"] = 1
+      scc12_values["AEB_Status"] = 1  # AEB off (the cluster may show it)
     scc12_dat = packer.make_can_msg("SCC12", 0, scc12_values)[2]
     scc12_values["CR_VSM_ChkSum"] = 0x10 - sum(sum(divmod(i, 16)) for i in scc12_dat) % 0x10
 
@@ -286,7 +296,7 @@ def create_acc_commands_mix_scc(CP, packer, enabled, accel, upper_jerk, lower_je
     values["ObjGap2"] = objGap2
     commands.append(packer.make_can_msg("SCC14", 0, values))
 
-  if makeNewCommands:
+  if makeNewCommands and not non_fca_free_long:  # no FCA11 on a car that never had one (공짜롱컨, above)
     fca11_values = {
       "CR_FCA_Alive": idx % 0xF,
       "PAINT1_Status": 1,

@@ -1,4 +1,5 @@
 import os
+from typing import List
 
 from cereal import car
 from common.params import Params
@@ -14,11 +15,25 @@ if dp_dm_str:
 else:
   dp_dm = True
   Params().put("ShowDmInfo", "1")
+# the processes started by manager inherit this: controlsd (events.py) shows the warning texts of the monitor that
+# really runs, even when the menu was changed after boot (applies only at reboot)
+os.environ["OPTECH_DM_LIGHT"] = "0" if dp_dm else "1"
 
-# GPS: always the phone built-in GPS on the C2/EON (gpsd). The panda/uno uBlox (ubloxd) path stays in the code but is
-# not used: with the selector removed, GpsSource is pinned to "1" in manager.py.
-# Only one of them runs, since both publish gpsLocationExternal and ubloxGnss.
-gps_phone = EON  # not read from GpsSource: process_config is imported before manager pins the params
+# GPS on the C2 / EON (2026-12-06, user: GPS는 주행에 영향을 주면 안 되고 알아서 자동으로 바뀌어야 함): the panda
+# uBlox (boardd pigeon_thread -> ubloxd) or the phone built-in GPS (gpsd). Only one of them may run, since both publish
+# gpsLocationExternal and ubloxGnss: manager_thread passes the other one in not_run (gps_not_run below).
+# selfdrive/optech_gps.py picks (OptechGpsActive "panda" / "phone"); anything else = the phone GPS, as on every
+# C2 / EON since 11-18, so one of them always runs. controlsd never counts ubloxd / gpsd / optech_gps as stopped.
+def gps_active(params: Params) -> str:
+  try:
+    return "panda" if params.get("OptechGpsActive", encoding="utf8") == "panda" else "phone"
+  except Exception:  # noqa: BLE001
+    return "phone"
+
+def gps_not_run(params: Params) -> List[str]:
+  if not EON:
+    return []
+  return ["gpsd"] if gps_active(params) == "panda" else ["ubloxd"]
 
 def isdriverview(started: bool, params: Params, CP: car.CarParams) -> bool:
   return dp_dm and params.get_bool("IsDriverViewEnabled")  # type: ignore
@@ -35,9 +50,10 @@ procs = [
   NativeProcess("proclogd", "selfdrive/proclogd", ["./proclogd"]),
   NativeProcess("sensord", "selfdrive/sensord", ["./sensord"], enabled=not PC, persistent=EON, sigkill=EON),
   # persistent: also parses offroad, for the GPS check screen (it idles when boardd publishes no ubloxRaw)
-  NativeProcess("ubloxd", "selfdrive/locationd", ["./ubloxd"], enabled=(not PC or WEBCAM) and not gps_phone, persistent=True),
+  # ubloxd / gpsd: only the one optech_gps picked runs on EON (gps_not_run above)
+  NativeProcess("ubloxd", "selfdrive/locationd", ["./ubloxd"], enabled=(not PC or WEBCAM), persistent=True),
   # phone GPS; it starts the GPS engine only onroad or during the GPS check
-  NativeProcess("gpsd", "selfdrive/sensord", ["./_gpsd"], enabled=gps_phone, persistent=True),
+  NativeProcess("gpsd", "selfdrive/sensord", ["./_gpsd"], enabled=EON, persistent=True),
   NativeProcess("ui", "selfdrive/ui", ["./ui"], persistent=True, watchdog_max_dt=(5 if TICI else None)),
   NativeProcess("soundd", "selfdrive/ui/soundd", ["./soundd"], persistent=True),
   NativeProcess("locationd", "selfdrive/locationd", ["./locationd"]),
@@ -53,6 +69,8 @@ procs = [
   PythonProcess("optech_canlog", "selfdrive.optech_canlog", persistent=True),
   # OPTECH web page on the same wifi, http://<device IP>:7000 (고급 > 웹 접속, user 2026-11-27: like carrot)
   PythonProcess("optech_web", "selfdrive.optech_web.server", persistent=True),
+  # GPS 자동 선택 (2026-12-06): phone GPS or panda uBlox, whichever gets a fix (selfdrive/optech_gps.py)
+  PythonProcess("optech_gps", "selfdrive.optech_gps", enabled=EON, persistent=True),
   #PythonProcess("logmessaged", "selfdrive.logmessaged", persistent=True),
   PythonProcess("pandad", "selfdrive.boardd.pandad", persistent=True),
   PythonProcess("paramsd", "selfdrive.locationd.paramsd"),

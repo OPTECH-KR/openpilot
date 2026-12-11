@@ -225,7 +225,13 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "ShowGpsInfo", PERSISTENT },
     { "AutoShutdown", PERSISTENT },
     { "GpsCheck", CLEAR_ON_MANAGER_START },
-    { "GpsSource", PERSISTENT },
+    { "GpsSource", PERSISTENT },  // not read since 2026-12-06 (OptechGpsSource below)
+    { "OptechGpsSource", PERSISTENT },  // optech-spst 'GPS 종류' menu; hkg picks by itself (selfdrive/optech_gps.py)
+    // GPS 자동 선택 (2026-12-06, selfdrive/optech_gps.py): the GPS in use "panda" / "phone" (boardd, manager read it),
+    // the one that last had a fix (start with it next boot), the panda uBlox did not answer this boot (boardd)
+    { "OptechGpsActive", CLEAR_ON_MANAGER_START },
+    { "OptechGpsLearned", PERSISTENT },
+    { "OptechGpsPandaDead", CLEAR_ON_MANAGER_START },
     { "EngageWithLong", PERSISTENT },
     { "RaySpeedButtons", PERSISTENT },
     { "RayPedal", PERSISTENT },
@@ -311,6 +317,7 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "AutoTurnControlSpeedTurn", PERSISTENT },
     { "AutoTurnControlTurnEnd", PERSISTENT },
     { "AutoLaneChangeSpeed", PERSISTENT },
+    { "OptechBlinkerSteerPause", PERSISTENT },
     { "AutoNaviSpeedCtrl", PERSISTENT },
     { "AutoNaviSpeedCtrlMode", PERSISTENT },
     { "AutoNaviSpeedCtrlStart", PERSISTENT },
@@ -328,6 +335,8 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "LongControlActiveSound", PERSISTENT },
     { "StopAccelApply", PERSISTENT },
     { "StartAccelApply", PERSISTENT },
+    { "dp_long_use_krkeegen_tune", PERSISTENT },
+    { "OptechE2EStopPull", PERSISTENT },
     { "TrafficStopDistanceAdjust", PERSISTENT },
     { "AutoSpeedUptoRoadSpeedLimit", PERSISTENT },
     { "ApplyLongDynamicCost", PERSISTENT },
@@ -395,6 +404,7 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "LateralTorqueFriction", PERSISTENT },
     { "NNFF", PERSISTENT },
     { "NNFFLite", PERSISTENT },
+    { "OptechSteerMax", PERSISTENT },  // 조향 탭 '최대 조향 힘' (hyundai values.optech_steer_max)
     { "ScreenAlwaysOn", PERSISTENT },
     { "BrakeResumeSpeedMode", PERSISTENT },
     { "ShowAdvancedSettings", PERSISTENT },

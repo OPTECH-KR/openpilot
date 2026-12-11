@@ -17,7 +17,7 @@ from selfdrive.boardd.set_time import set_time
 from selfdrive.hardware import HARDWARE, PC, EON
 from selfdrive.manager.helpers import unblock_stdout
 from selfdrive.manager.process import ensure_running, launcher
-from selfdrive.manager.process_config import managed_processes
+from selfdrive.manager.process_config import managed_processes, gps_not_run
 from selfdrive.athena.registration import register, UNREGISTERED_DONGLE_ID
 from selfdrive.swaglog import cloudlog, add_file_handler
 from selfdrive.version import is_dirty, get_commit, get_version, get_origin, get_short_branch, \
@@ -28,13 +28,13 @@ sys.path.append(os.path.join(BASEDIR, "pyextra"))
 
 
 def optech_navi_link_migrate(params) -> None:
-  """optech 2026-11-25: 내비 연동 방식 (OptechNaviLinkMode) names the phone app now: 0 사용 안 함, 1 TmapNda, 2 당근내비
+  """optech 2026-11-25: 내비 연동 방식 (OptechNaviLinkMode) names the phone app now: 0 사용 안 함, 1 RusiWay, 2 당근내비
   (it was 0 / 1 APM / 2 APM + 순정 내비 / 3 NDA). AutoNaviSpeedCtrl stays the internal switch road_speed_limiter and
   cruise_helper read: 0 camera slowdown off, 1 no app (built-in DB only), 3 NDA + carrot protocol + the car's navi
-  (TmapNda speaks both), 2 carrot protocol + the car's navi (당근내비). APM (APilotMan + Mappy) is no longer received.
+  (RusiWay speaks both), 2 carrot protocol + the car's navi (당근내비). APM (APilotMan + Mappy) is no longer received.
   Old values move once: 3 NDA -> 1, 1 APM (AutoNaviSpeedCtrl 1) -> 2; new values are left as they are, so running
   this at every boot changes nothing after the first time. (Old 1 with the slowdown off can't be told from the new 1
-  and stays 1: TmapNda's mode takes carrot apps too.)"""
+  and stays 1: RusiWay's mode takes carrot apps too.)"""
   try:
     mode = int(params.get("OptechNaviLinkMode") or b"-1")
   except ValueError:
@@ -92,7 +92,7 @@ def manager_init() -> None:
     ("ShowDeviceState", "1"),
     ("ShowGpsInfo", "1"),
     ("AutoShutdown", "1"),
-    ("GpsSource", "1"),
+    ("GpsSource", "1"),  # not read since 2026-12-06 (OptechGpsSource)
     # ("EngageWithLong" '사용 방식' removed 2026-11-27: carrot's cruise button rule, nothing reads it any more)
     # Ray EV / Porter II EV (no SCC): each car its own settings page (start tab, shown when the car is chosen)
     ("RaySpeedButtons", "0"),      # let openpilot press the cruise buttons to set the speed (no pedal)
@@ -146,6 +146,7 @@ def manager_init() -> None:
     ("AutoTurnControlSpeedTurn", "20"),
     ("AutoTurnControlTurnEnd", "3"),
     ("AutoLaneChangeSpeed", "30"),
+    ("OptechBlinkerSteerPause", "0"),
     ("AutoNaviSpeedCtrl", "0"),
     ("AutoNaviSpeedCtrlMode", "0"),
     ("AutoNaviSpeedCtrlStart", "22"),
@@ -193,6 +194,8 @@ def manager_init() -> None:
     ("AutoResumeFromBrakeReleaseTrafficSign", "1"),
     ("LongControlActiveSound", "1"),
     ("StartAccelApply", "0"),
+    ("dp_long_use_krkeegen_tune", "0"),  # 속도 > 정체 구간 출발 보조 (2026-12-07, off = as before)
+    ("OptechE2EStopPull", "0"),  # 고급 > E2E 정지선 앞 여유 (cm, 2026-12-07, 0 = as before)
     ("StopAccelApply", "30"),
     ("TrafficStopDistanceAdjust", "400"),
     ("AutoSpeedUptoRoadSpeedLimit", "100"),
@@ -251,6 +254,7 @@ def manager_init() -> None:
     ("LateralTorqueFriction", "100"),       
     ("NNFF", "0"),
     ("NNFFLite", "0"),
+    ("OptechSteerMax", "0"),  # 조향 탭 '최대 조향 힘': 0 = the car's own STEER_MAX
     ("ScreenAlwaysOn", "0"),
     ("BrakeResumeSpeedMode", "1"),
     ("ShowAdvancedSettings", "0"),
@@ -323,6 +327,14 @@ def manager_init() -> None:
     params.put("AutoNaviSpeedCtrlEnd", "6")
     params.put("AutoNaviSpeedSafetyFactor", "100")
     params.put("OptechCamTuneSet", "1")
+
+  # optech 2026-12-10: 차선변경 최소 속도(AutoLaneChangeSpeed)는 30 km/h 부터 (메뉴 30~60). 예전 메뉴는 5 까지
+  # 내려갔으므로, 30 보다 낮게 저장된 값은 켤 때마다 30 으로 올려 메뉴에도 실제로 쓰는 값이 보이게 함
+  try:
+    if int(params.get("AutoLaneChangeSpeed", encoding="utf8") or "30") < 30:
+      params.put("AutoLaneChangeSpeed", "30")
+  except ValueError:
+    params.put("AutoLaneChangeSpeed", "30")
 
   optech_navi_link_migrate(params)
 
@@ -417,7 +429,7 @@ def manager_thread() -> None:
     ignore.append("pandad")
   ignore += [x for x in os.getenv("BLOCK", "").split(",") if len(x) > 0]
 
-  ensure_running(managed_processes.values(), started=False, not_run=ignore)
+  ensure_running(managed_processes.values(), started=False, not_run=ignore + gps_not_run(params))
 
   started_prev = False
   sm = messaging.SubMaster(['deviceState'])
@@ -427,6 +439,7 @@ def manager_thread() -> None:
   while True:
     sm.update()
     not_run = ignore[:]
+    not_run += gps_not_run(params)  # optech 2026-12-06: ubloxd or gpsd, the one selfdrive/optech_gps.py picked
 
     started = sm['deviceState'].started
     driverview = params.get_bool("IsDriverViewEnabled")

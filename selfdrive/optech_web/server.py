@@ -343,6 +343,30 @@ def background(cmd):
   subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
+# '날짜를 골라 되돌리기' (2026-12-07, same as the device menu): this branch's past versions, newest first
+_history = []
+
+
+def git_history():
+  global _history
+  try:
+    out = subprocess.run(GIT_SH + ['list'], capture_output=True, timeout=70).stdout.decode('utf-8', 'replace')
+  except Exception:
+    out = ''
+  items = []
+  for line in out.splitlines():
+    f = line.split('\t', 3)
+    if len(f) == 4 and re.fullmatch(r'[0-9a-f]{40}', f[0]):
+      items.append({'hash': f[0], 'date': f[1], 'now': f[2] == '1', 'subject': f[3].strip()})
+  _history = items
+  return items
+
+
+@app.route('/api/history')
+def api_history():
+  return jsonify(ok=True, items=git_history())
+
+
 @app.route('/api/tool/<name>', methods=['POST'])
 def api_tool(name):
   body = request.get_json(force=True, silent=True) or {}
@@ -361,14 +385,16 @@ def api_tool(name):
       return jsonify(ok=False, msg="업데이트 서버에 연결하지 못했어요. 와이파이 연결을 확인해 주세요.")
     return jsonify(ok=True, local=local, remote=remote, update=remote != local, changes=changes)
 
+  # 2026-12-07 (user: an error now and then while driving sometimes needs a reboot): reboot is always allowed,
+  # also while driving; the page asks first and says openpilot is off for about a minute.
+  if name == 'reboot':
+    background(['/usr/bin/bash', '-c', 'sync; sleep 1; /system/bin/reboot || reboot'])
+    return jsonify(ok=True, msg="기기를 다시 켜요. 1~2분 뒤 이 페이지를 새로 고쳐 주세요.")
   if not can_change():
     return change_refused()
   if name == 'update':
     background(['/usr/bin/bash', SH + '/gitpull.sh'])
     return jsonify(ok=True, msg="업데이트를 받는 중이에요. 새 버전이 있으면 받은 뒤 자동으로 다시 켜져요 (켤 때 몇 분 빌드).")
-  if name == 'reboot':
-    background(['/usr/bin/bash', '-c', 'sync; sleep 1; /system/bin/reboot || reboot'])
-    return jsonify(ok=True, msg="기기를 다시 켜요. 1~2분 뒤 이 페이지를 새로 고쳐 주세요.")
   if name == 'soft_restart':
     params.put_bool('SoftRestartTriggered', True)
     return jsonify(ok=True, msg="오픈파일럿을 다시 시작해요 (기기는 꺼지지 않아요).")
@@ -380,6 +406,16 @@ def api_tool(name):
       return jsonify(ok=False, msg="되돌릴 이전 버전이 없어요. 업데이트나 브랜치 바꾸기를 한 뒤에 쓸 수 있어요.")
     background(GIT_SH + ['restore'])
     return jsonify(ok=True, msg="이전 버전으로 되돌리고 다시 켜요 (켤 때 몇 분 빌드).")
+  if name == 'goto':
+    # only a version from the list this page showed (optech_git.sh checks it again)
+    item = next((i for i in _history if i['hash'] == str(body.get('hash', ''))), None)
+    if item is None:
+      return jsonify(ok=False, msg="목록에 없는 버전이에요. 페이지를 새로 고친 뒤 다시 골라 주세요.")
+    if item['now']:
+      return jsonify(ok=False, msg="지금 쓰고 있는 버전이에요.")
+    background(GIT_SH + ['goto', item['hash']])
+    return jsonify(ok=True, msg=f"{item['date']} 버전으로 되돌리고 다시 켜요 (켤 때 몇 분 빌드). "
+                                "'켤 때마다 자동 업데이트'는 꺼져요.")
   if name == 'branch':
     if body.get('choice') == 'optech':
       br = str(body.get('branch', ''))

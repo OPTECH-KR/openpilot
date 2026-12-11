@@ -123,7 +123,8 @@ SoftwarePanel::SoftwarePanel(QWidget* parent) : ListWidget(parent) {
   };
 
   // a background job that failed: tell the user and give the button back (a job that worked reboots the device)
-  auto watch_job = [=](ButtonControl *btn, const QString &idle, const QString &what) {
+  const QString wifi_hint = "와이파이 연결을 확인한 뒤 다시 해 주세요.";
+  auto watch_job = [=](ButtonControl *btn, const QString &idle, const QString &what, const QString &hint) {
     QTimer *t = new QTimer(this);
     QObject::connect(t, &QTimer::timeout, [=]() {
       if (!QFile::exists(OPTECH_GIT_FAIL)) return;
@@ -131,7 +132,7 @@ SoftwarePanel::SoftwarePanel(QWidget* parent) : ListWidget(parent) {
       t->deleteLater();
       btn->setValue(idle);
       btn->setEnabled(true);
-      ConfirmationDialog::rich(what + " 하지 못했어요.\n와이파이 연결을 확인한 뒤 다시 해 주세요.", this);
+      ConfirmationDialog::rich(what + " 하지 못했어요.\n" + hint, this);
     });
     t->start(1000);
   };
@@ -193,7 +194,7 @@ SoftwarePanel::SoftwarePanel(QWidget* parent) : ListWidget(parent) {
       branchBtn->setEnabled(false);
       branchBtn->setValue("받는 중...");
       optech_git_background("switch '" + url + "' '" + br + "'");
-      watch_job(branchBtn, "선택", "브랜치를 바꾸지");
+      watch_job(branchBtn, "선택", "브랜치를 바꾸지", wifi_hint);
     }
   });
   addItem(branchBtn);
@@ -209,7 +210,7 @@ SoftwarePanel::SoftwarePanel(QWidget* parent) : ListWidget(parent) {
                                         "버전은 그대로이고, 설정값과 주행 기록도 그대로예요.", "되돌리기", this)) {
       gitResetBtn->setEnabled(false);
       optech_git_background("reset");
-      watch_job(gitResetBtn, "실행", "파일을 되돌리지");
+      watch_job(gitResetBtn, "실행", "파일을 되돌리지", wifi_hint);
     }
   });
   addItem(gitResetBtn);
@@ -229,10 +230,64 @@ SoftwarePanel::SoftwarePanel(QWidget* parent) : ListWidget(parent) {
                                     "처음 켤 때 몇 분 빌드해요.", "되돌리기", this)) {
       restoreBtn->setEnabled(false);
       optech_git_background("restore");
-      watch_job(restoreBtn, "실행", "이전 버전으로 되돌리지");
+      watch_job(restoreBtn, "실행", "이전 버전으로 되돌리지", wifi_hint);
     }
   });
   addItem(restoreBtn);
+
+  // '날짜를 골라 되돌리기' (2026-12-07: a Soul EV tester asked how to go back to an older version by its date). The list
+  // is this branch's own history (optech_git.sh list): one version per 배포 on a release branch, one per change on dev.
+  auto historyBtn = new ButtonControl("날짜를 골라 되돌리기", "선택",
+    "이 브랜치의 지난 버전을 날짜와 시간으로 골라 그 버전으로 돌아가고 다시 켭니다 (처음 켤 때 몇 분 빌드). "
+    "정식판은 배포한 날마다, 개발판은 바꾼 것마다 하나씩 있습니다. 설정값은 그대로 남습니다. "
+    "되돌리면 '켤 때마다 자동 업데이트'는 꺼집니다 (켜 두면 다음에 켤 때 다시 최신 버전으로 바뀌기 때문). "
+    "다시 최신으로 가려면 '최신 업데이트'를, 되돌리기 전 버전으로 오려면 '이전 버전으로 되돌리기'를 누르세요.");
+  connect(historyBtn, &ButtonControl::clicked, [=]() {
+    if (!parked_or_off()) return;
+    historyBtn->setEnabled(false);
+    historyBtn->setValue("불러오는 중...");
+    // lines: commit<tab>date time<tab>1 for the version in use<tab>subject
+    const QString out = QString::fromStdString(util::check_output(std::string(OPTECH_GIT_SH) + "list"));
+    historyBtn->setValue("선택");
+    historyBtn->setEnabled(true);
+    QStringList items, hashes, dates;
+    QString cur_item;
+    for (const QString &line : out.split('\n')) {
+      const QStringList f = line.split('\t');
+      if (f.size() < 4 || f[0].length() != 40) continue;
+      // one line in the dialog's big font: '[지금]' first, month-day time, the start of the subject (the commit
+      // number is in the confirm box)
+      QString subject = f.mid(3).join(" ").trimmed();
+      if (subject.length() > 18) subject = subject.left(17) + "…";
+      QString item = f[1].mid(5) + "  " + subject;
+      if (items.contains(item)) item += " (" + f[0].left(7) + ")";  // the dialog returns the text: keep each one apart
+      if (f[2] == "1") {
+        item = "[지금] " + item;
+        cur_item = item;
+      }
+      items << item;
+      hashes << f[0];
+      dates << f[1];
+    }
+    if (items.size() < 2) {
+      ConfirmationDialog::rich("되돌릴 지난 버전이 없어요.\n와이파이 연결을 확인한 뒤 다시 해 주세요.", this);
+      return;
+    }
+    const QString sel = MultiOptionDialog::getSelection("날짜를 골라 되돌리기", items, cur_item, this);
+    const int pick = items.indexOf(sel);
+    if (sel.isEmpty() || pick < 0 || sel == cur_item) return;
+    if (ConfirmationDialog::richConfirm(dates[pick] + " 버전으로 되돌릴까요? (" + hashes[pick].left(7) + ")\n\n"
+                                        "되돌린 뒤 다시 켜지고, 처음 켤 때 몇 분 빌드해요. 설정값은 그대로예요.\n"
+                                        "'켤 때마다 자동 업데이트'는 꺼져요.\n"
+                                        "최신으로는 '최신 업데이트', 지금 버전으로는 '이전 버전으로 되돌리기'로 와요.",
+                                        "되돌리기", this)) {
+      historyBtn->setEnabled(false);
+      historyBtn->setValue("되돌리는 중...");
+      optech_git_background("goto " + hashes[pick]);
+      watch_job(historyBtn, "선택", "지난 버전으로 되돌리지", "목록을 다시 열어 골라 주세요.");
+    }
+  });
+  addItem(historyBtn);
 
   // install update btn
   installBtn = new ButtonControl(tr("Install Update"), tr("INSTALL"));

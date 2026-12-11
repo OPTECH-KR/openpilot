@@ -31,6 +31,25 @@
 //    and WHL_SPD11 on it (EMS no longer needed) and no MDPS12 / MDPS11 - the same MDPS on the car's own bus would show
 //    up there within 10 ms.
 //    Anything else on the line or MDPS12 on bus 0 -> the old rule only (and MDPS12 on bus 0 -> never, as before).
+// 2026-12-05 (희동이 canlog on hkg-dev 4acb03a04, start 2): still the FCA lamp. The canlog's first batch is the panda's
+// RX backlog from its first ~0.7 s after power-on: ESC sent VSM11 (356, its handshake to the MDPS, 100 Hz) 5 times
+// before our join (7 MDPS12 frames, about 50 ms), none reached the MDPS, and ESC never sent VSM11 again (MDPS12
+// FailStat 1, SCC12 AEB_Failinfo 3 for the whole drive). OPKR's canlogs: joined after 0-1 VSM11 frames, VSM11 100/s
+// after that, no lamp. So the fast join now needs only:
+//  - MDPS12 seen on the line, 2 MDPS frames there over at least 8 ms, nothing else on the line (a line that is the
+//    car's C-CAN shows other ids within 1 ms, and its MDPS12 on bus 0 at the same moment);
+//  - bus 0 live (10 frames since the first MDPS frame) with CLU11 on it and no MDPS12 / MDPS11.
+//    About 10 ms after the first MDPS12, before ESC's first VSM11 in that log.
+// 2026-12-05 evening (희동이 canlogs on hkg-dev 65bc11d1a): joined 0.01 s after the first MDPS frame, yet 2 of 3 starts
+// still lost ESC's first 2 VSM11 (lamp again): CLU11 came 21-30 bus-0 frames after the first MDPS frame there, and the
+// join was only checked on the MDPS's own frames. Now:
+//  - any Hyundai / Kia id on bus 0 is the sign (CLU11 4 bytes, WHL_SPD11, ESP12, VSM11 4 bytes, EMS16 / E_EMS11);
+//    ESP12 or VSM11 came 5-12 frames after the first MDPS frame in those logs;
+//  - 2 MDPS frames on the line (MDPS12 among them, the line live), 3 bus-0 frames since the first one, no 8 ms wait;
+//  - checked on every frame, bus 0 too.
+//    In the 7 canlogs (OPKR's too): VSM11 lost 0 times in 6, once in 1 (one lost frame never gave the lamp).
+//  - a car whose MDPS12 shows on bus 0 a few ms after the line: joined for those ms, then never again (as before:
+//    MDPS on bus 0 = an ordinary car); an MDPS line silent for 1 s (car off, panda kept powered) is counted anew.
 // The panda reports when it joined in pandaState.gmlanSendErrs (no GMLAN on a comma two; mdps_probe_report below).
 // Defined after the safety globals (current_safety_mode, Hyundai flags); declared in safety_defaults.h.
 
@@ -57,6 +76,8 @@ bool mdps_probe_obd_897 = false;
 bool mdps_probe_obd_688 = false;
 uint8_t mdps_probe_hits_fast = 0U;   // MDPS12 / MDPS11 there since the first one
 uint16_t mdps_probe_bus0_cnt = 0U;   // bus 0 frames since then
+uint32_t mdps_probe_fast_last = 0U;  // the last one (2026-12-05 evening: the line must be live at the join)
+bool mdps_probe_hkg_id = false;      // a Hyundai / Kia id seen on bus 0 (2026-12-05 evening: the fast join's sign)
 // for openpilot's log (mdps_probe_report): ms after the panda's power-on
 uint32_t mdps_probe_first_ms = 0U;   // first MDPS12 / MDPS11 on bus 1 (0 = none yet)
 uint32_t mdps_probe_join_ms = 0U;    // the panda joined it (0 = not by the panda)
@@ -114,6 +135,7 @@ static void mdps_probe_restart(void) {
   mdps_probe_obd_688 = false;
   mdps_probe_hits_fast = 0U;
   mdps_probe_bus0_cnt = 0U;
+  mdps_probe_hkg_id = false;
   mdps_probe_first_ms = 0U;
 }
 
@@ -140,6 +162,22 @@ uint32_t mdps_probe_report(void) {
   return r;
 }
 
+// fast join (OPKR speed), checked after every frame: an MDPS-only OBD-II line (MDPS12 seen, 2 MDPS frames, live), bus 0
+// live with a Hyundai / Kia id on it, 3 bus-0 frames since the first MDPS frame and no MDPS12 / MDPS11 there
+static void mdps_probe_fast_join(uint32_t now, bool learn) {
+  bool ready = learn && mdps_probe_obd_lines && mdps_probe_hkg_id && mdps_probe_obd_593 &&
+               (mdps_probe_hits_fast >= 2U) && (mdps_probe_bus0_cnt >= 3U) &&
+               !mdps_probe_obd && !mdps_probe_obd_carbus && !mdps_probe_obd_other && !mdps_probe_car;
+  bool live = ready && (mdps_probe_bus0_ts != 0U) && (get_ts_elapsed(now, mdps_probe_bus0_ts) < 20000U) &&
+              (get_ts_elapsed(now, mdps_probe_fast_last) < 20000U);  // bus 0 and the MDPS line both talking now
+  if (live) {
+    mdps_probe_obd = true;
+    mdps_probe_bus1 = false;
+    mdps_probe_joined(1U, now);
+    mdps_probe_apply_can_mode();  // keep bus 1 there in every Hyundai mode too
+  }
+}
+
 void mdps_probe_rx(const CANPacket_t *to_push) {
   int bus = GET_BUS(to_push);
   int addr = GET_ADDR(to_push);
@@ -153,10 +191,6 @@ void mdps_probe_rx(const CANPacket_t *to_push) {
     // the car was off for 3 s (a panda kept powered): learn bus 0 again at the next start, if nothing found
     if (!mdps_probe_found() && mdps_probe_waiting && (get_ts_elapsed(now, mdps_probe_bus0_ts) > 3000000U)) {
       mdps_probe_restart();
-    }
-    if (get_ts_elapsed(now, mdps_probe_bus0_ts) > 3000000U) {
-      mdps_probe_hits_fast = 0U;  // the fast join counts within one start only
-      mdps_probe_bus0_cnt = 0U;
     }
     mdps_probe_bus0_ts = now;
     if ((mdps_probe_hits_fast > 0U) && (mdps_probe_bus0_cnt < 0xFFFFU)) {
@@ -180,6 +214,10 @@ void mdps_probe_rx(const CANPacket_t *to_push) {
     }
     if (((addr == 608) || (addr == 881)) && (len == 8)) {
       mdps_probe_ems = true;
+    }
+    if ((((addr == 1265) || (addr == 356)) && (len == 4)) ||
+        (((addr == 902) || (addr == 544) || (addr == 608) || (addr == 881)) && (len == 8))) {
+      mdps_probe_hkg_id = true;  // CLU11 / VSM11 (4 bytes), WHL_SPD11 / ESP12 / EMS16 / E_EMS11 (8)
     }
     if (mdps_probe_clu11 && mdps_probe_whl && mdps_probe_ems) {
       if (!mdps_probe_waiting) {
@@ -216,19 +254,15 @@ void mdps_probe_rx(const CANPacket_t *to_push) {
       } else {
         mdps_probe_obd_other = true;
       }
-      // fast join (OPKR speed): an MDPS-only line, bus 0 live with CLU11 + WHL_SPD11 (EMS not needed) and no MDPS on it
-      bool bus0_live = (mdps_probe_bus0_ts != 0U) && (get_ts_elapsed(now, mdps_probe_bus0_ts) < 20000U);
-      if (learn && mdps_msg && bus0_live && !mdps_probe_obd && !mdps_probe_obd_carbus && !mdps_probe_obd_other &&
-          !mdps_probe_car) {
+      // fast join: count the MDPS frames on an MDPS-only line (also before bus 0 talks; mdps_probe_fast_join decides)
+      if (learn && mdps_msg && !mdps_probe_obd && !mdps_probe_obd_carbus && !mdps_probe_obd_other && !mdps_probe_car) {
+        if ((mdps_probe_hits_fast > 0U) && (get_ts_elapsed(now, mdps_probe_fast_last) > 1000000U)) {
+          mdps_probe_hits_fast = 0U;  // the MDPS was silent 1 s (car off, panda kept powered): count this start anew
+          mdps_probe_bus0_cnt = 0U;
+        }
+        mdps_probe_fast_last = now;
         if (mdps_probe_hits_fast < 255U) {
           mdps_probe_hits_fast += 1U;
-        }
-        if ((mdps_probe_hits_fast >= 10U) && (mdps_probe_bus0_cnt >= 50U) && mdps_probe_clu11 && mdps_probe_whl &&
-            mdps_probe_obd_593 && mdps_probe_obd_897 && mdps_probe_obd_688) {
-          mdps_probe_obd = true;
-          mdps_probe_bus1 = false;
-          mdps_probe_joined(1U, now);
-          mdps_probe_apply_can_mode();  // keep bus 1 there in every Hyundai mode too
         }
       }
       // MDPS12 / MDPS11 on the OBD-II lines: idle (from boot on), or openpilot's VIN / FW query (ELM327 param 0)
@@ -259,4 +293,6 @@ void mdps_probe_rx(const CANPacket_t *to_push) {
       }
     }
   }
+
+  mdps_probe_fast_join(now, learn);
 }

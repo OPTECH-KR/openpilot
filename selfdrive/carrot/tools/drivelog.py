@@ -68,6 +68,16 @@ BTN_KEYS = ("r0", "r1", "s", "g", "c")
 # fault (FCA_Failinfo / AEB_Failinfo, non-zero = the cluster's '전방 충돌방지 보조 시스템을 점검하세요') and state,
 # and the stock camera's FCW state and radar fusion state from LKAS11
 FCA_KEYS = ("fi", "fs", "cf", "cu")
+# added 2026-12-06, K5 JF only (-1 on other cars): the engine's own cruise main / set lamps (EMS16), the SCC radar's
+# own main (SCC11 MainMode_ACC) and the ESC's ACC_REQ / ACCEnable (TCS13)
+ENGINE_KEYS = ("em", "es", "rm", "ar", "ae")
+# added 2026-12-08, Soul EV (SK3) openpilot long only (carcontroller EscAccWatch, selfdrive/car/hyundai/esc_acc_watch.py):
+# xe = the ESC's view of openpilot's speed control now (ESC_NAMES), xn = ACC_REQ drops while engaged so far, and for 1 s
+# after each drop: xs its number, xb / xd the ESC values the frame before / at the drop, xa the accel openpilot last sent
+# (x100), xh the frames 0.5 s before to 0.2 s after (10 ms each: ACC_REQ, DriverBraking, SCCReqLim, DriverOverride, the
+# ACCMode openpilot sent or '-' for none, '~ms' a late frame, '|' the drop frame)
+ESC_NAMES = ("req", "brk", "lim", "ovr", "dc", "equip", "vsm", "tq", "ref", "base")
+ESC_STATE_EVENT_S = 2.  # at most one 'ESC state' event this often
 PANDA_ERR_EVENT_S = 10.  # at most one 'panda CAN errors' event this often
 # In the car the clock often starts at 1970-01-01 09:00: no network time yet and no panda RTC. From this year on the
 # clock (or a GPS time) is taken as right.
@@ -84,10 +94,54 @@ def parse_opt(text):
   try:
     d = dict(kv.split("=") for kv in text[4:].split())
     opt = {k: int(d[k]) for k in OPT_KEYS}
-    opt.update({k: int(d.get(k, -1)) for k in FCA_KEYS})
+    opt.update({k: int(d.get(k, -1)) for k in FCA_KEYS + ENGINE_KEYS})
+    opt.update({k: int(d.get(k, -1)) for k in ("xn", "xs")})
+    opt["xa"] = int(d.get("xa", 0))
+    opt.update({k: esc_values(d.get(k)) for k in ("xe", "xb", "xd")})
+    opt["xh"] = d.get("xh", "")
     return opt
   except (ValueError, KeyError):
     return None
+
+
+def esc_values(s):
+  """'1,0,0,0,1,1,1,12,35,30' -> tuple of ESC_NAMES values, None when not given (other cars) or malformed"""
+  try:
+    v = tuple(int(x) for x in s.split(","))
+  except (AttributeError, ValueError):
+    return None
+  return v if len(v) == len(ESC_NAMES) else None
+
+
+def esc_text(v):
+  if v is None:
+    return "-"
+  return (f"ACC_REQ {v[0]} brake {v[1]} reqLim {v[2]} override {v[3]} DCEnable {v[4]} equip {v[5]} VSM {v[6]} "
+          f"torque {v[7]}% ref {v[8] / 100:.2f} base {v[9] / 100:.2f}")
+
+
+def esc_frames_summary(frames):
+  """The 0.5 s before an ACC_REQ drop in numbers (see ESC_NAMES for the frame format)."""
+  toks = frames.split(".") if frames else []
+  drop = next((i for i, t in enumerate(toks) if t.startswith("|")), len(toks))
+  before = [t for t in toks[:drop] if len(t) >= 5]
+  brk = sum(1 for t in before if t[1] == "1")
+  lim = sum(1 for t in before if t[2] != "0")
+  ovr = sum(1 for t in before if t[3] != "0")
+  modes = {}
+  for t in before:
+    if t[4] != "-":
+      modes[t[4]] = modes.get(t[4], 0) + 1
+  late = []
+  for t in toks:
+    if "~" in t:
+      try:
+        late.append(int(t.split("~", 1)[1]))
+      except ValueError:
+        pass
+  sent = " ".join(f"{m}:{n}" for m, n in sorted(modes.items())) or "-"
+  return (f"0.5 s before: brake {brk} frames, reqLim {lim}, override {ovr}, ACCMode sent {sent}; "
+          f"late frames {len(late)} (max {max(late) if late else 0} ms)")
 
 
 DIAG_FILE = os.path.join(LOG_DIR, "diag.txt")
@@ -121,7 +175,7 @@ class DriveLog:
     self.events = set()
     self.next_line = time.monotonic()
     self.next_lag_event = 0.
-    # GPS (uno uBlox or phone, see GpsSource): satellites from ubloxGnss.measurementReport, which shares the
+    # GPS (uno uBlox or phone, see selfdrive/optech_gps.py): satellites from ubloxGnss.measurementReport, which shares the
     # service with other uBlox messages, so it is drained instead of conflated
     self.gnss_sock = messaging.sub_sock("ubloxGnss")
     self.gps_sats = self.gps_strong = self.gps_cno = 0
@@ -147,6 +201,10 @@ class DriveLog:
     self.res_off_n = 0         # RES sent while the car's SCC was off, in the current run
     self.res_off_last = None   # time of the last such RES
     self.prev_fca = None
+    self.prev_engine = None    # (engine main lamp, engine set lamp, radar main), K5 JF only
+    self.prev_esc_snap = None  # number of the last ACC_REQ drop written (Soul EV SK3 openpilot long)
+    self.prev_esc_state = None  # (reqLim, DCEnable, equip, VSM) last written
+    self.next_esc_event = 0.
     # panda: safety mode (the moment openpilot takes the car's messages over), faults, CAN errors
     self.prev_panda = None
     self.prev_mdps_join = None
@@ -190,10 +248,40 @@ class DriveLog:
   def scc_events(self, cs, cc, ctl, opt, now):
     ctx = self.context(cs, cc, ctl)
     car_scc = (cs.cruiseState.available, cs.cruiseState.enabled)
+    eng = ""
+    if opt["em"] >= 0:
+      eng = (f"engine lamp main {opt['em']} set {opt['es']}, radar main {opt['rm']}, "
+             f"ESC ACC_REQ {opt['ar']} ACCEnable {opt['ae']} ")
+    esc = f"ESC {esc_text(opt['xe'])} " if opt["xe"] is not None else ""
     if self.prev_car_scc is not None and car_scc != self.prev_car_scc:
       what = "on" if car_scc[1] else ("off" if car_scc[0] else "main off")
-      self.event(f"car SCC {what} (mode {opt['m']}, cluster info {opt['i']}) {ctx}")
+      self.event(f"car SCC {what} (mode {opt['m']}, cluster info {opt['i']}) {eng}{esc}{ctx}")
     self.prev_car_scc = car_scc
+
+    # Soul EV SK3 openpilot long (2026-12-08): every ACC_REQ drop while engaged, 0.5 s before it frame by frame
+    if opt["xs"] > 0 and opt["xs"] != self.prev_esc_snap:
+      self.prev_esc_snap = opt["xs"]
+      self.event(f"ESC ACC_REQ drop #{opt['xs']} ({opt['xn']} so far): {esc_frames_summary(opt['xh'])}; frame before "
+                 f"[{esc_text(opt['xb'])}], at the drop [{esc_text(opt['xd'])}], openpilot accel {opt['xa'] / 100:.2f} {ctx}")
+      self.event(f"ESC ACC_REQ drop #{opt['xs']} frames (10 ms each: ACC_REQ brake reqLim override sentMode, "
+                 f"~ms late, | drop): {opt['xh']}")
+    # ... and the ESC's own state, at the start and on a change
+    if opt["xe"] is not None:
+      v = opt["xe"]
+      state = (v[2], v[4], v[5], v[6])
+      if state != self.prev_esc_state and (self.prev_esc_state is None or now >= self.next_esc_event):
+        start = " (start)" if self.prev_esc_state is None else ""
+        self.event(f"ESC state{start}: reqLim {state[0]} DCEnable {state[1]} equip {state[2]} VSM {state[3]} {ctx}")
+        self.prev_esc_state = state
+        self.next_esc_event = now + ESC_STATE_EVENT_S
+
+    # K5 JF (2026-12-06): the engine's own cruise lamps and the radar's main, written at the start and on every change
+    if opt["em"] >= 0:
+      engine = (opt["em"], opt["es"], opt["rm"])
+      if engine != self.prev_engine:
+        start = " (start)" if self.prev_engine is None else ""
+        self.event(f"engine cruise{start}: {eng}{ctx}")
+      self.prev_engine = engine
 
     disp = (opt["i"], opt["a"], opt["f"])
     if self.prev_disp is not None and disp != self.prev_disp:
@@ -260,7 +348,7 @@ class DriveLog:
     if msg is None:
       return
     r = msg.roadLimitSpeed
-    src = {1: "CARROT", 2: "NDA"}.get(r.naviSource, "-")
+    src = {1: "CARROT", 2: "NDA", 4: "TMAP(7706)"}.get(r.naviSource, "-")  # 4: RusiWay in carrot mode
     link = ("guidance" if r.active >= 200 else "linked" if r.active > 0 or r.naviSource > 0 else "none") + " via " + src
     turn = r.xTurnInfo if r.xDistToTurn > 0 else -1
     cam = (r.xSpdLimit, r.camType) if r.xSpdLimit > 0 and r.xSpdDist > 0 else None
@@ -542,27 +630,42 @@ def main():
   with open(path, "a", buffering=1, encoding="utf8") as out:
     out.write(HEADER + "\n")
     log = DriveLog(out)
+    # optech 2026-12-06: the GPS in use (OptechGpsActive, picked by selfdrive/optech_gps.py, which may switch during the
+    # drive: re-read every 5 s below) and the one that last had a fix (OptechGpsLearned)
+    gps_params = gps_active = None
     try:
       from common.params import Params
-      log.event("gps source: " + ("phone" if Params().get("GpsSource", encoding="utf8") == "1" else "panda/uno"))
+      gps_params = Params()
+      learned = gps_params.get("OptechGpsLearned", encoding="utf8") or "none"
+      gps_active = gps_params.get("OptechGpsActive", encoding="utf8") or "phone"
+      log.event(f"gps source: {gps_active} (auto, last fix with {learned})")
     except Exception:  # noqa: BLE001
-      pass
+      gps_params = None
     # optech 2026-11-29: the detail record of the same drive (blackbox.py, 10 rows a second), next to this file
     try:
       bb = blackbox.BlackBox(path[:-4] + blackbox.SUFFIX)
     except Exception as e:  # noqa: BLE001
       bb = None
       log.event(f"detail record not started: {type(e).__name__}: {e}")
+    # optech 2026-12-06: device freeze watch (stallwatch.py, its own thread, /proc only) -> one diag line per freeze
+    try:
+      from selfdrive.carrot.tools.stallwatch import StallWatch
+      StallWatch(diag_write).start()
+    except Exception as e:  # noqa: BLE001
+      log.event(f"freeze watch not started: {type(e).__name__}: {e}")
     errors = bb_errors = 0
     next_sync = time.monotonic() + 5.
     next_tick = time.monotonic()
+    next_slow_line = 0.
     while True:
+      t0 = time.monotonic()
       try:
         log.step()
       except Exception as e:  # noqa: BLE001  (one bad message must not stop the log)
         errors += 1
         if errors <= 5:
           log.event(f"drivelog error: {type(e).__name__}: {e}")
+      t1 = time.monotonic()
       if bb is not None:
         try:
           bb.step()
@@ -570,17 +673,33 @@ def main():
           bb_errors += 1
           if bb_errors <= 5:
             log.event(f"detail record error: {type(e).__name__}: {e}")
-      if time.monotonic() >= next_sync:  # a power cut at ignition off otherwise leaves the last minutes as zeros
-        next_sync = time.monotonic() + 5.
+      t2 = t3 = time.monotonic()
+      if t2 >= next_sync:  # a power cut at ignition off otherwise leaves the last minutes as zeros
+        next_sync = t2 + 5.
         try:
           os.fsync(out.fileno())
         except OSError:
           pass
+        t3 = time.monotonic()
         if name_unset and clock_ok():
           name_unset = False
           path = rename_for_clock(log, path, start_mono)
           if bb is not None:
             bb.rename(path[:-4] + blackbox.SUFFIX)
+        if gps_params is not None:
+          try:
+            now_gps = gps_params.get("OptechGpsActive", encoding="utf8") or "phone"
+            if now_gps != gps_active:
+              log.event(f"gps source: {now_gps} (was {gps_active})")
+              gps_active = now_gps
+          except Exception:  # noqa: BLE001
+            gps_params = None
+      # optech 2026-12-06: which part of this loop took long (the freeze watch says what the device did meanwhile):
+      # only the file sync slow = storage, every part slow = the whole device
+      if t3 - t0 >= 2. and t3 >= next_slow_line:
+        diag_write(f"주행 기록 한 번에 {t3 - t0:.1f}초 걸림 (읽기 {t1 - t0:.1f}초, 상세 기록 {t2 - t1:.1f}초, "
+                   f"파일 저장 {t3 - t2:.1f}초)")
+        next_slow_line = t3 + 10.
       # 10 times a second, whatever the work above took (the detail record has one row per tick)
       next_tick = max(next_tick + 0.1, time.monotonic() - 0.05)
       time.sleep(max(0., next_tick - time.monotonic()))

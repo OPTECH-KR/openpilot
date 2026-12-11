@@ -91,9 +91,9 @@ sos_restore_response Pigeon::wait_for_backup_restore_status(int timeout_ms) {
   return error;
 }
 
-void Pigeon::init() {
+bool Pigeon::init() {
   for (int i = 0; i < 10; i++) {
-    if (do_exit) return;
+    if (do_exit) return false;
     LOGW("panda GPS start");
 
     // power off pigeon
@@ -163,9 +163,10 @@ void Pigeon::init() {
     }
 
     LOGW("panda GPS on");
-    return;
+    return true;
   }
   LOGE("failed to initialize panda GPS");
+  return false;
 }
 
 void Pigeon::stop() {

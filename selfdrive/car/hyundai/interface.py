@@ -522,6 +522,10 @@ class CarInterface(CarInterfaceBase):
 
   @staticmethod
   def init(CP, logcan, sendcan):
+    if CP.flags & HyundaiFlags.MDPS_BUS1.value:
+      # MDPS 저속개조 (2026-12-09): the ESC / radar / cluster / MDPS / camera trouble codes, read only, into diag.txt
+      from selfdrive.car.hyundai.optech_dtc import log_trouble_codes
+      log_trouble_codes(logcan, sendcan)
     if CP.flags & HyundaiFlags.NON_SCC:
       return  # no SCC radar to switch off or to ask for tracks (the pedal cars run openpilot long without one)
     if CP.openpilotLongitudinalControl and not (CP.flags & HyundaiFlags.CANFD_CAMERA_SCC.value) and CP.sccBus == 0:

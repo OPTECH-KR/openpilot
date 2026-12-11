@@ -140,7 +140,8 @@ class DesireHelper:
       self.autoTurnControl = int(Params().get("AutoTurnControl", encoding="utf8"))
       self.autoTurnControlSpeedLaneChange = int(Params().get("AutoTurnControlSpeedLaneChange", encoding="utf8"))
       self.autoTurnControlSpeedTurn = int(Params().get("AutoTurnControlSpeedTurn", encoding="utf8"))
-      self.autoLaneChangeSpeed = int(Params().get("AutoLaneChangeSpeed", encoding="'utf8"))
+      # optech 2026-12-10: 차선변경 최소 속도는 30 km/h 부터 (메뉴 30~60, 예전에 더 낮게 넣은 값도 30 으로 봄)
+      self.autoLaneChangeSpeed = max(30, int(Params().get("AutoLaneChangeSpeed", encoding="utf8")))
       self.paramsCount = 0
 
   def detect_road_edge(self, md):
@@ -317,6 +318,11 @@ class DesireHelper:
     roadedge_detected = ((road_edge_stat & 1 != 0 and leftBlinker) or
                           (road_edge_stat & 2 != 0 and rightBlinker))
 
+    ## 수동 깜박이는 '차선변경 최소 속도'(AutoLaneChangeSpeed)보다 느리면 차로변경을 시작하지 않음 (optech 2026-12-10).
+    ## 교차로에서 깜박이 켜고 돌리는 핸들 힘을 차로변경 확인으로 받아 최대 힘으로 같이 돌던 문제 (K7 2020 AEB 경고등).
+    ## comma/sunny 32 km/h, carrot-wip/OPKR 30 km/h 아래 차로변경 없음과 같은 규칙. 내비 회전/차로 안내는 그대로.
+    manual_below_speed = nav_direction == LaneChangeDirection.none and not nav_turn and v_ego_kph < self.autoLaneChangeSpeed
+
     self.desire = log.LateralPlan.Desire.none
     self.desireEvent = 0
     self.latDebugText = "DH:{},EDGE:{},Nav:{},{}".format(self.lane_change_state, road_edge_stat, nav_direction, nav_turn)
@@ -324,7 +330,7 @@ class DesireHelper:
       self.lane_change_state = LaneChangeState.off
       self.lane_change_direction = LaneChangeDirection.none
     else:
-      if self.lane_change_state == LaneChangeState.off and one_blinker and not self.prev_one_blinker: # and not below_lane_change_speed:
+      if self.lane_change_state == LaneChangeState.off and one_blinker and not self.prev_one_blinker and not manual_below_speed:
         self.lane_change_state = LaneChangeState.preLaneChange
         self.lane_change_ll_prob = 1.0
 
@@ -341,13 +347,14 @@ class DesireHelper:
             self.turnState = 1
           else:
             if nav_direction == LaneChangeDirection.none: # 수동깜박이
-              if blindspot_detected:
+              if manual_below_speed: # 기다리는 중 최소 속도 아래로 느려지면 취소 (comma 와 같음)
+                self.lane_change_state = LaneChangeState.off
+                self.lane_change_direction = LaneChangeDirection.none
+              elif blindspot_detected:
                 self.desireEvent = EventName.laneChangeBlocked
               elif roadedge_detected:
                 self.desireEvent = EventName.laneChangeRoadEdge
               else:
-                if leftBlinker and v_ego_kph < self.autoLaneChangeSpeed: # 저속에 좌측차로변경 토크필요
-                  need_torque = 2
                 self.lane_change_state = LaneChangeState.laneChangeStarting
             else: # 네비..
               if steering_pressed:

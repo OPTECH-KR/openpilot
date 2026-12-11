@@ -96,6 +96,32 @@ def raw_seen_enough(c):
   return max(t.seen for t in c.tracks) >= RAW_MIN_SEEN_FRAMES
 
 
+# optech side guard, raw radar tracks on the Kia Niro Hybrid 2019 fingerprint only (2026-12-05 16:26, Niro HEV 2018
+# tester, Mando front radar tracks): at 20-35 km/h behind a moving car the camera's lead was matched to a STATIONARY
+# radar point 2-13 m to the side (parked cars / poles / rails beside the road, median 4.7 m). match_vision_to_cluster
+# only checks distance and speed (vel_sane lets a stationary point through while the lead moves < 10 m/s), so leadOne
+# read 0 m/s at 10-15 m: braking pulses down to -2.6 m/s^2 and one FCW. Most of those points were as far as or farther
+# than the lead, so the moving-lead shield (only points clearly closer) could not stop them.
+# carrot-wip radar_motion (primary.py VISION_MATCH_FRESH_MAX_DPATH_M = 2.0): a new radar match must lie within 2 m
+# sideways. Here only stationary points are held to that: a stationary radar point may be the camera lead's match only
+# within SIDE_GUARD_MAX_Y of where the camera sees that lead (wider far away), unless the camera already sat on it
+# SHIELD_VISION_FRAMES frames. Moving points match as before. Without a match the camera's own lead is used (no lead lost).
+# 2026-12-06 also the Kia Soul EV SK3 (Soul Booster EV 2019 tester asked for it on Discord; same Mando front radar tracks,
+# where the ghost guard above is on too: that one shields points nearer than the lead, this one points beside it)
+SIDE_GUARD_CARS = ("KIA NIRO HYBRID 2019",   # selfdrive/car/hyundai/values.py CAR.KIA_NIRO_PHEV
+                   "KIA SOUL EV (SK3)")      # CAR.KIA_SOUL_EV_SK3 (= GHOST_GUARD_CAR)
+SIDE_GUARD_MAX_Y = 2.0                       # [m] carrot VISION_MATCH_FRESH_MAX_DPATH_M
+SIDE_GUARD_Y_PER_M = 0.04                    # [m per m of distance] beyond 50 m the limit grows (100 m: 4 m)
+
+
+def side_stationary(c, lead_msg):
+  """Side guard: c is a stationary radar point too far sideways from the camera's lead, not confirmed by the camera."""
+  cam_d = lead_msg.x[0] - RADAR_TO_CAMERA
+  return (abs(c.vLead) <= SHIELD_STATIONARY_MAX_VLEAD
+          and abs(c.yRel + lead_msg.y[0]) > max(SIDE_GUARD_MAX_Y, SIDE_GUARD_Y_PER_M * max(c.dRel, cam_d))
+          and max(t.vision_frames for t in c.tracks) < SHIELD_VISION_FRAMES)
+
+
 # optech sticky lead, raw radar tracks only (Soul EV SK3 commute 2026-11-25, dashcam): driving into the low sun / a bright
 # tunnel exit the camera lost the car ahead; leadOne jumped to 66-70 m and then was empty for 4-6 s while the radar still
 # had the car, openpilot long accelerated to 52 / 84 km/h and the driver had to brake. Above 14.4 km/h radard only uses
@@ -249,17 +275,28 @@ def get_path_adjacent_leads(v_ego, md, lane_width, clusters):
   return [ll,lc,lr]
 
 def get_lead(v_ego, ready, clusters, lead_msg, model_v_ego, low_speed_override=True, mixRadarInfo=0, raw_tracks=False,
-             blocked=None, sticky_path=None, sticky_used=None, ghost_guard=False, low_log=None):
+             blocked=None, sticky_path=None, sticky_used=None, ghost_guard=False, low_log=None,
+             side_guard=False, side_log=None):
   # optech raw radar tracks: stationary points shielded by the camera's moving lead may not be its radar match
   # (blocked collects them for the diag log). ghost_guard: Soul EV SK3 rules above (raw tracks only), low_log collects
-  # what the low-speed override did for the diag log
+  # what the low-speed override did for the diag log. side_guard: Niro rule above (raw tracks only), side_log collects
+  # a side point that would have been the match without it
   ghost_guard = ghost_guard and raw_tracks
+  side_guard = side_guard and raw_tracks
   match_clusters = clusters
   if raw_tracks and ready and lead_msg.prob > .5:
     cam = (lead_msg.x[0] - RADAR_TO_CAMERA, lead_msg.v[0], -lead_msg.y[0])
     match_clusters = [c for c in clusters if not shielded_stationary(c, cam, crawl=ghost_guard)]
     if blocked is not None:
       blocked += [(c, cam) for c in clusters if c not in match_clusters]
+    if side_guard:
+      sides = [c for c in match_clusters if side_stationary(c, lead_msg)]
+      if sides:
+        if side_log is not None:
+          was = match_vision_to_cluster(v_ego, lead_msg, match_clusters)
+          if was is not None and was in sides:
+            side_log.append((was, cam))
+        match_clusters = [c for c in match_clusters if c not in sides]
 
   # Determine leads, this is where the essential logic happens
   if len(match_clusters) > 0 and ready and lead_msg.prob > .5:
@@ -322,13 +359,15 @@ def get_lead(v_ego, ready, clusters, lead_msg, model_v_ego, low_speed_override=T
 
 
 class RadarD():
-  def __init__(self, radar_ts, delay=0, raw_tracks=False, ghost_guard=False):
+  def __init__(self, radar_ts, delay=0, raw_tracks=False, ghost_guard=False, side_guard=False):
     self.current_time = 0
     self.raw_tracks = raw_tracks  # optech: Mando front radar tracks (lead shield + seen-3-frames rule)
     self.ghost_guard = ghost_guard and raw_tracks  # optech: Soul EV SK3 only (GHOST_GUARD_CAR)
+    self.side_guard = side_guard and raw_tracks  # optech: Niro Hybrid 2019, Soul EV SK3 (SIDE_GUARD_CARS)
     self.last_block_log = 0.
     self.last_sticky_log = 0.
     self.last_low_log = 0.
+    self.last_side_log = 0.
 
     self.tracks = defaultdict(dict)
     self.kalman_params = KalmanParams(radar_ts)
@@ -431,9 +470,17 @@ class RadarD():
       path = (list(pos.x), list(pos.y)) if self.ready and len(pos.x) == TRAJECTORY_SIZE else None
       sticky_used = []
       low_log = []
+      side_log = []
       radarState.leadOne = get_lead(self.v_ego, self.ready, clusters, leads_v3[0], model_v_ego, low_speed_override=True, mixRadarInfo=self.mixRadarInfo,
                                     raw_tracks=self.raw_tracks, blocked=blocked, sticky_path=path, sticky_used=sticky_used,
-                                    ghost_guard=self.ghost_guard, low_log=low_log)
+                                    ghost_guard=self.ghost_guard, low_log=low_log,
+                                    side_guard=self.side_guard, side_log=side_log)
+      if side_log and self.current_time - self.last_side_log >= 1.0:
+        # side guard: a stationary point beside the road that the camera's lead would have been matched to
+        self.last_side_log = self.current_time
+        c, (d, v, y) = side_log[0]
+        diag_write(f"radar side guard: stationary point ignored d={c.dRel:.1f} y={c.yRel:.1f} v={c.vLead:.1f} "
+                   f"(camera lead d={d:.1f} y={y:.1f} v={v:.1f}, ego {self.v_ego:.1f} m/s)")
       if low_log and self.current_time - self.last_low_log >= 1.0:
         # ghost guard 3): why the low-speed override took a radar point, or which one it ignored as a ghost
         self.last_low_log = self.current_time
@@ -452,7 +499,7 @@ class RadarD():
         diag_write(f"radar sticky: kept the followed car d={c.dRel:.1f} v={c.vLead:.1f} (camera lead {cam}, "
                    f"its radar match {match}, ego {self.v_ego:.1f} m/s)")
       radarState.leadTwo = get_lead(self.v_ego, self.ready, clusters, leads_v3[1], model_v_ego, low_speed_override=False, mixRadarInfo=self.mixRadarInfo,
-                                    raw_tracks=self.raw_tracks)
+                                    raw_tracks=self.raw_tracks, side_guard=self.side_guard)
       blocked = [b for b in blocked if abs(b[0].yRel) < 1.5]  # log only points in our lane (not guard rails)
       if blocked and self.current_time - self.last_block_log >= 1.0:
         self.last_block_log = self.current_time
@@ -566,9 +613,12 @@ def radard_thread(sm=None, pm=None, can_sock=None):
   rk = Ratekeeper(1.0 / CP.radarTimeStep, print_delay_threshold=None)
   raw_tracks = bool(getattr(RI, "new_radar", False))
   ghost_guard = raw_tracks and CP.carFingerprint == GHOST_GUARD_CAR
-  RD = RadarD(CP.radarTimeStep, RI.delay, raw_tracks=raw_tracks, ghost_guard=ghost_guard)
+  side_guard = raw_tracks and CP.carFingerprint in SIDE_GUARD_CARS
+  RD = RadarD(CP.radarTimeStep, RI.delay, raw_tracks=raw_tracks, ghost_guard=ghost_guard, side_guard=side_guard)
   if ghost_guard:
     diag_write(f"radar ghost guard on ({CP.carFingerprint}): near-born stationary points and crawling-lead shield")
+  if side_guard:
+    diag_write(f"radar side guard on ({CP.carFingerprint}): stationary points > {SIDE_GUARD_MAX_Y:.0f} m beside the camera lead are not its match")
   last_diag = None
   track_probe = TrackBusProbe(sec_since_boot()) if raw_tracks else None
 

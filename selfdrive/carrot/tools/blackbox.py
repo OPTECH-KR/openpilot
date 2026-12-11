@@ -21,7 +21,7 @@ import re
 import time
 
 import cereal.messaging as messaging
-from selfdrive.carrot.tools.drivelog import device_max_temp, fan_percent
+from selfdrive.carrot.tools.drivelog import device_max_temp, fan_percent, parse_opt
 
 LOG_DIR = "/data/drivelog"
 SUFFIX = ".bb.gz"
@@ -84,6 +84,10 @@ COLS = (
   # device; fan (2026-12-01, Ray tester 'sudden loud noise while driving'): fan % thermald asks for, the fan's rpm
   # from the panda, and the hottest of CPU / memory / GPU (what the fan follows; tmp is the CPU only)
   "cpu", "tmp", "fan", "rpm", "tmax",
+  # Soul EV (SK3) openpilot long only (2026-12-08, drivelog ESC_NAMES): the ESC's view of openpilot's speed control -
+  # ACC_REQ, DriverBraking, SCCReqLim, DriverOverride, DCEnable, ACC equipment, VSM, engine torque asked (%), accel
+  # reference / base (m/s2), and ACC_REQ drops while engaged so far (blank on other cars)
+  "xReq", "xBrk", "xLim", "xOvr", "xDc", "xEq", "xVsm", "xTq", "xRef", "xBas", "xN",
 )
 
 
@@ -412,6 +416,13 @@ class BlackBox:
     per = L.get("peripheralState")
     out += [str(per.fanSpeedRpm)] if per is not None else blanks(1)
     out += [f(device_max_temp(ds), 0)] if ds is not None else blanks(1)
+
+    opt = parse_opt(cc.debugTextCC) if cc is not None else None
+    esc = opt["xe"] if opt is not None else None
+    if esc is not None:
+      out += [str(x) for x in esc[:8]] + [f(esc[8] / 100, 2), f(esc[9] / 100, 2), str(opt["xn"])]
+    else:
+      out += blanks(11)
 
     ev = L.get("carEvents")
     if ev is not None:
