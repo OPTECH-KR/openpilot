@@ -167,6 +167,7 @@ def manager_init() -> None:
     ("OptechCamSafetyFactor", "105"),
     ("BoltPedal", "0"),
     ("BoltPedalMax", "100"),
+    ("BoltPedalDrive", "0"),       # 2026-12-11 'D 모드에서도 사용' (Bolt EV pedal), off = L only as before
     ("BoltYear2017", "0"),
     ("ShowDmInfo", "0"),
     ("dp_long_use_df_tune", "0"),

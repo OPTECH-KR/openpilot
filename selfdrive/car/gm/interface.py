@@ -87,6 +87,8 @@ class CarInterface(CarInterfaceBase):
     # optech: Bolt EV 2017-21 without ACC - comma pedal only with its toggle on the 볼트 EV 설정 page and the pedal on the bus
     if candidate == CAR.BOLT_CC:
       ret.enableGasInterceptor = 0x201 in fingerprint[CanBus.POWERTRAIN] and Params().get_bool(bolt_pedal.PEDAL_PARAM)
+      if ret.enableGasInterceptor and Params().get_bool(bolt_pedal.DRIVE_PARAM):
+        ret.flags |= GMFlags.BOLT_PEDAL_DRIVE.value
       if Params().get_bool(bolt_pedal.YEAR_2017_PARAM):
         ret.flags |= GMFlags.BOLT_2017.value
         ret.safetyConfigs[0].safetyParam |= Panda.FLAG_GM_BOLT_2017
@@ -444,7 +446,10 @@ class CarInterface(CarInterfaceBase):
     if ret.vEgo < self.CP.minSteerSpeed:
       events.add(EventName.belowSteerSpeed)
     # optech: comma pedal on an EV - no pedal is regen braking only in L / one pedal mode
-    if self.CP.enableGasInterceptor and self.CP.transmissionType == TransmissionType.direct and not self.CS.single_pedal_mode:
+    # (2026-12-11: D too with 'D 모드에서도 사용' = GMFlags.BOLT_PEDAL_DRIVE, ds5ajd 0814 / Boltpilot did not check the gear)
+    pedal_drive_ok = bool(self.CP.flags & GMFlags.BOLT_PEDAL_DRIVE) and ret.gearShifter == GearShifter.drive
+    if self.CP.enableGasInterceptor and self.CP.transmissionType == TransmissionType.direct and not self.CS.single_pedal_mode \
+       and not pedal_drive_ok:
       events.add(EventName.brakeUnavailableDEPRECATED)  # optech: own L-mode alert in events.py
 
     ret.events = events.to_msg()

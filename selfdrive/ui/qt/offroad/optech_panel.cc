@@ -534,12 +534,19 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   bolt_items.append(pedal_section);
   bolt_items.append(toggle(start, "BoltPedal", "페달 사용",
     "comma 페달 장치를 단 경우에만 켜세요(스타파일럿 볼트 EV 방식). 켜면 openpilot이 가속페달로 가감속을 맡습니다. "
-    "기어는 L(원페달) 모드여야 하고, 차의 크루즈 메인 버튼은 꺼 둔 채 SET 또는 RES 버튼으로 켭니다. "
+    "기어는 L(원페달) 모드여야 하고(아래 'D 모드에서도 사용'을 켜면 D도 됩니다), 차의 크루즈 메인 버튼은 꺼 둔 채 SET 또는 RES 버튼으로 켭니다. "
     "브레이크 장치가 없어 감속은 회생제동만큼만 됩니다. 페달 장치가 인식되지 않으면 켜 두어도 조향만 합니다. 재부팅해야 적용됩니다."));
   bolt_items.append(value(start, "BoltPedalMax", "페달 최대 밟는 양",
     "openpilot이 가속페달을 최대 몇 %까지 밟을지 정합니다. 처음에는 낮게 시작해 보세요. 20~100%, 기본 100%(스타파일럿 그대로). "
     "저속에서는 스타파일럿이 따로 정한 상한(정지 근처 20%부터)이 먼저 적용됩니다.",
     20, 100, 5, [](int v) { return QString("%1%").arg(v); }));
+  // 2026-12-11 (tester 엘살, Bolt EV 2019): D as in the old C2 Bolt branch (ds5ajd 0814), default off (bolt_pedal.py)
+  bolt_items.append(toggle(start, "BoltPedalDrive", "D 모드에서도 사용",
+    "켜면 기어가 D일 때도 페달로 가감속합니다(예전 콤마2 볼트 브랜치 방식, D 모드에 맞춘 페달 값). "
+    "끄면 지금처럼 L(원페달)에서만 켜집니다. "
+    "D에서는 페달을 떼도 회생제동이 약해서 L보다 훨씬 덜 줄어들고, 멈춘 뒤에도 차가 조금씩 앞으로 갑니다. "
+    "앞차가 서거나 세게 줄여야 할 때는 직접 브레이크를 밟아 주세요. 'L'에서는 켜 두어도 지금과 같습니다. "
+    "'페달 사용'을 켠 경우에만 쓰입니다. 재부팅해야 적용됩니다."));
   // Hyundai / Kia without SCC (optech-hkg texts): a note for the trims without smart cruise, and the Ray EV / Porter II EV
   // pages with the comma pedal (selfdrive/car/hyundai/pedal.py), shown under the car button when that car is chosen
   non_scc_note = optech_note(

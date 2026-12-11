@@ -7,7 +7,7 @@ from openpilot.selfdrive.car import apply_driver_steer_torque_limits, create_gas
 from openpilot.common.params import Params
 from openpilot.selfdrive.car.gm import bolt_pedal
 from openpilot.selfdrive.car.gm import gmcan
-from openpilot.selfdrive.car.gm.values import DBC, CanBus, CarControllerParams, CruiseButtons
+from openpilot.selfdrive.car.gm.values import DBC, CanBus, CarControllerParams, CruiseButtons, GMFlags
 
 VisualAlert = car.CarControl.HUDControl.VisualAlert
 NetworkLocation = car.CarParams.NetworkLocation
@@ -93,8 +93,10 @@ class CarController:
       # optech: comma pedal (25 Hz): the pedal is the only longitudinal actuator, the car stays in L for regen
       if self.frame % 4 == 0:
         if CC.longActive:
+          # 2026-12-11: in D ('D 모드에서도 사용') the D-mode pedal map; in L / one pedal mode as before
+          drive = bool(self.CP.flags & GMFlags.BOLT_PEDAL_DRIVE) and not CS.single_pedal_mode
           pedal_gas, self.pedal_steady = bolt_pedal.pedal_command(actuators.accel, CS.out.vEgo, self.pedal_steady,
-                                                                  self.pedal_active_last, self.pedal_max)
+                                                                  self.pedal_active_last, self.pedal_max, drive)
           self.pedal_active_last = True
         else:
           pedal_gas = 0.

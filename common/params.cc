@@ -244,6 +244,7 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"OptechCamSafetyFactor", PERSISTENT},
     {"BoltPedal", PERSISTENT},
     {"BoltPedalMax", PERSISTENT},
+    {"BoltPedalDrive", PERSISTENT},
     {"BoltYear2017", PERSISTENT},
     {"OptechHkgCameraScc", PERSISTENT},
     {"SccConnectedBus2", PERSISTENT},

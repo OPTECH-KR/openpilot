@@ -201,5 +201,6 @@ ALT_ACC_CAR = {CAR.SUBURBAN}
 class GMFlags(IntFlag):
   NO_ACCELERATOR_POS_MSG = 1  # optech: no ECMAcceleratorPos (0xBE); brake position from EBCMBrakePedalPosition
   BOLT_2017 = 2  # optech: Bolt EV 2017 without ACC (볼트 EV 설정): StarPilot's 2017 steering tune and limits
+  BOLT_PEDAL_DRIVE = 4  # optech 2026-12-11: comma pedal also in D ('D 모드에서도 사용'), D-mode pedal map (bolt_pedal.py)
 
 STEER_THRESHOLD = 1.0
