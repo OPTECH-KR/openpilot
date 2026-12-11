@@ -825,8 +825,8 @@ static void carrot_round_box(const UIState* s, float x, float y, float w, float 
 }
 
 // optech (user 2026-11-25): the navigation badge said APN / APM / NDA / HDA. Now it names the link by the port the data
-// came in on (roadLimitSpeed.naviSource): CARROT (1, 7706: 당근내비), TMAP (2, 843: TmapNda in NDA mode; 4, 7706:
-// TmapNda in carrot mode, told apart by its "navitype" key since 2026-12-06); green while it delivers, grey while
+// came in on (roadLimitSpeed.naviSource): CARROT (1, 7706: 당근내비), TMAP (2, 843: RusiWay in NDA mode; 4, 7706:
+// RusiWay in carrot mode, told apart by its "navitype" key since 2026-12-06); green while it delivers, grey while
 // linked with nothing to show yet. (APM / Mappy is not received any more; plain NAVI only if the source is unknown.) The purple HDA badge (the car's own navigation) is gone with the
 // car navigation itself (user 2026-11-27: testers took it for a phone link). roadLimitSpeed.active: 200+ Tmap data,
 // 1-99 an NDA app linked (its cameras come in the road_limit fields). nullptr: nothing to show.
@@ -1743,7 +1743,7 @@ static void drawOptechHud(const UIState* s) {
         }
 
         // road name at the bottom centre, like spst (user 2026-11-27, with a picture of spst's '강남대로'): the name the
-        // navigation app sends (road_speed_limiter xRoadName: 당근내비 / TmapNda in carrot mode, szPosRoadName). The
+        // navigation app sends (road_speed_limiter xRoadName: 당근내비 / RusiWay in carrot mode, szPosRoadName). The
         // limiter adds its debug values after a ':' - only the part before it. Only while the app is linked.
         {
             std::string rn = road.getXRoadName().cStr();
