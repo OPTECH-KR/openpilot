@@ -757,6 +757,7 @@ void UIState::update() {
     batt_less = params.getBool("OpkrBattLess");
     radar_tracks = params.getBool("EnableRadarTracks");
     path_offset = std::atoi(params.get("PathOffset").c_str());
+    blinker_steer_pause = params.getBool("OptechBlinkerSteerPause");
   }
   emit uiUpdate(*this);
 }

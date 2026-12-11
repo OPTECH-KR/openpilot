@@ -114,7 +114,7 @@ class DriveLog:
     self.events = set()
     self.next_line = time.monotonic()
     self.next_lag_event = 0.
-    # GPS (uno uBlox or phone, see GpsSource): satellites from ubloxGnss.measurementReport, which shares the
+    # GPS (uno uBlox or phone, see selfdrive/optech_gps.py): satellites from ubloxGnss.measurementReport, which shares the
     # service with other uBlox messages, so it is drained instead of conflated
     self.gnss_sock = messaging.sub_sock("ubloxGnss")
     self.gps_sats = self.gps_strong = self.gps_cno = 0
@@ -252,7 +252,7 @@ class DriveLog:
     if msg is None:
       return
     r = msg.roadLimitSpeed
-    src = {1: "CARROT", 2: "NDA"}.get(r.naviSource, "-")
+    src = {1: "CARROT", 2: "NDA", 4: "TMAP(7706)"}.get(r.naviSource, "-")  # 4: RusiWay in carrot mode
     link = ("guidance" if r.active >= 200 else "linked" if r.active > 0 or r.naviSource > 0 else "none") + " via " + src
     turn = r.xTurnInfo if r.xDistToTurn > 0 else -1
     cam = (r.xSpdLimit, r.camType) if r.xSpdLimit > 0 and r.xSpdDist > 0 else None
@@ -523,11 +523,17 @@ def main():
   with open(path, "a", buffering=1, encoding="utf8") as out:
     out.write(HEADER + "\n")
     log = DriveLog(out)
+    # optech 2026-12-06: the GPS in use (OptechGpsActive, picked by selfdrive/optech_gps.py, which may switch during the
+    # drive: re-read every 5 s below) and the one that last had a fix (OptechGpsLearned)
+    gps_params = gps_active = None
     try:
       from common.params import Params
-      log.event("gps source: " + ("phone" if Params().get("GpsSource", encoding="utf8") == "1" else "panda/uno"))
+      gps_params = Params()
+      learned = gps_params.get("OptechGpsLearned", encoding="utf8") or "none"
+      gps_active = gps_params.get("OptechGpsActive", encoding="utf8") or "phone"
+      log.event(f"gps source: {gps_active} (auto, last fix with {learned})")
     except Exception:  # noqa: BLE001
-      pass
+      gps_params = None
     # optech 2026-11-29: the detail record of the same drive (blackbox.py, 10 rows a second), next to this file
     try:
       bb = blackbox.BlackBox(path[:-4] + blackbox.SUFFIX)
@@ -562,6 +568,14 @@ def main():
           path = rename_for_clock(log, path, start_mono)
           if bb is not None:
             bb.rename(path[:-4] + blackbox.SUFFIX)
+        if gps_params is not None:
+          try:
+            now_gps = gps_params.get("OptechGpsActive", encoding="utf8") or "phone"
+            if now_gps != gps_active:
+              log.event(f"gps source: {now_gps} (was {gps_active})")
+              gps_active = now_gps
+          except Exception:  # noqa: BLE001
+            gps_params = None
       # 10 times a second, whatever the work above took (the detail record has one row per tick)
       next_tick = max(next_tick + 0.1, time.monotonic() - 0.05)
       time.sleep(max(0., next_tick - time.monotonic()))

@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <future>
 #include <thread>
 
@@ -570,6 +571,45 @@ static void pigeon_publish_raw(PubMaster &pm, const std::string &dat) {
   pm.send("ubloxRaw", msg);
 }
 
+// the device's local time offset (KST +9 h), taken before main(): sync_time() sets TZ=UTC for the panda RTC, after which
+// localtime_r() in this process gives UTC (the first diag line on .246 said 03:29 at 12:29 KST)
+static const long optech_local_utc_offset = []() {
+  const time_t now = time(nullptr);
+  struct tm lt;
+  localtime_r(&now, &lt);
+  return (long)lt.tm_gmtoff;
+}();
+
+// optech 2026-12-06: one line in /data/drivelog/diag.txt (in the drive log zip), same format as selfdrive/sensord/gpsd.cc;
+// the text goes through fputs, not a format string (NEOS printf cuts a format at Korean text)
+static void optech_gps_diag(const std::string &text) {
+  FILE *f = fopen("/data/drivelog/diag.txt", "a");
+  if (f == nullptr) return;
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  const time_t local = ts.tv_sec + optech_local_utc_offset;
+  struct tm tm;
+  gmtime_r(&local, &tm);
+  char stamp[32];
+  strftime(stamp, sizeof(stamp), "%m-%d %H:%M:%S", &tm);
+  fprintf(f, "%s.%03ld ", stamp, ts.tv_nsec / 1000000L);
+  fputs(text.c_str(), f);
+  fputs("\n", f);
+  fclose(f);
+}
+
+// pandas with a uBlox: grey / black panda and the C2's uno (white / dos / red have none)
+static bool optech_panda_has_gps(const Panda *panda) {
+  return panda->hw_type == cereal::PandaState::PandaType::GREY_PANDA ||
+         panda->hw_type == cereal::PandaState::PandaType::BLACK_PANDA ||
+         panda->hw_type == cereal::PandaState::PandaType::UNO;
+}
+
+// optech 2026-12-06 GPS 자동 선택 (selfdrive/optech_gps.py writes OptechGpsActive, read here about once a second): the
+// uBlox runs only while it is "panda"; else the phone GPS (gpsd) is used and the uBlox stays off, as on every C2 / EON
+// since 11-18. If the uBlox never answers (init fails 10 times, ~17 s; optech-spst saw it on .10's desk black panda), it
+// is not tried again this boot (OptechGpsPandaDead) and OptechGpsActive goes back to "phone" (the manager then stops
+// ubloxd and starts gpsd, process_config.py gps_not_run). Nothing here changes CAN or the panda safety.
 void pigeon_thread(Panda *panda) {
   util::set_thread_name("boardd_pigeon");
 
@@ -578,8 +618,10 @@ void pigeon_thread(Panda *panda) {
   bool gps_last = false;
   bool gps_check = false;  // GpsCheck: the 'GPS 확인' screen is open, keep the uBlox on with ignition off
   int gps_check_counter = 0;
-  // GpsSource=1: the phone GPS (gpsd) is used instead, keep the panda uBlox off
-  const bool gps_phone = params.get("GpsSource") == "1";
+  const bool has_gps = optech_panda_has_gps(panda);
+  bool panda_dead = params.get("OptechGpsPandaDead") == "1";  // kept over a boardd restart (cleared on manager start)
+  // the phone GPS (gpsd) is used instead: keep the panda uBlox off
+  bool gps_phone = true;
 
   std::unique_ptr<Pigeon> pigeon(Hardware::TICI() ? Pigeon::connect("/dev/ttyHS0") : Pigeon::connect(panda));
 
@@ -589,6 +631,7 @@ void pigeon_thread(Panda *panda) {
     if (++gps_check_counter >= 100) {  // ~1 s
       gps_check_counter = 0;
       gps_check = params.getBool("GpsCheck");
+      gps_phone = !has_gps || panda_dead || params.get("OptechGpsActive") != "panda";
     }
     const bool gps_wanted = !gps_phone && (ignition_local || gps_check);
     std::string recv = pigeon->receive();
@@ -607,7 +650,15 @@ void pigeon_thread(Panda *panda) {
     // since it was turned off in low power mode
     if((gps_wanted && !gps_last) || need_reset) {
       pigeon_active = true;
-      pigeon->init();
+      if (!pigeon->init() && !do_exit) {
+        // from now on as with the phone GPS: the next turn powers the uBlox off (gps_wanted false, gps_last true)
+        LOGE("panda GPS never answered, using the phone GPS");
+        gps_phone = true;
+        panda_dead = true;
+        params.put("OptechGpsPandaDead", "1");
+        params.put("OptechGpsActive", "phone");
+        optech_gps_diag("boardd: 판다 GPS가 응답 없음 - 폰 내장 GPS로 바꿈 (이번 켜짐 동안)");
+      }
     } else if (!gps_wanted && gps_last) {
       // power off on falling edge of ignition
       LOGD("powering off pigeon\n");
@@ -663,7 +714,7 @@ void boardd_main_thread(std::vector<std::string> serials) {
 
     threads.emplace_back(panda_state_thread, &pm, pandas, getenv("STARTED") != nullptr);
     threads.emplace_back(peripheral_control_thread, peripheral_panda);
-    threads.emplace_back(pigeon_thread, peripheral_panda);
+    threads.emplace_back(pigeon_thread, peripheral_panda);  // GPS: which receiver, see pigeon_thread
 
     threads.emplace_back(can_send_thread, pandas, getenv("FAKESEND") != nullptr);
     threads.emplace_back(can_recv_thread, pandas);

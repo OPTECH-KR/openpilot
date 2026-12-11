@@ -8,6 +8,42 @@ source "$BASEDIR/launch_env.sh"
 
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null && pwd )"
 
+# optech 2026-12-06 (Niro HEV tester: Korean Wi-Fi names were boxes in Android's 'Select Wi-Fi'): Android's own screens
+# (Wi-Fi / tethering settings, opened from the 네트워크 menu) draw with /system/fonts, and NEOS has no Korean font there
+# (openpilot's own screens use their own fonts). Like OPKR launch_openpilot.sh: copy the Korean font + OPKR's fonts.xml
+# (NEOS's list plus the ko / ar families; the files are in selfdrive/assets/addon/font since the apilot base) once, when
+# /system/etc/fonts.xml has no Korean font yet (OPKR users already have it). /system must be writable (called inside
+# two_init's remount). Fonts first, each copied to .tmp and renamed; fonts.xml last and only when every font is in place;
+# NEOS's own fonts.xml kept as fonts.xml.neos. Android reads its fonts at boot: shows from the next reboot.
+function android_korean_fonts {
+  local src="$BASEDIR/selfdrive/assets/addon/font"
+  [ -f "$src/fonts.xml" ] || return 0
+  grep -q "KaiGenGothicKR" /system/etc/fonts.xml 2>/dev/null && return 0
+  local free_kb=$(df -k /system | awk 'NR==2 {print $4}')
+  if [ "${free_kb:-0}" -lt 51200 ]; then
+    echo "Korean fonts for Android: not enough space on /system (${free_kb} KB)"
+    return 0
+  fi
+  echo "Installing Korean fonts for Android..."
+  local f n ok=1
+  for f in "$src"/KaiGenGothicKR-*.ttf "$src"/NotoSansArabic-*.ttf; do
+    n=$(basename "$f")
+    [ "$(stat -c %s "$f")" = "$(stat -c %s "/system/fonts/$n" 2>/dev/null)" ] && continue
+    if cp -f "$f" "/system/fonts/$n.tmp" && chmod 644 "/system/fonts/$n.tmp" && mv -f "/system/fonts/$n.tmp" "/system/fonts/$n"; then
+      :
+    else
+      rm -f "/system/fonts/$n.tmp"
+      ok=0
+    fi
+  done
+  if [ $ok = 1 ]; then
+    [ -f /system/etc/fonts.xml.neos ] || { cp -f /system/etc/fonts.xml /system/etc/fonts.xml.neos; chmod 644 /system/etc/fonts.xml.neos; }
+    cp -f "$src/fonts.xml" /system/etc/fonts.xml.tmp && chmod 644 /system/etc/fonts.xml.tmp && \
+      mv -f /system/etc/fonts.xml.tmp /system/etc/fonts.xml
+  fi
+  sync
+}
+
 function two_init {
 
   # mount -o remount,rw /system
@@ -141,6 +177,8 @@ function two_init {
     echo "Installing $MODULE..."
     tar -zxvf "$LIB_PATH/$MODULE.tar.gz" -C "$PY_LIB_DEST/"
   fi
+  # Korean font for Android's own screens (Wi-Fi names), see android_korean_fonts above
+  android_korean_fonts
   mount -o remount,r /system
 
 
@@ -206,6 +244,14 @@ function launch {
 
   # write tmux scrollback to a file
   #tmux capture-pane -pq -S-1000 > /tmp/launch_log
+
+  # OPTECH release with the build inside (2026-12-11, testers: the first install builds for too long): the release
+  # branch tip carries the built files and the tracked mark .optech_prebuilt, so its commit counts as built here.
+  # '빠른 부팅' off (OpkrPrebuiltOn 0) still builds; a branch without the mark (the -dev branches) builds as before.
+  if [ -f "$BASEDIR/.optech_prebuilt" ] && [ "$(cat /data/params/d/OpkrPrebuiltOn 2>/dev/null)" != "0" ] && \
+     git -C "$BASEDIR" ls-files --error-unmatch .optech_prebuilt > /dev/null 2>&1; then
+    git -C "$BASEDIR" rev-parse HEAD > "$BASEDIR/.prebuilt_commit" 2>/dev/null && touch "$BASEDIR/prebuilt"
+  fi
 
   # fast boot: keep prebuilt only while the code is the same commit that was built
   if [ -f "$BASEDIR/prebuilt" ]; then

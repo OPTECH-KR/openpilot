@@ -555,7 +555,7 @@
       "egroup": "LATSET",
       "etitle": "Auto LC Min.Speed(30)",
       "edescr": "Auto lane change min speed",
-      "min": 5,
+      "min": 30,
       "max": 60,
       "default": 30,
       "unit": 5

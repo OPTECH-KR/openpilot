@@ -88,6 +88,48 @@ def get_safe_obstacle_distance(v_ego, t_follow=T_FOLLOW, comfort_brake=COMFORT_B
 def desired_follow_distance(v_ego, v_lead):
   return get_safe_obstacle_distance(v_ego) - get_stopped_equivalence_factor(v_lead, v_ego)
 
+E2E_STOP_PULL_MAX_DECEL = 2.0  # m/s^2: never pull the stop point closer than this braking from the current speed allows
+
+def optech_e2e_stop_pull(x, v, a, pull, v_ego, t_idxs=T_IDXS):
+  """optech 2026-12-07 'E2E 정지선 앞 여유' (K5 JF tester: E2E red-light stops ~1 car length past the stop line).
+  When the model plans a full stop (end speed ~0), make the same plan stop `pull` m earlier: space is shrunk by
+  d_new/d while the speed profile over distance is kept (v(0) stays the current speed), i.e. times shrink by
+  d_new/d, speeds are read at stretched times and accels grow by d/d_new. The blended MPC follows the model
+  x / v / a references (accel weighted most), so all three move together. The new stop point is never closer than
+  E2E_STOP_PULL_MAX_DECEL braking from v_ego allows. Returns (x, v, a, metres pulled).
+  A plan that speeds up first (near the end the model creeps on to its own stop point) is never time-shrunk - that
+  multiplied its accel by d/d_new and left the planner wanting to go while held (slow start at green, 12-07 test):
+  standing or slow, the creep is scaled down (x, v, a all / k: same times, gentler, ends at the new point); moving,
+  it becomes an even stop from the current speed at the new point. At (or standing close to) the new point: stay."""
+  if pull <= 0. or len(v) == 0 or v[-1] > 0.3:
+    return x, v, a, 0.
+  d = float(x[-1] - x[0])
+  if d <= 0.:
+    return x, v, a, 0.
+  d_new = min(d, max(d - pull, v_ego ** 2 / (2. * E2E_STOP_PULL_MAX_DECEL)))
+  if d - d_new < 0.05:
+    return x, v, a, 0.
+  v0 = max(float(v[0]), 0.)
+  k = d / d_new if d_new > 0. else 0.
+  if d_new < 0.3 or (v0 < 0.1 and d_new < 1.0):  # at the pulled stop point: stay
+    return np.full_like(x, x[0]), np.zeros_like(v), np.zeros_like(a), d - d_new
+  speeds_up = float(np.max(v)) > v0 + 0.3  # more than ~1 km/h faster somewhere before the stop
+  if speeds_up and v0 < 0.5:  # standing / creeping on: the same creep, gentler and shorter
+    return x[0] + (x - x[0]) / k, v / k, a / k, d - d_new
+  if not speeds_up:  # a slow-down: shrink it (small bumps must not grow by k: never faster, never speeding up)
+    ts = t_idxs * k
+    x_new = x[0] + (np.interp(ts, t_idxs, x) - x[0]) / k
+    v_new = np.minimum(np.interp(ts, t_idxs, v), v0)
+    a_new = np.minimum(np.interp(ts, t_idxs, a) * k, 0.)
+    return x_new, v_new, a_new, d - d_new
+  decel = v0 ** 2 / (2. * d_new)  # <= E2E_STOP_PULL_MAX_DECEL unless the model's own stop was already harder
+  t_stop = v0 / decel
+  tt = np.minimum(t_idxs, t_stop)
+  x_new = x[0] + v0 * tt - 0.5 * decel * tt ** 2
+  v_new = np.maximum(v0 - decel * t_idxs, 0.)
+  a_new = np.where(t_idxs < t_stop, -decel, 0.)
+  return x_new, v_new, a_new, d - d_new
+
 
 def gen_long_model():
   model = AcadosModel()
@@ -230,6 +272,9 @@ class LongitudinalMpc:
     self.trafficState = 0
     self.trafficStopDistanceAdjust = 0.
     self.applyLongDynamicCost = False
+    self.startAssist = False  # optech '정체 구간 출발 보조' (dp_long_use_krkeegen_tune, same key as optech-spst)
+    self.e2eStopPull = 0.  # optech 'E2E 정지선 앞 여유' (OptechE2EStopPull, m), see optech_e2e_stop_pull
+    self.e2eStopPullUsed = 0.
     self.trafficStopAccel = 1.
     self.trafficStopModelSpeed = True
     self.trafficStopMode = 1
@@ -437,8 +482,15 @@ class LongitudinalMpc:
     # To estimate a safe distance from a moving lead, we calculate how much stopping
     # distance that lead needs as a minimum. We can add that to the current distance
     # and then treat that as a stopped car/obstacle at this new distance.
-    lead_0_obstacle = lead_xv_0[:,0] + get_stopped_equivalence_factor(lead_xv_0[:,1], self.x_sol[:,1], self.t_follow, self.stopDistance, krkeegan=self.applyLongDynamicCost)
-    lead_1_obstacle = lead_xv_1[:,0] + get_stopped_equivalence_factor(lead_xv_1[:,1], self.x_sol[:,1], self.t_follow, self.stopDistance, krkeegan=self.applyLongDynamicCost)
+    # optech 2026-12-07 '정체 구간 출발 보조' (Santa Fe TM tester: start together with a departing lead in traffic):
+    # only the KRKeegan lead offset of get_stopped_equivalence_factor, below 7.5 m/s (27 km/h), compared with the
+    # CURRENT speed like optech-spst / dragonpilot (dp_long_use_krkeegen_tune). The old ApplyLongDynamicCost path
+    # (pinned off by the manager) compares with the planned speeds (x_sol): then the plan itself catches up with
+    # the lead and the offset is almost never used (test phone 2026-12-07: start moment unchanged).
+    krkeegan = self.applyLongDynamicCost or (self.startAssist and v_ego <= 7.5)
+    krk_v_ego = self.x_sol[:,1] if self.applyLongDynamicCost else v_ego
+    lead_0_obstacle = lead_xv_0[:,0] + get_stopped_equivalence_factor(lead_xv_0[:,1], krk_v_ego, self.t_follow, self.stopDistance, krkeegan=krkeegan)
+    lead_1_obstacle = lead_xv_1[:,0] + get_stopped_equivalence_factor(lead_xv_1[:,1], krk_v_ego, self.t_follow, self.stopDistance, krkeegan=krkeegan)
     self.params[:,0] = MIN_ACCEL if not reset_state else a_ego
     self.params[:,1] = self.max_a if not reset_state else a_ego
 
@@ -492,6 +544,10 @@ class LongitudinalMpc:
 
       x_obstacles = np.column_stack([lead_0_obstacle,
                                      lead_1_obstacle])
+      # optech 'E2E 정지선 앞 여유': only for a model stop without any lead (red light / stop line)
+      self.e2eStopPullUsed = 0.
+      if self.e2eStopPull > 0. and not radarstate.leadOne.status:
+        x, v, a, self.e2eStopPullUsed = optech_e2e_stop_pull(x, v, a, self.e2eStopPull, v_ego)
       cruise_target = T_IDXS * np.clip(v_cruise, v_ego - 2.0, 1e3) + x[0]
       xforward = ((v[1:] + v[:-1]) / 2) * (T_IDXS[1:] - T_IDXS[:-1])
       x = np.cumsum(np.insert(xforward, 0, x[0]))
@@ -590,6 +646,8 @@ class LongitudinalMpc:
       self.trafficStopDistanceAdjust = float(int(Params().get("TrafficStopDistanceAdjust", encoding="utf8"))) / 100.
     elif self.lo_timer == 60:
       self.applyLongDynamicCost = Params().get_bool("ApplyLongDynamicCost")
+      self.startAssist = Params().get_bool("dp_long_use_krkeegen_tune")
+      self.e2eStopPull = float(int(Params().get("OptechE2EStopPull", encoding="utf8") or "0")) / 100.
       self.trafficStopAccel = float(int(Params().get("TrafficStopAccel", encoding="utf8"))) / 100.
     elif self.lo_timer == 80:
       self.trafficStopModelSpeed = Params().get_bool("TrafficStopModelSpeed")

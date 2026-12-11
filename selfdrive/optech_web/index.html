@@ -270,9 +270,9 @@ async function loadTools() {
   u.append(ck, out); s.append(u);
 
   const p = el('div', 'card'); p.append(el('h2', '', '다시 켜기'));
-  const rb = el('button', 'btn', '기기 다시 켜기'); rb.onclick = () => tool('reboot', {}, '기기를 다시 켤까요?');
+  const rb = el('button', 'btn', '기기 다시 켜기'); rb.onclick = () => tool('reboot', {}, '기기를 다시 켤까요? 주행 중이면 약 1분 동안 오픈파일럿이 꺼져요. 핸들을 꼭 잡고 직접 운전해 주세요.');
   const sr = el('button', 'btn grey', '오픈파일럿만 다시 시작'); sr.onclick = () => tool('soft_restart', {}, '오픈파일럿을 다시 시작할까요? (기기는 꺼지지 않아요)');
-  for (const b of [rb, sr]) b.disabled = !st.can_change;
+  sr.disabled = !st.can_change;  // 기기 다시 켜기 is always allowed (2026-12-07)
   p.append(rb, sr); s.append(p);
 
   const b = el('div', 'card'); b.append(el('h2', '', '브랜치 바꾸기'));
@@ -304,6 +304,34 @@ async function loadTools() {
   g.append(rs, rt);
   g.append(el('div', 'small', '바뀐 파일 되돌리기: 누가 파일을 직접 고쳤거나 업데이트가 끊겨서 이상할 때 씁니다.'));
   s.append(g);
+
+  // 날짜를 골라 되돌리기 (2026-12-07): the list asks the server for new versions first, so only when asked
+  const h = el('div', 'card'); h.append(el('h2', '', '날짜를 골라 되돌리기'));
+  h.append(el('div', 'small', '이 브랜치의 지난 버전을 날짜로 골라 돌아갑니다. 정식판은 배포한 날마다, 개발판은 바꾼 것마다 하나씩 있어요. ' +
+                              "되돌리면 자동으로 다시 켜지고(켤 때 몇 분 빌드), '켤 때마다 자동 업데이트'는 꺼져요. 설정값은 그대로예요."));
+  const hl = el('button', 'btn grey', '지난 버전 목록 불러오기'), hb = el('div');
+  hl.onclick = async () => {
+    hl.disabled = true; hl.textContent = '불러오는 중...'; hb.innerHTML = '';
+    let r = {items: []};
+    try { r = await api('/api/history'); } catch (e) {}
+    hl.disabled = false; hl.textContent = '지난 버전 목록 다시 불러오기';
+    const items = r.items || [];
+    if (items.length < 2) { hb.append(el('div', 'note', '되돌릴 지난 버전이 없어요. 와이파이 연결을 확인한 뒤 다시 해 주세요.')); return; }
+    const sel = el('select'); sel.style.width = '100%'; sel.style.maxWidth = '100%';
+    for (const it of items) {
+      const o = el('option', '', (it.now ? '[지금] ' : '') + it.date + '  ' + it.subject + ' (' + it.hash.slice(0, 7) + ')');
+      o.value = it.hash; if (it.now) o.selected = true; sel.append(o);
+    }
+    const go = el('button', 'btn', '이 버전으로 되돌리기'); go.disabled = !st.can_change;
+    go.onclick = () => {
+      const it = items.find(x => x.hash === sel.value);
+      if (!it || it.now) { toast('지금 쓰고 있는 버전이에요.'); return; }
+      tool('goto', {hash: it.hash}, it.date + ' 버전으로 되돌릴까요? (' + it.hash.slice(0, 7) + ')\n\n되돌린 뒤 자동으로 다시 켜지고, 켤 때 몇 분 빌드해요. ' +
+           "'켤 때마다 자동 업데이트'는 꺼져요.\n다시 최신으로 가려면 '업데이트', 지금 버전으로 오려면 '이전 버전으로 되돌리기'를 쓰세요.");
+    };
+    hb.append(sel, go);
+  };
+  h.append(hl, hb); s.append(h);
 }
 
 // ---------------- 탭 ----------------

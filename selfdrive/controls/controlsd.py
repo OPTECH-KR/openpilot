@@ -32,6 +32,8 @@ from selfdrive.locationd.calibrationd import Calibration
 from selfdrive.hardware import HARDWARE, TICI, EON
 from selfdrive.manager.process_config import managed_processes
 from selfdrive.controls.lib.cruise_helper import CruiseHelper, engage_long_user
+from selfdrive.controls.lib.optech_resume import StandstillResumeGate
+from selfdrive.controls.lib.blinker_steer_pause import BlinkerSteerPause
 
 GearShifter = car.CarState.GearShifter
 
@@ -45,6 +47,9 @@ NOSENSOR = "NOSENSOR" in os.environ
 IGNORE_PROCESSES = {"uploader", "drivelog", "deleter", "loggerd", "logmessaged", "tombstoned", "statsd",
                     "logcatd", "proclogd", "clocksd", "updated", "timezoned", "manage_athenad", "laikad"} | \
                    {k for k, v in managed_processes.items() if not v.enabled}
+# GPS programs never stop openpilot (user 2026-12-06: GPS는 주행에 영향을 주면 안 됨): only one of ubloxd / gpsd runs on
+# EON / C2 (process_config.py gps_not_run) and optech_gps picks which
+GPS_PROCESSES = {"ubloxd", "gpsd", "optech_gps"}
 
 ThermalStatus = log.DeviceState.ThermalStatus
 State = log.ControlsState.OpenpilotState
@@ -185,6 +190,7 @@ class Controls:
     self.cruise_mismatch_counter = 0
     self.can_rcv_timeout_counter = 0
     self.last_blinker_frame = 0
+    self.blinker_pause = BlinkerSteerPause(self.params)  # optech '깜빡이 켜면 조향 잠시 멈춤' (기본 꺼짐)
     self.last_steering_pressed_frame = 0
     self.distance_traveled = 0
     self.last_functional_fan_frame = 0
@@ -213,6 +219,7 @@ class Controls:
 
     #ajouatom
     self.cruise_helper = CruiseHelper()
+    self.resume_gate = StandstillResumeGate()
     self.debugText1 = ""
     self.debugText2 = ""
     self.pcmLongSpeed = 100.0
@@ -505,7 +512,11 @@ class Controls:
 
       # Check if all manager processes are running
       if self.sm.updated['managerState']:  # 2 Hz; rebuilding the set every frame cost about 0.1 ms
-        self.not_running = {p.name for p in self.sm['managerState'].processes if not p.running}
+        # optech 2026-12-06: the GPS programs are left out (GPS_PROCESSES): e5a08052f counted the GPS not picked (enabled,
+        # never started) as stopped and every C2 / EON got '프로그램 일부가 멈춤' (K5 JF tester); a dead GPS program does not
+        # stop openpilot either (user). Everything else as before.
+        self.not_running = {p.name for p in self.sm['managerState'].processes
+                            if not p.running and p.name not in GPS_PROCESSES}
       if self.sm.rcv_frame['managerState'] and (self.not_running - IGNORE_PROCESSES):
         self.events.add(EventName.processNotRunning)
 
@@ -700,6 +711,9 @@ class Controls:
     CC.longEnabled = True if self.enabled and CS.gearShifter in [GearShifter.drive] else False
     CC.latActive = self.active and not CS.steerFaultTemporary and not CS.steerFaultPermanent and \
                    (not standstill or self.joystick_mode) and CC.latEnabled
+    # optech 2026-12-10 '깜빡이 켜면 조향 잠시 멈춤' (기본 꺼짐): 차선변경 최소 속도보다 느릴 때 깜박이를 켜면 조향만 멈춤
+    if self.blinker_pause.update(CS, DT_CTRL):
+      CC.latActive = False
     #CC.longActive = self.active and not self.events.any(ET.OVERRIDE_LONGITUDINAL) and self.CP.openpilotLongitudinalControl
     CC.latOverride = CC.latActive and self.events.any(ET.OVERRIDE_LATERAL)
     longOverrideFlag = self.events.any(ET.OVERRIDE_LONGITUDINAL) or CS.brakeHoldActive
@@ -839,7 +853,16 @@ class Controls:
 
     speeds = self.sm['longitudinalPlan'].speeds
     if len(speeds):
-      CC.cruiseControl.resume = self.enabled and CS.cruiseState.standstill and speeds[-1] > 0.1
+      resume = self.enabled and CS.cruiseState.standstill and speeds[-1] > 0.1
+      if not self.CP.openpilotLongitudinalControl:
+        # stock SCC: no RES while a stopped lead is in front (the car's radar picks the gap, see optech_resume.py)
+        lead = self.sm['radarState'].leadOne
+        resume_ok = self.resume_gate.update(CS.cruiseState.standstill, lead.status, lead.dRel, lead.vLead)
+        if resume and not resume_ok and not self.resume_gate.logged:
+          diag_write(f"standstill RES held: lead={lead.status} d={lead.dRel:.1f} v={lead.vLead:.1f} closest={self.resume_gate.closest}")
+          self.resume_gate.logged = True
+        resume = resume and resume_ok
+      CC.cruiseControl.resume = resume
     else:
       self.pcmLongSpeed = 255.
 
@@ -1061,6 +1084,7 @@ class Controls:
     if self.sm.frame % 100 == 0:  # two param file reads every frame cost about 2% of the C2 CPU; once a second is enough
       self.is_metric = self.params.get_bool("IsMetric")
       self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
+      self.blinker_pause.read_params()
     #self.experimental_mode = self.experimental_mode or self.sm['lateralPlan'].desireReady != 0
     #self.experimental_mode = self.sm['longitudinalPlan'].xState in [XState.e2eStop, XState.e2eCruisePrepare]
 
