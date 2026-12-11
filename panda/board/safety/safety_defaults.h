@@ -23,9 +23,22 @@ static bool nooutput_tx_lin_hook(int lin_num, uint8_t *data, int len) {
 }
 
 static int default_fwd_hook(int bus_num, int addr) {
-  UNUSED(bus_num);
   UNUSED(addr);
-  return -1;
+  int bus_fwd = -1;
+
+  // optech 2026-12-06 MDPS 저속개조 found by the panda (safety_mdps_probe.h, from optech-hkg): car + camera <-> MDPS from
+  // power-on, while openpilot boots or is off (OPKR way). These modes keep the relay off - the camera is on the car's
+  // bus 0 itself - so only bus 0 <-> bus 1.
+  if (mdps_probe_idle_join()) {
+    if (bus_num == 0) {
+      bus_fwd = 1;
+    }
+    if (bus_num == 1) {
+      bus_fwd = 0;
+    }
+  }
+
+  return bus_fwd;
 }
 
 const safety_hooks nooutput_hooks = {

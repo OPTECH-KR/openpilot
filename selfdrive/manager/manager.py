@@ -85,9 +85,22 @@ def optech_hkg_like_defaults(params) -> None:
       params.put(key, hkg_value if from_hkg else OPTECH_SPST_VALUES.get(key, "0"))
 
 
+def optech_lane_change_speed_floor(params) -> None:
+  """optech 2026-12-11: 조향 > '차선변경 최소 속도'(dp_lat_lane_change_assist_speed, mph)는 끄기(0)가 아니면
+  20 mph(32 km/h)부터 (desire_helper.lane_change_speed_mph). 예전 메뉴는 5 mph 까지 내려갔으므로, 0 과 20 사이
+  (또는 숫자가 아닌 값)로 저장된 것은 켤 때 20 으로 올려 메뉴에도 실제로 쓰는 값이 보이게 함. 기본값을 쓴 뒤 부름."""
+  raw = params.get("dp_lat_lane_change_assist_speed", encoding="utf8")
+  try:
+    mph = int(raw)
+  except (TypeError, ValueError):
+    mph = -1
+  if mph < 0 or 0 < mph < 20:
+    params.put("dp_lat_lane_change_assist_speed", "20")
+
+
 def optech_navi_link_migrate(params) -> None:
   """optech 2026-11-25 (same as optech-hkg): 내비 연동 방식 (OptechNaviLinkMode) names the phone app now: 0 사용 안 함,
-  1 TmapNda (NDA 843 + carrot 7706), 2 당근내비 (carrot 7706). It was 0 내비 안 씀 / 1 APM / 2 APM + 순정 / 3 NDA, and
+  1 RusiWay (NDA 843 + carrot 7706), 2 당근내비 (carrot 7706). It was 0 내비 안 씀 / 1 APM / 2 APM + 순정 / 3 NDA, and
   APM (APilotMan + Mappy) is no longer received. Old values move once, like optech-hkg's: 3 NDA -> 1, 1 APM and
   2 APM + 순정 -> 2, 0 stays. spst has no AutoNaviSpeedCtrl to tell an old 1 from a new 1, so OptechNaviLinkVer "2"
   marks a device that has the new meaning (a new install gets it before the defaults are written: nothing to move)."""
@@ -170,6 +183,7 @@ def manager_init() -> None:
     ("dp_long_accel_btn", "0"),
     ("dp_long_personality_btn", "0"),
     ("dp_lat_lane_change_assist_speed", "20"),
+    ("OptechBlinkerSteerPause", "0"),   # 조향 > 깜빡이 켜면 조향 잠시 멈춤 (optech-hkg 12-10), 기본 꺼짐
     # optech-hkg menu items (same keys and first values as optech-hkg)
     ("OptechLdwsCar", "0"),             # 토글 > LDWS 차량 (LKAS11 CF_Lkas_LdwsOpt_USM = 3)
     ("OptechSettingsTimeout", "180"),   # 화면 > 화면 유지 시간 (seconds, -1 항상)
@@ -193,7 +207,7 @@ def manager_init() -> None:
     ("LateralTorqueAccelFactor", "2500"),
     ("LateralTorqueFriction", "100"),
     # optech-hkg stage 2 (same first values as optech-hkg)
-    ("OptechNaviLinkMode", "1"),            # 주행 > 과속카메라 > 내비 연동 방식 (0 사용 안 함, 1 TmapNda, 2 당근내비)
+    ("OptechNaviLinkMode", "1"),            # 주행 > 과속카메라 > 내비 연동 방식 (0 사용 안 함, 1 RusiWay, 2 당근내비)
     ("HapticFeedbackWhenSpeedCamera", "0"), # 과속 단속 알림 (0 off, 1 핸들 진동, 2 계기판, 3 화면)
     ("OptechSignalEnable", "1"),            # 주행 > 신호등 > 신호등 사용
     ("OptechGreenAlert", "1"),              # 주행 > 신호등 > 초록불 알림
@@ -211,6 +225,9 @@ def manager_init() -> None:
     ("OpkrBattLess", "0"),  # 화면 > 배터리리스 사용 (optech-hkg 2026-11-28; OPKR same name: a value left from OPKR carries over)
     ("OptechGitPullOnBoot", "0"),  # 소프트웨어 > 켤 때마다 자동 업데이트 (launch_chffrplus.sh, optech_git.sh bootpull)
     ("PathOffset", "0"),
+    ("OptechLaneCentering", "0"),  # 조향 > 차선 가운데 맞추기 (StarPilot lane centering, 2026-12-05: 처음 값 꺼짐)
+    ("OptechLaneCenteringStrength", "15"),  # 조향 > 차선 가운데 맞추기 세기 (0.1 단위, StarPilot 기본 1.5)
+    ("OptechGpsSource", "0"),  # 고급 > GPS 종류: 0 자동 (위치를 잡는 쪽을 알아서, selfdrive/optech/optech_gps.py), 1 판다, 2 폰 (2026-12-06)
     ("NNFF", "0"),
     ("NNFFLite", "0"),
     ("JerkStartLimit", "10"),
@@ -258,6 +275,8 @@ def manager_init() -> None:
   for k, v in default_params:
     if params.get(k) is None:
       params.put(k, v)
+
+  optech_lane_change_speed_floor(params)
 
   # is this dashcam?
   if os.getenv("PASSIVE") is not None:
@@ -340,7 +359,11 @@ def manager_thread() -> None:
   params = Params()
 
   ignore: List[str] = []
-  if params.get("DongleId", encoding='utf8') in (None, UNREGISTERED_DONGLE_ID):
+  # optech 2026-12-05: an all-zero id ('000000', left by other forks; dp keeps the old id while
+  # dp_device_enable_comma_registration is off) is no comma registration either. comma closed athena's connection at once
+  # and athenad reconnected about 50 times a minute (12-15 % CPU, mobile data), so it does not run, as when unregistered
+  dongle_id = params.get("DongleId", encoding='utf8')
+  if dongle_id in (None, UNREGISTERED_DONGLE_ID) or set(dongle_id) <= {"0"}:
     ignore += ["manage_athenad", "uploader"]
   if os.getenv("NOBOARD") is not None:
     ignore.append("pandad")

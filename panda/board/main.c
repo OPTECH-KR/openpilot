@@ -76,6 +76,29 @@ void debug_ring_callback(uart_ring *ring) {
 
 // ****************************** safety mode ******************************
 
+// optech 2026-12-06 MDPS 저속개조 (safety/safety_mdps_probe.h, from optech-hkg): bus 1 on the harness lines or on the
+// OBD-II lines (RJ45 2/4, where a 바오트레이드-style MDPS line is wired) for the current mode. Only boards that can
+// switch; every other mode / car as before (mdps_probe_wants_obd).
+void mdps_probe_board_can_mode(void) {
+  if (current_board->has_obd) {
+    mdps_probe_obd_lines = mdps_probe_wants_obd();
+    current_board->set_can_mode(mdps_probe_obd_lines ? CAN_MODE_OBD_CAN2 : CAN_MODE_NORMAL);
+  } else {
+    mdps_probe_obd_lines = false;
+  }
+}
+
+// ... SILENT: bus 0 and bus 1 stay live while the panda looks for the MDPS and once it joined it (the MDPS needs the
+// panda's ACK, the join needs to send); all silent otherwise, as before
+int mdps_probe_silent_mask(void) {
+  uint32_t mask = (uint32_t)ALL_CAN_SILENT;
+  if (mdps_probe_keep_live()) {
+    mask &= ~(1UL << CAN_NUM_FROM_BUS_NUM(0U));
+    mask &= ~(1UL << CAN_NUM_FROM_BUS_NUM(1U));
+  }
+  return (int)mask;
+}
+
 // this is the only way to leave silent mode
 void set_safety_mode(uint16_t mode, uint16_t param) {
   uint16_t mode_copy = mode;
@@ -97,29 +120,19 @@ void set_safety_mode(uint16_t mode, uint16_t param) {
   switch (mode_copy) {
     case SAFETY_SILENT:
       set_intercept_relay(false, false);
-      if (current_board->has_obd) {
-        current_board->set_can_mode(CAN_MODE_NORMAL);
-      }
-      can_silent = ALL_CAN_SILENT;
+      mdps_probe_board_can_mode();  // optech: was CAN_MODE_NORMAL (still so unless an MDPS line may be there)
+      can_silent = mdps_probe_silent_mask();  // optech: was ALL_CAN_SILENT (still so unless MDPS 저속개조)
       break;
     case SAFETY_NOOUTPUT:
       set_intercept_relay(false, false);
-      if (current_board->has_obd) {
-        current_board->set_can_mode(CAN_MODE_NORMAL);
-      }
+      mdps_probe_board_can_mode();  // optech: was CAN_MODE_NORMAL
       can_silent = ALL_CAN_LIVE;
       break;
     case SAFETY_ELM327:
       set_intercept_relay(false, false);
       heartbeat_counter = 0U;
       heartbeat_lost = false;
-      if (current_board->has_obd) {
-        if (param == 0U) {
-          current_board->set_can_mode(CAN_MODE_OBD_CAN2);
-        } else {
-          current_board->set_can_mode(CAN_MODE_NORMAL);
-        }
-      }
+      mdps_probe_board_can_mode();  // optech: param 0 = OBD-II lines, as before (and an MDPS found there stays)
       can_silent = ALL_CAN_LIVE;
       break;
     case SAFETY_MAZDA:
@@ -135,9 +148,7 @@ void set_safety_mode(uint16_t mode, uint16_t param) {
       set_intercept_relay(true, false);
       heartbeat_counter = 0U;
       heartbeat_lost = false;
-      if (current_board->has_obd) {
-        current_board->set_can_mode(CAN_MODE_NORMAL);
-      }
+      mdps_probe_board_can_mode();  // optech: was CAN_MODE_NORMAL (Hyundai / Kia with the MDPS on the OBD-II lines)
       can_silent = ALL_CAN_LIVE;
       break;
   }
@@ -182,6 +193,16 @@ void tick_handler(void) {
     usb_tick();
     harness_tick();
     simple_watchdog_kick();
+
+    // optech 2026-12-06 MDPS 저속개조: in SILENT, CAN back to silent once the panda knows there is no MDPS line (an
+    // ordinary car shows MDPS12 on bus 0 within 10 ms; openpilot named another brand), or live once it found one
+    if (current_safety_mode == SAFETY_SILENT) {
+      int mask = mdps_probe_silent_mask();
+      if (mask != can_silent) {
+        can_silent = mask;
+        can_init_all();
+      }
+    }
 
     // decimated to 1Hz
     if (loop_counter == 0U) {
@@ -420,6 +441,10 @@ int main(void) {
   }
 
   microsecond_timer_init();
+
+  // optech 2026-12-06 MDPS 저속개조: the probe (safety/safety_mdps_probe.h) moves bus 1 between the harness and the
+  // OBD-II lines through this
+  mdps_probe_can_mode_hook = mdps_probe_board_can_mode;
 
   // init to SILENT and can silent
   set_safety_mode(SAFETY_SILENT, 0U);

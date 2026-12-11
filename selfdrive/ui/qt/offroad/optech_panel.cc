@@ -111,6 +111,8 @@ static void optech_web_walk(QLayout *layout, const QString &tab, QString &sectio
       o["step"] = w->property("optechStep").toInt();
       const QStringList labels = w->property("optechLabels").toStringList();
       if (!labels.isEmpty()) o["labels"] = QJsonArray::fromStringList(labels);
+      const int skip_below = w->property("optechSkipBelow").toInt();  // OptechValueControl::skip_below
+      if (skip_below > 0) o["skipBelow"] = skip_below;
     } else if (type == "choice") {
       o["names"] = QJsonArray::fromStringList(w->property("optechNames").toStringList());
       o["values"] = QJsonArray::fromStringList(w->property("optechValues").toStringList());
@@ -216,6 +218,7 @@ OptechValueControl::OptechValueControl(const QString &param, const QString &titl
 
 void OptechValueControl::change(int delta) {
   int v = QString::fromStdString(Params().get(key)).toInt() + delta;
+  if (skip_below > 0 && v > 0 && v < skip_below) v = delta > 0 ? skip_below : 0;
   if (v < min_v) v = min_v;
   if (v > max_v) v = max_v;
   Params().put(key, std::to_string(v));
@@ -625,11 +628,14 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     "● 크루즈 버튼: 차의 순정 크루즈(SCC)를 쓰는 차는 누르면 조향이 켜지고, 다시 누르면 모두 꺼집니다. "
     "openpilot 가감속을 쓰는 차는 크루즈 버튼으로 끄기만 하고, 켜는 것은 SET이나 RES로 합니다.\n"
     "● SET(-) / RES(+): 가감속을 켭니다. SET은 지금 속도로, RES는 이전 설정 속도로 켜지고, 켜져 있을 때는 설정 속도를 바꿉니다. "
-    "openpilot 가감속을 쓰는 차는 조향도 같이 켜집니다. 순정 SCC 차는 차의 크루즈가 켜지고, 아래 '켤 때 지금 속도로 설정'이 켜져 있으면 RES로 켜도 지금 속도로 맞춥니다.\n"
+    "openpilot 가감속을 쓰는 차는 조향도 같이 켜집니다. 다만 기기를 켠 뒤 처음 켤 때는 이전 설정 속도가 없어서 RES로는 켜지지 않습니다 "
+    "('처음에는 SET 버튼으로 시작하세요'). 처음에는 SET을 누르세요. "
+    "순정 SCC 차는 차의 크루즈가 켜지고, 아래 '켤 때 지금 속도로 설정'이 켜져 있으면 RES로 켜도 지금 속도로 맞춥니다.\n"
     "● CANCEL: 짧게 누르면 가감속만 꺼지고 조향은 남습니다 (SET / RES로 다시 켜기). 0.4초 넘게 누르면 모두 꺼집니다.\n"
     "● 브레이크: 가감속만 꺼지고 조향은 남습니다. 다시 켤 때는 SET이나 RES를 누르세요 "
     "(아래 '브레이크 후 다시 켜기'·'악셀로 다시 켜기'로 저절로 다시 켜지게 할 수 있습니다).\n"
-    "comma 페달을 단 레이 EV·포터 II EV는 예전 그대로 SET / RES로 켜고, CANCEL이나 브레이크로 모두 꺼집니다.");
+    "comma 페달을 단 레이 EV도 위 규칙대로 CANCEL·브레이크에 조향은 남습니다 (아이페달 모드 등은 '레이 EV' 설정 설명). "
+    "comma 페달을 단 포터 II EV만 예전 그대로 SET / RES로 켜고, CANCEL이나 브레이크로 모두 꺼집니다.");
   hkg_button_note->setWordWrap(true);
   hkg_button_note->setStyleSheet("font-size: 36px; color: #E0E0E0; background-color: #333333; border-radius: 10px; "
                                  "padding: 20px; margin: 10px 0px;");
@@ -716,7 +722,7 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   QLabel *cam_note = optech_note(
     "● 과속카메라 앞 '감속 시작'에 정한 시간(처음 값 22초) 전부터 설정 속도를 조금씩 내려서, '감속 끝'(6초 전)까지 '목표 속도'(제한 속도의 %)에 맞춥니다. "
     "구간단속은 구간이 끝날 때까지 제한 속도를 지킵니다.\n"
-    "● 내비 연동(TmapNda·당근내비): 폰 내비 앱(TmapNda·당근내비)이 보내는 카메라 정보를 먼저 쓰고, 앱 정보가 없을 때는 내장 카메라 DB로 채웁니다.\n"
+    "● 내비 연동(RusiWay·당근내비): 폰 내비 앱(RusiWay·당근내비)이 보내는 카메라 정보를 먼저 쓰고, 앱 정보가 없을 때는 내장 카메라 DB로 채웁니다.\n"
     "● 내장 카메라 DB: 내비 앱 없이 기기 GPS와 전국 카메라 위치(약 3만 1천 대)로 찾습니다. "
     "이동식·새 카메라는 모르고, 반대 차로의 카메라에도 줄일 수 있습니다.\n"
     "● 오픈파일럿이 가감속을 맡는 차량은 속도를 줄입니다. 차의 순정 크루즈를 쓰는 차량은 화면에 CAM 표시만 됩니다 "
@@ -755,16 +761,16 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
           return (b.isEmpty() || HKG_BRANDS.contains(b)) ? CAM_HAPTIC_NAMES : CAM_HAPTIC_NAMES_OTHER;
         });
   cam_group.append(cam_haptic_btn);
-  // 내비 연동 방식 (OptechNaviLinkMode, same as optech-hkg since 2026-11-25) names the phone app: 0 사용 안 함, 1 TmapNda
+  // 내비 연동 방식 (OptechNaviLinkMode, same as optech-hkg since 2026-11-25) names the phone app: 0 사용 안 함, 1 RusiWay
   // (NDA 843 + carrot 7706), 2 당근내비 (carrot 7706). manager.py moves the old values (0 / 1 APM / 2 APM + 순정 / 3 NDA) once.
   cam_group.append(choice(drive, "OptechNaviLinkMode", "내비 연동 방식",
         "폰 내비 앱에서 카메라·과속방지턱·길안내 정보를 받습니다. 쓰는 앱에 맞춰 고르세요.\n"
         "사용 안 함: 내비 앱 정보를 받지 않고 내장 카메라 DB만 씁니다.\n"
-        "TmapNda: 앱의 오픈파일럿 연결이 당근 방식이든 NDA 방식이든 모두 받습니다. 앱에서 NDA 방식으로 두면 주행 화면에 TMAP으로 떠서 당근내비(CARROT)와 구별됩니다.\n"
+        "RusiWay(예전 이름 TmapNda): 앱의 오픈파일럿 연결이 당근 방식이든 NDA 방식이든 모두 받습니다. 주행 화면에는 어느 방식이든 TMAP으로 떠서 당근내비(CARROT)와 구별됩니다.\n"
         "당근내비: 당근 방식으로 받습니다.\n"
-        "TmapNda·당근내비 공통: 폰과 이 기기가 같은 와이파이(핫스팟)에 붙어 있어야 합니다. 앱 정보가 없을 때는 내장 카메라 DB로 채웁니다.\n"
+        "RusiWay·당근내비 공통: 폰과 이 기기가 같은 와이파이(핫스팟)에 붙어 있어야 합니다. 앱 정보가 없을 때는 내장 카메라 DB로 채웁니다.\n"
         "바꾼 뒤 재부팅해야 적용됩니다.",
-        {"사용 안 함", "TmapNda", "당근내비"}));
+        {"사용 안 함", "RusiWay", "당근내비"}));
   cam_group.append(toggle(drive, "OptechSpeedCam", "내장 카메라 DB",
          "내비 앱 없이 기기 GPS로 앞쪽 고정식 단속카메라(과속·신호과속·구간단속)를 찾습니다.\n"
          "전국 약 3만 1천 대(공공데이터, 2026년 10월)의 위치가 기기에 들어 있습니다. 구간단속은 구간이 끝날 때까지 제한속도를 지킵니다.\n\n"
@@ -929,9 +935,22 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
          "NNFF 모델이 없는 차(K7, 그랜저 등)용입니다. 주행 모델이 예상한 앞쪽 커브 변화를 미리 보고, 커브에 들어가거나 나올 때 핸들 마찰 보정을 "
          "미리 넣어 늦게 꺾이거나 늦게 풀리는 느낌을 줄입니다. 보정 크기는 기존 마찰 값 안으로 제한됩니다. "
          "모델이 있는 차에서 NNFF를 켜면 NNFF가 우선합니다. 조향 방식이 토크인 차량에서만 동작합니다. 재부팅해야 적용됩니다.");
-  value(steer, "dp_lat_lane_change_assist_speed", "차선변경 최소 속도",
-        "방향지시등을 켰을 때 이 속도 이상이면 차선 변경을 도와줍니다. 끄기: 차선 변경 보조를 쓰지 않습니다.",
+  // optech 2026-12-11: 끄기가 아니면 20 mph(32 km/h)부터 (desire_helper.lane_change_speed_mph; optech-hkg 는 30 km/h 부터)
+  OptechValueControl *lc_speed = value(steer, "dp_lat_lane_change_assist_speed", "차선변경 최소 속도",
+        "방향지시등을 켜고 핸들을 살짝 밀면, 이 속도 이상에서 차선 변경을 도와줍니다. "
+        "이 속도보다 느리면 방향지시등을 켜도 차선 변경을 하지 않습니다. 교차로에서 도는 것을 차선 변경으로 잘못 알고 "
+        "핸들을 같이 돌리지 않게 합니다. 가장 낮은 값은 32 km/h입니다. 끄기: 차선 변경 보조를 쓰지 않습니다.",
         0, 80, 5, [](int v) { return v == 0 ? QString("끄기") : QString("%1 km/h").arg((int)std::round(v * 1.609)); });
+  lc_speed->skip_below = 20;                       // 끄기 다음은 바로 20 mph (32 km/h)
+  lc_speed->setProperty("optechSkipBelow", 20);    // optech web: the same jump
+  // optech 2026-12-11 (optech-hkg 12-10 cd472cf06): selfdrive/controls/lib/blinker_steer_pause.py, 기본 꺼짐
+  toggle(steer, "OptechBlinkerSteerPause", "깜빡이 켜면 조향 잠시 멈춤",
+         "켜 두면 '차선변경 최소 속도'보다 느릴 때 방향지시등을 켜는 동안 오픈파일럿 조향을 잠시 멈춥니다. "
+         "교차로에서 직접 돌 때 핸들을 같이 돌리거나 반대로 버티지 않습니다. 가속·감속은 그대로 합니다.\n"
+         "· 방향지시등이 꺼지거나, 켠 채로 그 속도보다 3 km/h 넘게 빨라지면 0.5초 뒤 다시 조향합니다\n"
+         "· 멈춘 동안 화면 오른쪽 위 핸들 그림이 회색이 됩니다\n"
+         "· '차선변경 최소 속도'가 끄기이면 32 km/h를 기준으로 씁니다\n"
+         "커브길에서 방향지시등을 켜고 들어갈 때도 조향이 멈추니 주의하세요.");
   ParamControl *lane_priority = toggle(steer, "dp_lat_lane_priority_mode", "차선 우선 모드",
          "차선이 잘 보이면 차선을 따라 조향하고, 차선이 흐리면 자동으로 차선 없는 모드로 바뀝니다.");
   QObject::connect(lane_priority, &ToggleControl::toggleFlipped, [=]() { updateToggles(); });
@@ -939,6 +958,19 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
         "모든 속도: 차선이 보이면 항상 차선을 따릅니다. 숫자: 그 속도보다 빠를 때만 차선을 따릅니다.",
         0, 120, 5, [](int v) { return v == 0 ? QString("모든 속도") : QString("%1 km/h").arg(v); });
   lane_priority_speed->setProperty("optechShowIf", "dp_lat_lane_priority_mode=1");  // optech web: as updateToggles
+  // optech 2026-12-05: StarPilot lane centering (selfdrive/controls/lib/lane_center, plannerd reads both every few s)
+  ParamControl *lane_center = toggle(steer, "OptechLaneCentering", "차선 가운데 맞추기",
+         "차선 없는 모드로 달릴 때 차가 차로 안에서 한쪽으로 치우치면, 차선을 보고 아주 조금씩 가운데로 옮깁니다(StarPilot 기능). "
+         "양쪽 차선이 또렷하면 두 차선의 가운데로, 한쪽 차선만 보이면 그 차선과 일정한 거리를 두고 달립니다. "
+         "시속 18km 이상에서만 움직이고, 방향지시등을 켜거나 차선을 바꾸거나 운전자가 핸들을 돌리는 동안에는 쉽니다. "
+         "'차선 우선 모드'가 차선을 따라가는 동안에도 쉽니다. '경로 좌우 보정'은 30cm까지 함께 지킵니다. "
+         "주행 중에도 몇 초 안에 적용됩니다.");
+  QObject::connect(lane_center, &ToggleControl::toggleFlipped, [=]() { updateToggles(); });
+  lane_center_strength = value(steer, "OptechLaneCenteringStrength", "차선 가운데 맞추기 세기",
+        "가운데로 옮기는 힘입니다. 1.5가 StarPilot 기본값입니다. 차가 좌우로 자주 움직이면 낮추고, 잘 안 옮겨지면 올리세요. "
+        "주행 중에도 몇 초 안에 적용됩니다.",
+        5, 30, 1, [](int v) { return QString::number(v / 10.0, 'f', 1) + (v == 15 ? " (기본)" : ""); });
+  lane_center_strength->setProperty("optechShowIf", "OptechLaneCentering=1");  // optech web: as updateToggles
   steer->addItem(optech_section("커브"));
   toggle(steer, "dp_mapd_vision_turn_control", "커브 자동 감속",
          "카메라로 앞 도로의 굽은 정도를 보고 커브에 맞는 속도로 미리 줄입니다. 오픈파일럿이 가감속을 맡는 차량만 해당됩니다 "
@@ -1087,8 +1119,8 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
          "  일반(남색): 어댑티브 크루즈가 없는 차, 오픈파일럿은 조향만\n"
          "  롱컨(빨강): 어댑티브 크루즈가 없는 차에서 오픈파일럿이 가감속\n"
          "  E2E(청록): 오픈파일럿이 가감속하는 차에서 지금 주행 모델이 판단하며 가감속 (실험 모드, E2E 모드)\n"
-         "TMAP: TmapNda가 NDA 방식으로 보내는 중\n"
-         "CARROT: 당근 방식으로 들어옴 (당근내비, 당근 방식으로 설정한 TmapNda)\n"
+         "TMAP: RusiWay가 보내는 중 (NDA 방식, 당근 방식 모두)\n"
+         "CARROT: 당근내비가 보내는 중\n"
          "초록은 정보가 들어오는 중, 회색은 연결됐지만 아직 정보가 없음\n"
          "RADAR(주황): 레이더가 여러 물체를 보내는 차");
   // '운전자 모니터링 아이콘' (ShowDmInfo 0 / 1); the mode itself is chosen on the 토글 page
@@ -1141,6 +1173,43 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     });
     optech_web_choice(off_btn, "OptechOffShutdown", off_names, optech_int_values(off_secs), false, "offShutdown");
     adv->addItem(off_btn);
+  }
+  // OptechGpsSource 'GPS 종류' (2026-12-06, read at start by selfdrive/optech/optech_gps.py, which writes the GPS in use
+  // to OptechGpsActive; process_config.py runs ubloxd or gpsd): 12-05 made spst use the phone GPS only (the user's C2
+  // got nothing from the uno uBlox), then the Bolt EUV tester's device saw 0-2 satellites with it but 11-17 with its
+  // panda uBlox. 자동 (user 12-06 "hkg 방식 + 메뉴 유지"): start with the one that last had a fix (first time: the
+  // panda's when it has one), switch after 2 minutes on the road without a fix, remember the one that gets a fix.
+  {
+    const QStringList gps_names = {"자동", "판다 GPS", "폰 내장 GPS"};
+    const QString gps_desc =
+      "기기에는 GPS가 두 개 있습니다. 판다(차와 연결하는 장치)의 GPS와 폰(기기) 안의 GPS입니다. 기기마다 잘 잡히는 쪽이 다릅니다.\n"
+      "[자동] 지난번에 위치를 잡은 GPS부터 씁니다. 처음에는 판다에 GPS가 있으면 판다 GPS, 없으면 폰 내장 GPS로 시작합니다. "
+      "주행 중 2분 동안 위치를 한 번도 못 잡으면 다른 쪽으로 바꿔 보고, 위치를 잡은 쪽을 기억해 다음에도 그것부터 씁니다. "
+      "한 번 위치를 잡은 GPS는 터널·주차장에서 잠깐 놓쳐도 바꾸지 않습니다. 판다 GPS가 응답하지 않으면 폰 내장 GPS를 씁니다. "
+      "잘 모르면 그대로 두세요.\n"
+      "[판다 GPS] 판다 GPS만 씁니다.\n"
+      "[폰 내장 GPS] 폰 안의 GPS만 씁니다.\n"
+      "GPS가 안 잡히거나 GPS 프로그램이 멈춰도 오픈파일럿은 그대로 쓸 수 있습니다 (내장 카메라 DB 감속처럼 위치가 필요한 기능만 쉽니다). 자동인데도 탁 트인 곳을 달릴 때 주행 화면 왼쪽 위 'GPS'가 계속 빨간색(안 잡힘)이면 다른 쪽을 직접 골라 보세요. "
+      "제목 옆 '지금'은 지금 쓰고 있는 GPS입니다. 바꾼 뒤 기기를 다시 켜야 적용됩니다. 처음 값: 자동";
+    ButtonControl *gps_btn = new ButtonControl("", "선택", gps_desc);
+    auto gps_mode = [=]() { return std::clamp(QString::fromStdString(params.get("OptechGpsSource")).toInt(), 0, 2); };
+    auto gps_refresh = [=]() {
+      const std::string act = params.get("OptechGpsActive");
+      const QString now = act == "panda" ? " (지금 판다 GPS)" : act == "phone" ? " (지금 폰 내장 GPS)" : "";
+      gps_btn->setTitle("GPS 종류: " + gps_names[gps_mode()] + now);
+    };
+    QObject::connect(gps_btn, &ButtonControl::clicked, [=]() {
+      const QString cur = gps_names[gps_mode()];
+      const QString sel = MultiOptionDialog::getSelection("GPS 종류", gps_names, cur, this);
+      if (sel.isEmpty() || sel == cur) return;
+      params.put("OptechGpsSource", std::to_string(gps_names.indexOf(sel)));
+      gps_refresh();
+      ConfirmationDialog::alert("기기를 다시 켜야 적용됩니다.", this);
+    });
+    gps_refresh();
+    choice_refresh.append(gps_refresh);
+    optech_web_choice(gps_btn, "OptechGpsSource", gps_names, optech_index_values(gps_names.size()), true);
+    adv->addItem(gps_btn);
   }
   toggle(adv, "OpkrHotspotOnBoot", "부팅 시 핫스팟 켜기",
          "켜 두면 기기가 켜질 때 핫스팟(테더링)이 자동으로 켜집니다. 재부팅해야 적용됩니다.");
@@ -1397,6 +1466,7 @@ void OptechPanel::updateTabStyles() {
 
 void OptechPanel::updateToggles() {
   if (lane_priority_speed) lane_priority_speed->setVisible(params.getBool("dp_lat_lane_priority_mode"));
+  if (lane_center_strength) lane_center_strength->setVisible(params.getBool("OptechLaneCentering"));
   const bool torque_custom = QString::fromStdString(params.get("LateralTorqueCustom")).toInt() > 0;
   for (auto w : torque_values) w->setVisible(torque_custom);
 

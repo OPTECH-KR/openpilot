@@ -87,6 +87,9 @@ class CarController:
     self.ray_pedal = hkg_pedal.is_ray_pedal(CP)
     # optech '롱컨' (SCC 롱컨 개조): the radar's own SCC messages go on with openpilot's accel (hyundaican)
     self.scc2_long = bool(CP.flags & HyundaiFlags.SCC2_LONG)
+    # optech MDPS 저속개조 (2026-12-06, from optech-hkg): LKAS11 and CLU11 also to the MDPS on bus 1, MDPS12 to the camera
+    self.mdps_bus1 = bool(CP.flags & HyundaiFlags.MDPS_BUS1)
+    self.clu11_mdps_cnt = 0
     self.cruise_on_prev = False
     self.sync_target = 0  # set speed to reach, in the cluster unit; 0 = nothing to do
     self.sync_start_frame = 0
@@ -134,6 +137,17 @@ class CarController:
     self.optech_hda = 0
     self.hud_blink = 3
     self.cluster_kph = 1.
+
+  def clu11_to_mdps(self, CS, lat_active):
+    """optech MDPS 저속개조 (from optech-hkg, OPKR enabled_speed): while openpilot steers below 60 km/h (38 mph) the MDPS
+    is told 60, so it takes the torque at low speed; otherwise the car's own speed. The panda holds the car's CLU11 back
+    from the MDPS meanwhile (0.4 s after openpilot's last one)."""
+    speed = float(CS.clu11["CF_Clu_Vanz"])
+    low = 60. if CS.is_metric else 38.
+    if lat_active and speed < low:
+      speed = low
+    self.clu11_mdps_cnt = (self.clu11_mdps_cnt + 1) % 0x10
+    return hyundaican.create_clu11_to_mdps(self.packer, CS.clu11, self.clu11_mdps_cnt, speed)
 
   def update(self, CC, CS, now_nanos):
     actuators = CC.actuators
@@ -245,12 +259,20 @@ class CarController:
       # optech-hkg 2026-11-26: openpilot off and nothing to warn about -> the cluster / HUD shows what the stock camera
       # shows (no faint white car + lanes before SCC is set, K7 HEV tester)
       stock_display = not CC.enabled and not sys_warning and not left_lane_warning and not right_lane_warning
-      can_sends.append(hyundaican.create_lkas11(self.packer, self.frame, self.car_fingerprint, apply_steer, apply_steer_req,
-                                                torque_fault, CS.lkas11, sys_warning, sys_state, CC.enabled,
-                                                hud_control.leftLaneVisible, hud_control.rightLaneVisible,
-                                                left_lane_warning, right_lane_warning, ldws_car=self.ldws_car,
-                                                stock_display=stock_display,
-                                                lka_icon=(2 if CC.enabled else 1) if self.lfa_8byte else None))
+      lkas11 = hyundaican.create_lkas11(self.packer, self.frame, self.car_fingerprint, apply_steer, apply_steer_req,
+                                        torque_fault, CS.lkas11, sys_warning, sys_state, CC.enabled,
+                                        hud_control.leftLaneVisible, hud_control.rightLaneVisible,
+                                        left_lane_warning, right_lane_warning, ldws_car=self.ldws_car,
+                                        stock_display=stock_display,
+                                        lka_icon=(2 if CC.enabled else 1) if self.lfa_8byte else None)
+      can_sends.append(lkas11)
+      if self.mdps_bus1:
+        # optech MDPS 저속개조: the same LKAS11 to the MDPS on bus 1 (the panda lets it through only right after the
+        # checked bus 0 one), the car's CLU11 (50 Hz) with the speed the MDPS needs, and MDPS12 for the camera (100 Hz)
+        can_sends.append([lkas11[0], lkas11[1], lkas11[2], 1])
+        if self.frame % 2 == 0:
+          can_sends.append(self.clu11_to_mdps(CS, CC.latActive))
+        can_sends.append(hyundaican.create_mdps12(self.packer, self.frame, CS.mdps12))
 
       if not self.CP.openpilotLongitudinalControl:
         buttons = self.create_button_messages(CC, CS, use_clu11=True)

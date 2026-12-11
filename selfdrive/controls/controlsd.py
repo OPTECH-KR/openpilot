@@ -16,7 +16,7 @@ from openpilot.system.swaglog import cloudlog
 from openpilot.system.version import is_release_branch, get_short_branch
 from openpilot.selfdrive.boardd.boardd import can_list_to_can_capnp
 from openpilot.selfdrive.car.car_helpers import get_car, get_startup_event, get_one_can
-from openpilot.selfdrive.car.hyundai.values import optech_cruise_rule
+from openpilot.selfdrive.car.hyundai.values import optech_cruise_rule, HyundaiFlags
 from openpilot.selfdrive.car.hyundai import pedal as hkg_pedal
 from openpilot.selfdrive.controls.lib.lateral_planner import CAMERA_OFFSET
 from openpilot.selfdrive.controls.lib.drive_helpers import VCruiseHelper, get_lag_adjusted_curvature, V_CRUISE_MAX, \
@@ -34,6 +34,8 @@ from openpilot.selfdrive.controls.lib.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.optech_signal import OptechSignal, GREEN, RED
 from openpilot.selfdrive.controls.lib.optech_speed_up import OptechSpeedUp, NAVI_TIMEOUT
 from openpilot.selfdrive.controls.lib.optech_brake_resume import OptechBrakeResume, resume_car
+from openpilot.selfdrive.controls.lib.blinker_steer_pause import BlinkerSteerPause
+from openpilot.selfdrive.controls.lib.optech_resume import StandstillResumeGate
 from openpilot.system.hardware import HARDWARE, TICI
 
 SOFT_DISABLE_TIME = 3  # seconds
@@ -48,6 +50,10 @@ IGNORE_PROCESSES = {"loggerd", "encoderd", "statsd", "mapd", "gpxd"}
 # optech: the drive record (주행 기록) and its download page only write / serve files: openpilot can be used without
 # them (like optech-hkg)
 IGNORE_PROCESSES |= {"drivelog", "logserver"}
+# optech 2026-12-06 (user: hkg 방식, optech-hkg 6bad99cdb): GPS programs never stop openpilot. Only one of ubloxd / gpsd
+# runs on EON / C2 (selfdrive/optech/optech_gps.py picks it); a GPS program that died (gpsd runs offroad too, so the
+# manager would not start it again before a reboot) only means no GPS
+IGNORE_PROCESSES |= {"ubloxd", "gpsd", "optech_gps"}
 
 NO_IR_CTRL = Params().get_bool("dp_device_no_ir_ctrl")
 # optech 토글 > 운전자 모니터링 '경도 사용' (OptechDmMode 1): no driver camera, but dpmonitoringd (steering / pedal /
@@ -123,6 +129,8 @@ class Controls:
     self._dp_vag_timebomb_bypass = self.params.get_bool("dp_vag_timebomb_bypass")
     self._dp_lat_lane_change_assist_disabled = int(self.params.get("dp_lat_lane_change_assist_speed", encoding="utf-8")) == 0
     self._dp_lat_lane_change_assist_disabled_active = False
+    # optech 2026-12-11 조향 > '깜빡이 켜면 조향 잠시 멈춤' (optech-hkg 12-10), 1초마다 다시 읽음
+    self.blinker_pause = BlinkerSteerPause(self.params)
     self.sm = sm
     if self.sm is None:
       ignore = ['testJoystick']
@@ -180,6 +188,29 @@ class Controls:
     self.ray_auto_engage = self.ray_pedal and self.params.get_bool(hkg_pedal.AUTO_ENGAGE_PARAM)
     self.ray_auto_engage_frames = 0
     self.ray_auto_engaged = False  # the last engage came from 오토인게이지 (steering only)
+    # optech MDPS 저속개조 (2026-12-06, from optech-hkg 11c058c65, OPKR's way: the Niro tester steered 3.5-40 km/h with
+    # the cruise main only, SET never pressed). The cruise button rule already turns steering on when the driver turns
+    # the cruise standby on (interface pcmEnable) - but only at that instant: main pressed in P or during calibration,
+    # or any disengage later (R gear, a fault) left steering off until the main was pressed again. Here, while the main
+    # is on, steering comes back by itself 0.5 s after nothing blocks it. The driver's CANCEL (held) or main off stops
+    # that until the next main off -> on. MDPS 저속개조 cars only (HyundaiFlags.MDPS_BUS1), every other car as before.
+    # Only where the car itself shows the cruise main (the car's SCC / regular cruise control): with openpilot long the
+    # main is not the car's (cruiseState.available is on all the time) and SET / RES turn openpilot on, as before
+    self.mdps_main_engage = self.CP.carName == "hyundai" and bool(self.CP.flags & HyundaiFlags.MDPS_BUS1) and \
+                            self.cruise_rule and not self.CP.openpilotLongitudinalControl
+    self.mdps_main_armed = False
+    self.mdps_main_prev = False
+    self.mdps_main_wait = 0
+    self.mdps_main_engaged = False  # the last engage came from it (steering only)
+    # optech 2026-12-07 (Ray EV tester: '즉시 핸들 잡으세요 / 후진 기어' every time he backed up; comma turns openpilot off
+    # in R with its loudest alert). sunnypilot MADS' way on the cruise button rule cars: with only steering on (speed
+    # control off), R - or P / N slower than 9 km/h - turns openpilot off quietly (no alert, no sound; the screen still
+    # says 후진 기어), and back in D steering comes back by itself 0.5 s after nothing blocks it (speed control stays off,
+    # the set speed is kept for RES). The driver's CANCEL or cruise main off ends that wait. Speed control on: as before.
+    self.gear_pause_car = self.cruise_rule
+    self.gear_paused = False
+    self.gear_resume_wait = 0
+    self.gear_resumed = False  # the last engage came from it (steering only)
     self.ray_gas_prev = False
     # HKG > 오토홀드 때 오픈파일럿 유지 (hyundai interface auto_hold_keep, as optech-hkg): while the car's auto hold holds,
     # speed control waits (no accel and no override, so the SCC messages say off and the car keeps holding) and steering
@@ -195,6 +226,9 @@ class Controls:
     # HKG > 가속페달 속도 맞춤 상한 / 제한속도까지 자동 올림 (optech_speed_up.py, as optech-hkg): openpilot long sets the set
     # speed here; for the car's own SCC (CAN, with SCC) the Hyundai car controller presses RES+ (stock_scc_raise)
     self.speed_up_car = self.CP.carName == "hyundai"
+    # optech 정지 중 재출발 신호 (optech_resume.py, as optech-hkg): the car's own SCC on Hyundai / Kia / Genesis gets no RES
+    # while a stopped lead is in front (the car's radar picks the gap); other brands and openpilot long as before
+    self.resume_gate = StandstillResumeGate() if self.speed_up_car and not self.CP.openpilotLongitudinalControl else None
     self.stock_scc_raise = bool(getattr(self.CI.CC, "speed_up", False)) if self.CI.CC is not None else False
     # HKG > 브레이크 후 다시 켜기 / 악셀로 다시 켜기 (optech_brake_resume.py, as optech-hkg): only when the panda got
     # HYUNDAI_PARAM_OPTECH_RESUME at this start (a menu on, CAN with SCC under the cruise button rule). openpilot long
@@ -574,7 +608,9 @@ class Controls:
 
     # TODO: fix simulator
     if not SIMULATION or REPLAY:
-      if not NOSENSOR and not self.dp_no_gps_ctrl:
+      # optech 2026-12-05: EON / C2 now get the phone GPS (system/sensord/gpsd.cc, dp_no_gps_ctrl 0). Like optech-hkg,
+      # no 'Poor GPS reception' alert there (long tunnels); before, the GPS was never ok so it never showed either.
+      if not NOSENSOR and not self.dp_no_gps_ctrl and TICI:
         # rick - assuming gps never ok before and it's ok once, meaning the gps is functioning
         if not self.dp_gps_ok_once and self.sm['liveLocationKalman'].gpsOK:
           self.dp_gps_ok_once = True
@@ -655,6 +691,8 @@ class Controls:
     self.soft_disable_timer = max(0, self.soft_disable_timer - 1)
 
     self.current_alert_types = [ET.PERMANENT]
+    self.mdps_main_arm_step(CS)  # optech MDPS 저속개조: cruise main on = steering comes back by itself
+    self.gear_pause_step(CS)  # optech: R / P / N with only steering on = quiet off, steering back in D
 
     # ENABLED, SOFT DISABLING, PRE ENABLING, OVERRIDING
     if self.state != State.disabled:
@@ -712,11 +750,23 @@ class Controls:
     # DISABLED
     elif self.state == State.disabled:
       auto_engage = self.ray_auto_engage_step(CS)
-      if self.events.contains(ET.ENABLE) or auto_engage:
+      mdps_main = self.mdps_main_step()
+      gear_resume = self.gear_resume_step()
+      if self.events.contains(ET.ENABLE) or auto_engage or mdps_main or gear_resume:
         if self.events.contains(ET.NO_ENTRY):
           self.current_alert_types.append(ET.NO_ENTRY)
 
         else:
+          self.mdps_main_engaged = mdps_main and not auto_engage and not self.events.contains(ET.ENABLE)
+          self.mdps_main_wait = 0
+          if self.mdps_main_engaged:
+            self.mdps_diag(f"크루즈 메인 켜짐 -> 조향 저절로 다시 켜짐 ({CS.vEgo * 3.6:.0f} km/h)")
+          self.gear_resumed = gear_resume and not auto_engage and not self.mdps_main_engaged and \
+                              not self.events.contains(ET.ENABLE)
+          self.gear_paused = False
+          self.gear_resume_wait = 0
+          if self.gear_resumed:
+            self.gear_diag(f"D -> 조향 저절로 다시 켜짐 ({CS.vEgo * 3.6:.0f} km/h)")
           self.ray_auto_engaged = auto_engage and not self.events.contains(ET.ENABLE)
           self.ray_auto_engage = False  # once per drive, and not after the driver's own SET / RES (carrot)
           if self.events.contains(ET.PRE_ENABLE):
@@ -726,7 +776,9 @@ class Controls:
           else:
             self.state = State.enabled
           self.current_alert_types.append(ET.ENABLE)
-          self.v_cruise_helper.initialize_v_cruise(CS, self.experimental_mode)
+          # back from R: the set speed stays what it was before (RES brings it back)
+          if not (self.gear_resumed and self.v_cruise_helper.v_cruise_initialized):
+            self.v_cruise_helper.initialize_v_cruise(CS, self.experimental_mode)
 
     # Check if openpilot is engaged and actuators are enabled
     self.enabled = self.state in ENABLED_STATES
@@ -749,6 +801,11 @@ class Controls:
     self.ray_gas_prev = CS.gasPressed
     if not (self.cruise_rule and self.CP.openpilotLongitudinalControl) or not self.enabled or not was_enabled:
       self.long_paused = False
+      if self.cruise_rule and self.CP.openpilotLongitudinalControl and self.enabled and not was_enabled and \
+         self.gear_resumed:
+        self.long_paused = True  # steering back after R / P / N: speed control stays off (SET / RES)
+        cloudlog.info("optech cruise: steering back after R / P / N, speed control stays off")
+        return
       if self.ray_pedal and self.enabled and not was_enabled:
         why = "auto engage" if self.ray_auto_engaged else self.ray_long_block(CS)
         if why:
@@ -912,6 +969,73 @@ class Controls:
       return "not in i-pedal mode"
     return ""
 
+  def mdps_main_arm_step(self, CS):
+    """optech MDPS 저속개조: the cruise main turning on arms steering-only engage; main off or the driver's CANCEL
+    (held, buttonCancel) disarms it"""
+    if not self.mdps_main_engage:
+      return
+    main_on = CS.cruiseState.available
+    if main_on and not self.mdps_main_prev:
+      self.mdps_main_armed = True
+    elif not main_on:
+      self.mdps_main_armed = False
+    if self.mdps_main_armed and EventName.buttonCancel in self.events.names:
+      self.mdps_main_armed = False
+      self.mdps_diag("CANCEL -> 크루즈 메인을 껐다 켤 때까지 조향 저절로 켜기 멈춤")
+    self.mdps_main_prev = main_on
+
+  def mdps_main_step(self):
+    """optech MDPS 저속개조: True once the main is on (armed) and nothing has blocked an engage for 0.5 s (D, calibration
+    done, ...); waits silently while something does, so no '사용 불가' alert keeps popping up"""
+    if self.mdps_main_armed and not self.events.contains(ET.NO_ENTRY) and not self.events.contains(ET.ENABLE):
+      self.mdps_main_wait += 1
+      return self.mdps_main_wait >= int(0.5 / DT_CTRL)
+    self.mdps_main_wait = 0
+    return False
+
+  def gear_pause_step(self, CS):
+    """optech (cruise button rule cars): only steering on and R - or P / N slower than 9 km/h - turns openpilot off
+    quietly, before the state machine sees wrongGear / reverseGear (no '즉시 핸들 잡으세요', no sound); steering comes
+    back in D (gear_resume_step). The driver's CANCEL or cruise main off while it waits ends the wait."""
+    if not self.gear_pause_car:
+      return
+    if self.gear_paused:
+      if self.state != State.disabled:
+        self.gear_paused = False
+      elif any(be.type == ButtonType.cancel for be in CS.buttonEvents) or not CS.cruiseState.available:
+        self.gear_paused = False
+        self.gear_diag("CANCEL / 크루즈 메인 끔 -> D 에서 조향 다시 켜기 취소")
+      return
+    if self.state == State.disabled:
+      return
+    steer_only = self.long_paused if self.CP.openpilotLongitudinalControl else not CS.cruiseState.enabled
+    reverse = EventName.reverseGear in self.events.names
+    if not steer_only or not (reverse or (EventName.wrongGear in self.events.names and CS.vEgo < 2.5)):
+      return
+    self.state = State.disabled
+    self.gear_paused = True
+    self.gear_resume_wait = 0
+    self.gear_diag(f"{'R' if reverse else 'P / N'} -> 조향 조용히 멈춤 ({CS.vEgo * 3.6:.0f} km/h), D 에서 다시 켜짐")
+
+  def gear_resume_step(self):
+    """optech: True once steering was paused by R / P / N and nothing has blocked an engage for 0.5 s (D again, ...);
+    waits silently while something does"""
+    if self.gear_paused and not self.events.contains(ET.NO_ENTRY) and not self.events.contains(ET.ENABLE):
+      self.gear_resume_wait += 1
+      return self.gear_resume_wait >= int(0.5 / DT_CTRL)
+    self.gear_resume_wait = 0
+    return False
+
+  @staticmethod
+  def gear_diag(text):
+    from openpilot.selfdrive.optech.drivelog import diag_write
+    diag_write("기어: " + text)
+
+  @staticmethod
+  def mdps_diag(text):
+    from openpilot.selfdrive.optech.drivelog import diag_write
+    diag_write("MDPS 저속개조: " + text)
+
   def ray_auto_engage_step(self, CS):
     """Kia Ray EV comma pedal 오토인게이지 (RayAutoEngage, carrot AutoEngage 2): True once the car has been in D with
     nothing blocking an engage for 2 s at the start (steering only, update_long_pause). Off after the first engage."""
@@ -1006,6 +1130,13 @@ class Controls:
       if self._dp_lat_lane_change_assist_disabled_active:
         self.events.add(EventName.laneChange)
         CC.latActive = False
+
+    # optech 2026-12-11 '깜빡이 켜면 조향 잠시 멈춤': '차선변경 최소 속도'보다 느릴 때 방향지시등을 켜는 동안
+    # 조향만 멈춤 (가속·감속 그대로). ALKA 가 켠 조향도 멈춤
+    if self.sm.frame % 100 == 0:
+      self.blinker_pause.read_params()
+    if self.blinker_pause.update(CS, DT_CTRL):
+      CC.latActive = False
 
     # rick - vag timebomb bypass
     if self._dp_vag_timebomb_bypass:
@@ -1148,7 +1279,18 @@ class Controls:
 
     speeds = self.sm['longitudinalPlan'].speeds
     if len(speeds):
-      CC.cruiseControl.resume = self.enabled and CS.cruiseState.standstill and speeds[-1] > 0.1
+      resume = self.enabled and CS.cruiseState.standstill and speeds[-1] > 0.1
+      if self.resume_gate is not None:
+        # optech (as optech-hkg d7e4e4b6a): no RES while a stopped lead is in front (optech_resume.py)
+        lead = self.sm['radarState'].leadOne
+        resume_ok = self.resume_gate.update(CS.cruiseState.standstill, lead.status, lead.dRel, lead.vLead)
+        if resume and not resume_ok and not self.resume_gate.logged:
+          from openpilot.selfdrive.optech.drivelog import diag_write
+          diag_write(f"정지 중 RES 보류: 앞차={lead.status} 거리={lead.dRel:.1f} m 속도={lead.vLead:.1f} m/s "
+                     f"가장 가까울 때={self.resume_gate.closest}")
+          self.resume_gate.logged = True
+        resume = resume and resume_ok
+      CC.cruiseControl.resume = resume
 
     hudControl = CC.hudControl
     hudControl.setSpeed = float(self.v_cruise_helper.v_cruise_cluster_kph * CV.KPH_TO_MS)

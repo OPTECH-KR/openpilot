@@ -23,6 +23,16 @@ GearShifter = car.CarState.GearShifter
 NEXO_GEARS = {1546: GearShifter.drive, 2314: GearShifter.neutral, 2566: GearShifter.reverse, 2569: GearShifter.park}
 
 
+def mdps_bus1_msgs(CP):
+  """optech MDPS 저속개조 (from optech-hkg): the messages that come in on bus 1 instead of bus 0"""
+  out = set()
+  if CP.flags & HyundaiFlags.MDPS_BUS1:
+    out.add("MDPS12")
+    if CP.flags & HyundaiFlags.SAS_BUS1:
+      out.add("SAS11")
+  return out
+
+
 def non_scc_cruise_signals(CP):
   """optech: cars without SCC (StarPilot get_non_scc_cruise_signals): the regular cruise control's
   (available msg, sig, engaged msg, sig, set speed msg, sig)"""
@@ -121,6 +131,10 @@ class CarState(CarStateBase):
     ret = car.CarState.new_message()
     cp_cruise = cp_cam if self.camera_scc else cp
     self.check_scc_bus(cp, cp_cam)
+    # optech MDPS 저속개조: MDPS12 (and SAS11) from the bus 1 parser (get_adas_can_parser)
+    cp_bus1 = getattr(self, "cp_mdps", None)
+    cp_mdps = cp_bus1 if cp_bus1 is not None and self.CP.flags & HyundaiFlags.MDPS_BUS1 else cp
+    cp_sas = cp_bus1 if cp_bus1 is not None and self.CP.flags & HyundaiFlags.SAS_BUS1 else cp
     self.is_metric = cp.vl["CLU11"]["CF_Clu_SPEED_UNIT"] == 0
     speed_conv = CV.KPH_TO_MS if self.is_metric else CV.MPH_TO_MS
 
@@ -152,15 +166,15 @@ class CarState(CarStateBase):
 
     ret.vEgoCluster = self.cluster_speed * speed_conv
 
-    ret.steeringAngleDeg = cp.vl["SAS11"]["SAS_Angle"]
-    ret.steeringRateDeg = cp.vl["SAS11"]["SAS_Speed"]
+    ret.steeringAngleDeg = cp_sas.vl["SAS11"]["SAS_Angle"]
+    ret.steeringRateDeg = cp_sas.vl["SAS11"]["SAS_Speed"]
     ret.yawRate = cp.vl["ESP12"]["YAW_RATE"]
     ret.leftBlinker, ret.rightBlinker = self.update_blinker_from_lamp(
       50, cp.vl["CGW1"]["CF_Gway_TurnSigLh"], cp.vl["CGW1"]["CF_Gway_TurnSigRh"])
-    ret.steeringTorque = cp.vl["MDPS12"]["CR_Mdps_StrColTq"]
-    ret.steeringTorqueEps = cp.vl["MDPS12"]["CR_Mdps_OutTq"]
+    ret.steeringTorque = cp_mdps.vl["MDPS12"]["CR_Mdps_StrColTq"]
+    ret.steeringTorqueEps = cp_mdps.vl["MDPS12"]["CR_Mdps_OutTq"]
     ret.steeringPressed = self.update_steering_pressed(abs(ret.steeringTorque) > self.params.STEER_THRESHOLD, 5)
-    ret.steerFaultTemporary = cp.vl["MDPS12"]["CF_Mdps_ToiUnavail"] != 0 or cp.vl["MDPS12"]["CF_Mdps_ToiFlt"] != 0
+    ret.steerFaultTemporary = cp_mdps.vl["MDPS12"]["CF_Mdps_ToiUnavail"] != 0 or cp_mdps.vl["MDPS12"]["CF_Mdps_ToiFlt"] != 0
 
     # cruise state
     if self.CP.flags & HyundaiFlags.NON_SCC:
@@ -280,7 +294,8 @@ class CarState(CarStateBase):
     # save the entire LKAS11 and CLU11
     self.lkas11 = copy.copy(cp_cam.vl["LKAS11"])
     self.clu11 = copy.copy(cp.vl["CLU11"])
-    self.steer_state = cp.vl["MDPS12"]["CF_Mdps_ToiActive"]  # 0 NOT ACTIVE, 1 ACTIVE
+    self.steer_state = cp_mdps.vl["MDPS12"]["CF_Mdps_ToiActive"]  # 0 NOT ACTIVE, 1 ACTIVE
+    self.mdps12 = copy.copy(cp_mdps.vl["MDPS12"])  # optech MDPS 저속개조: openpilot's copy for the camera (hyundaican)
     self.prev_cruise_buttons = self.cruise_buttons[-1]
     self.cruise_buttons.extend(cp.vl_all["CLU11"]["CF_Clu_CruiseSwState"])
     self.main_buttons.extend(cp.vl_all["CLU11"]["CF_Clu_CruiseSwMain"])
@@ -431,7 +446,23 @@ class CarState(CarStateBase):
         if m not in [x[0] for x in messages]:
           messages.append((m, 10))
 
+    # optech MDPS 저속개조: these come in on bus 1 (get_adas_can_parser), not on bus 0
+    on_bus1 = mdps_bus1_msgs(CP)
+    messages = [m for m in messages if m[0] not in on_bus1]
+
     return CANParser(DBC[CP.carFingerprint]["pt"], messages, 0)
+
+  @staticmethod
+  def get_adas_can_parser(CP):
+    """optech MDPS 저속개조 (from optech-hkg): the MDPS wired to the panda bus 1 (MDPS12, and SAS11 when the angle
+    sensor is on that line)"""
+    if CP.carFingerprint in CANFD_CAR:
+      return None
+    on_bus1 = mdps_bus1_msgs(CP)
+    if not on_bus1:
+      return None
+    messages = [(m, f) for m, f in (("MDPS12", 50), ("SAS11", 100)) if m in on_bus1]
+    return CANParser(DBC[CP.carFingerprint]["pt"], messages, 1)
 
   @staticmethod
   def get_body_can_parser(CP):

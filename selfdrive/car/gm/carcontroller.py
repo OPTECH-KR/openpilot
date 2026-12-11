@@ -101,7 +101,10 @@ class CarController:
           self.pedal_steady = 0.
           self.pedal_active_last = False
         self.apply_gas = pedal_gas
-        can_sends.append(create_gas_interceptor_command(self.packer_pt, pedal_gas, (self.frame // 4) % 4))
+        # optech 2026-12-05: counter 0..15 like StarPilot. The pedal firmware takes a command only when its counter is the
+        # last one + 1 (mod 16), so the old 0..3 counter lost every 4th command (the 3 -> 0 step); a tester's StarPilot
+        # Bolt EV rlog: 0..15, 0 of 1272 commands lost.
+        can_sends.append(create_gas_interceptor_command(self.packer_pt, pedal_gas, (self.frame // 4) % 16))
 
     elif self.CP.openpilotLongitudinalControl:
       # Gas/regen, brakes, and UI commands - all at 25Hz

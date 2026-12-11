@@ -593,6 +593,7 @@ void AnnotatedCameraWidget::updateState(const UIState &s) {
     optech_hud = op_params.getBool("OptechHud");
     optech_show_dm = op_params.get("ShowDmInfo") == "1";
     optech_show_dev = op_params.getBool("OptechShowDeviceState");
+    optech_blinker_pause = op_params.getBool("OptechBlinkerSteerPause");
     optech_personality = std::atoi(op_params.get("LongitudinalPersonality").c_str());
     optech_accel_profile = std::atoi(op_params.get("dp_long_accel_profile").c_str());
     optech_show_tpms = op_params.getBool("ShowTpms");
@@ -638,7 +639,7 @@ void AnnotatedCameraWidget::updateState(const UIState &s) {
     optech_lead_radar = lead.getRadar();
   }
   optech_radar_tracks = sm.alive("liveTracks") && sm["liveTracks"].getLiveTracks().size() > 1;
-  // navigation app (TmapNda / 당근내비, selfdrive/optech/road_speed_limiter.py): sent about 5 times a second
+  // navigation app (RusiWay / 당근내비, selfdrive/optech/road_speed_limiter.py): sent about 5 times a second
   const bool navi = sm.rcv_frame("roadLimitSpeed") > 0 && (sm.frame - sm.rcv_frame("roadLimitSpeed")) < 2 * UI_FREQ;
   if (navi) {
     const auto road = sm["roadLimitSpeed"].getRoadLimitSpeed();
@@ -652,7 +653,7 @@ void AnnotatedCameraWidget::updateState(const UIState &s) {
     optech_bump = road.getXSpdLimit() > 0 && road.getXSpdDist() > 0 && (road.getXSignType() == 124 || road.getCamType() == 22);
     optech_bump_dist = optech_bump ? road.getXSpdDist() : 0;
     // road name at the bottom centre (optech-hkg 2026-11-27 f9fff8a52): when the map data (mapd) has none, the name
-    // the navigation app sends (road_speed_limiter xRoadName: 당근내비 / TmapNda in carrot mode, szPosRoadName). The
+    // the navigation app sends (road_speed_limiter xRoadName: 당근내비 / RusiWay in carrot mode, szPosRoadName). The
     // limiter adds its debug values after a ':' - only the part before it. Only while the app is linked.
     const QString navi_road = QString::fromStdString(road.getXRoadName()).section(':', 0, 0).trimmed();
     if (roadName.isEmpty() && optech_navi_active > 0 && !navi_road.isEmpty()) setProperty("roadName", navi_road);
@@ -1212,7 +1213,12 @@ void AnnotatedCameraWidget::drawOptechRight(QPainter &p) {
   const bool blink_on = optech_blink < 7;
   float top = 20;
   optech_box(p, rx, top, colw, boxh, box_fill, 14, 3, box_line);
-  const QColor wc = optech_enabled ? bg_colors[optech_status] : QColor(0x17, 0x33, 0x49, 0xc8);
+  // 조향 > '깜빡이 켜면 조향 잠시 멈춤' (optech-hkg 12-10): steering paused while engaged -> grey wheel. Only with one
+  // blinker on, so cars that do not steer below their own minimum speed keep the normal colour then
+  const bool steer_paused = optech_blinker_pause && optech_enabled && !uiState()->scene.lat_active && optech_v_ego > 1.f &&
+                            optech_left_blinker != optech_right_blinker;
+  const QColor wc = !optech_enabled ? QColor(0x17, 0x33, 0x49, 0xc8)
+                   : steer_paused ? bg_colors[STATUS_OVERRIDE] : bg_colors[optech_status];
   p.setPen(Qt::NoPen);
   p.setBrush(wc);
   p.drawEllipse(QPointF(rcx, top + boxh / 2), 66, 66);
@@ -1375,11 +1381,12 @@ void AnnotatedCameraWidget::drawOptechHud(QPainter &p) {
       }
       badge(lbl, lc);
     }
-    // navigation link by the port the data came in on (roadLimitSpeed.naviSource): CARROT (7706: 당근내비, TmapNda
-    // in carrot mode), TMAP (843: TmapNda in NDA mode); green while it delivers, grey while linked with nothing yet
+    // navigation link by the port the data came in on (roadLimitSpeed.naviSource): CARROT (1, 7706: 당근내비), TMAP
+    // (2, 843: RusiWay in NDA mode; 4, 7706: RusiWay in carrot mode, told apart by its "navitype" key since optech-hkg
+    // 2026-12-06); green while it delivers, grey while linked with nothing yet
     {
       const QColor app(0, 170, 0, 230), idle(110, 110, 110, 220);
-      const QString name = optech_navi_source == 1 ? "CARROT" : optech_navi_source == 2 ? "TMAP" : "NAVI";
+      const QString name = optech_navi_source == 1 ? "CARROT" : (optech_navi_source == 2 || optech_navi_source == 4) ? "TMAP" : "NAVI";
       if (optech_navi_active >= 200) badge(name, app);
       else if (optech_navi_active > 0 && optech_navi_active < 100) badge(optech_navi_source == 1 ? name : QString("TMAP"), app);
       else if (optech_navi_active >= 100 || optech_navi_source > 0) badge(name, idle);
@@ -1623,7 +1630,7 @@ void AnnotatedCameraWidget::drawOptechHud(QPainter &p) {
       if (optech_right_blinker) optech_chevron(p, rx0 + i * gap, y, w, h, true, col);
     }
   }
-  // navigation turn guidance right under the speed (TmapNda / 당근내비)
+  // navigation turn guidance right under the speed (RusiWay / 당근내비)
   if (optech_navi_active > 0 && optech_turn > 0) {
     int arrow = 0;
     QString label;

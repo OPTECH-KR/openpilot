@@ -211,6 +211,15 @@ def get_car(logcan, sendcan, experimental_long_allowed, num_pandas=1):
   CP.fingerprintSource = source
   CP.fuzzyFingerprint = not exact_match
 
+  # optech 2026-12-06 MDPS 저속개조: another brand here -> the panda stops looking for an MDPS line on the OBD-II lines
+  # (boardd sends it with NOOUTPUT; panda safety_mdps_probe.h). Hyundai / Kia / Genesis and an unknown car keep it on.
+  try:
+    probe_off = CP.carName not in ("hyundai", "mock")
+    if Params().get_bool("OptechMdpsProbeOff") != probe_off:
+      Params().put_bool("OptechMdpsProbeOff", probe_off)
+  except Exception:  # noqa: BLE001
+    cloudlog.exception("optech: OptechMdpsProbeOff")
+
   return CarInterface(CP, CarController, CarState), CP
 
 def write_car_param(fingerprint="mock"):

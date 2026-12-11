@@ -133,6 +133,7 @@ class DriveLog:
     self.prev_vset = None      # set speed as the screen shows it, while on (set_speed_events)
     # panda: safety mode (the moment openpilot takes the car's messages over), faults, CAN errors
     self.prev_panda = None
+    self.prev_mdps_join = None
     self.prev_panda_errs = None
     self.next_panda_err_event = 0.
 
@@ -231,7 +232,7 @@ class DriveLog:
     if msg is None:
       return
     r = msg.roadLimitSpeed
-    src = {1: "CARROT", 2: "NDA"}.get(r.naviSource, "-")
+    src = {1: "CARROT", 2: "NDA", 4: "TMAP(7706)"}.get(r.naviSource, "-")  # 4: RusiWay in carrot mode
     link = ("guidance" if r.active >= 200 else "linked" if r.active > 0 or r.naviSource > 0 else "none") + " via " + src
     turn = r.xTurnInfo if r.xDistToTurn > 0 else -1
     cam = (r.xSpdLimit, r.camType) if r.xSpdLimit > 0 and r.xSpdDist > 0 else None
@@ -389,6 +390,18 @@ class DriveLog:
       self.event("panda safety {} ({}) allowed {} fault {} [{}] harness {} heartbeatLost {} ign {}".format(*state)
                  + (f" (was {self.prev_panda[0]})" if self.prev_panda is not None else ""))
     self.prev_panda = state
+    # optech 2026-12-06 MDPS 저속개조 (from optech-hkg): when the panda joined the MDPS after its power-on (panda
+    # safety_mdps_probe.h report in gmlanSendErrs; a comma two has no GMLAN). Only when an MDPS talked on bus 1;
+    # ordinary cars get no line.
+    rep = getattr(p, "gmlanSendErrs", 0)
+    if rep != self.prev_mdps_join and (rep >> 31) & 1 and (rep >> 12) & 4095:
+      how = {0: "not joined by the panda", 1: "fast (MDPS-only line)", 2: "after CLU11+WHL+EMS", 3: "harness bus 1"}
+      delay = rep & 4095
+      flags = [n for bit, n in ((27, "MDPS on bus 0"), (26, "car msgs on OBD"), (25, "other ids on OBD")) if (rep >> bit) & 1]
+      self.event(f"panda MDPS join: {how.get((rep >> 28) & 7, '?')}, first MDPS frame {((rep >> 12) & 4095) / 100:.2f} s "
+                 f"after the panda's power-on, joined " + ("-" if delay == 4095 else f"{delay / 100:.2f} s later")
+                 + (f" [{', '.join(flags)}]" if flags else ""))
+    self.prev_mdps_join = rep
     # spst's pandaState (legacypilot) has no CAN error counters (and the C2 boardd fills no canState): count
     # controlsd's CAN receive errors (controlsState.canErrorCounter) and the panda's rx / tx buffer overflows.
     # (It read pandaState.canErrorCounter, which does not exist: every step stopped here, so the drive file had
@@ -475,11 +488,19 @@ def main():
   with open(path, "a", buffering=1, encoding="utf8") as out:
     out.write(HEADER + "\n")
     log = DriveLog(out)
+    # spst 2026-12-06: 고급 > 'GPS 종류' (OptechGpsSource 0 자동 / 1 판다 / 2 폰), the GPS in use (OptechGpsActive,
+    # selfdrive/optech/optech_gps.py, which may switch during the drive: re-read every 5 s below) and the one that last
+    # had a fix (OptechGpsLearned). optech-hkg's GpsSource key does not exist here.
+    gps_params = gps_active = None
     try:
       from openpilot.common.params import Params
-      log.event("gps source: " + ("phone" if Params().get("GpsSource", encoding="utf8") == "1" else "panda/uno"))
+      gps_params = Params()
+      choice = {"1": "panda", "2": "phone"}.get(gps_params.get("OptechGpsSource", encoding="utf8") or "0", "auto")
+      learned = gps_params.get("OptechGpsLearned", encoding="utf8") or "none"
+      gps_active = gps_params.get("OptechGpsActive", encoding="utf8") or "none yet"
+      log.event(f"gps source: {gps_active} (menu {choice}, last fix with {learned})")
     except Exception:  # noqa: BLE001
-      pass
+      gps_params = None
     # the detail record of the same drive (blackbox.py, 10 rows a second), next to this file
     try:
       bb = blackbox.BlackBox(path[:-4] + blackbox.SUFFIX) if blackbox is not None else None
@@ -516,6 +537,14 @@ def main():
           path = rename_for_clock(log, path, start_mono)
           if bb is not None:
             bb.rename(path[:-4] + blackbox.SUFFIX)
+        if gps_params is not None:
+          try:
+            now_gps = gps_params.get("OptechGpsActive", encoding="utf8") or "none yet"
+            if now_gps != gps_active:
+              log.event(f"gps source: {now_gps} (was {gps_active})")
+              gps_active = now_gps
+          except Exception:  # noqa: BLE001
+            gps_params = None
       # 10 times a second, whatever the work above took (the detail record has one row per tick)
       next_tick = max(next_tick + 0.1, time.monotonic() - 0.05)
       time.sleep(max(0., next_tick - time.monotonic()))

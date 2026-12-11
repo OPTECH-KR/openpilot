@@ -383,6 +383,9 @@ def api_settings_set():
       return jsonify(ok=False, msg="숫자가 아니에요."), 400
     if not item['min'] <= n <= item['max']:
       return jsonify(ok=False, msg=f"{item['min']} ~ {item['max']} 사이로 넣어 주세요."), 400
+    skip_below = item.get('skipBelow', 0)  # spst 2026-12-11: '차선변경 최소 속도' = 0 or 20 and up
+    if skip_below and 0 < n < skip_below:
+      return jsonify(ok=False, msg=f"0(끄기) 또는 {skip_below} 이상으로 넣어 주세요."), 400
     value = str(n)
   elif t == 'choice':
     if value not in item['values']:
@@ -425,14 +428,16 @@ def api_tool(name):
       return jsonify(ok=False, msg="업데이트 서버에 연결하지 못했어요. 와이파이 연결을 확인해 주세요.")
     return jsonify(ok=True, local=local[:7], remote=remote[:7], update=has_update(local, remote), changes=changes)
 
+  # optech-hkg 2026-12-07 (b1c4f636d, user: an error now and then while driving sometimes needs a reboot): reboot is
+  # always allowed, also while driving; the page asks first and says openpilot is off for about a minute.
+  if name == 'reboot':
+    background(['/usr/bin/bash', '-c', 'sync; sleep 1; /system/bin/reboot || reboot'])
+    return jsonify(ok=True, msg="기기를 다시 켜요. 1~2분 뒤 이 페이지를 새로 고쳐 주세요.")
   if not can_change():
     return change_refused()
   if name == 'update':
     background(['/usr/bin/bash', SH + '/gitpull.sh'])
     return jsonify(ok=True, msg="업데이트를 받는 중이에요. 새 버전이 있으면 받은 뒤 자동으로 다시 켜져요 (켤 때 몇 분 빌드).")
-  if name == 'reboot':
-    background(['/usr/bin/bash', '-c', 'sync; sleep 1; /system/bin/reboot || reboot'])
-    return jsonify(ok=True, msg="기기를 다시 켜요. 1~2분 뒤 이 페이지를 새로 고쳐 주세요.")
   if name == 'reset':
     background(GIT_SH + ['reset'])
     return jsonify(ok=True, msg="바뀐 프로그램 파일을 되돌리고 다시 켜요.")

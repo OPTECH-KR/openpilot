@@ -510,6 +510,16 @@ class CarInterface(CarInterfaceBase):
     if 0x2AA in fingerprint[0] or params.get_bool('dp_hkg_min_steer_speed_bypass'):
       ret.minSteerSpeed = 0.
 
+    # optech 2026-12-06 MDPS 저속개조 (from optech-hkg): MDPS12 on bus 1 (not L-CAN: no 1296 there) and not on the car's
+    # bus 0. The panda keeps bus 1 on the line where it found the MDPS (OBD-II lines or harness) from power-on, so the
+    # fingerprint sees it there. The MDPS steers at any speed (openpilot shows it 60 km/h)
+    if candidate not in CANFD_CAR and 593 in fingerprint[1] and 1296 not in fingerprint[1] and 593 not in fingerprint[0]:
+      ret.flags |= HyundaiFlags.MDPS_BUS1.value
+      if 688 in fingerprint[1]:
+        ret.flags |= HyundaiFlags.SAS_BUS1.value
+      ret.minSteerSpeed = 0.
+      ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_MDPS_BUS1
+
     return ret
 
   @staticmethod
@@ -534,6 +544,7 @@ class CarInterface(CarInterfaceBase):
 
   def _update(self, c):
     self.CS.cp_pedal = self.cp_body  # optech: comma pedal GAS_SENSOR (None unless NON_SCC_PEDAL)
+    self.CS.cp_mdps = self.cp_adas   # optech MDPS 저속개조: MDPS12 / SAS11 on bus 1 (None otherwise)
     ret = self.CS.update(self.cp, self.cp_cam)
 
     if self.CS.CP.openpilotLongitudinalControl:

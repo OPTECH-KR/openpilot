@@ -27,12 +27,18 @@ const LongitudinalLimits HYUNDAI_LONG_LIMITS = {
 
 const CanMsg HYUNDAI_TX_MSGS[] = {
   {0x340, 0, 8}, // LKAS11 Bus 0
+  {0x340, 1, 8}, // LKAS11 Bus 1: to the MDPS (MDPS 저속개조 only, tx hook)
+  {0x4F1, 1, 4}, // CLU11 Bus 1: to the MDPS (MDPS 저속개조 only, tx hook)
+  {0x251, 2, 8}, // MDPS12 Bus 2: to the camera (MDPS 저속개조 only, tx hook)
   {0x4F1, 0, 4}, // CLU11 Bus 0
   {0x485, 0, 4}, // LFAHDA_MFC Bus 0
 };
 
 const CanMsg HYUNDAI_LONG_TX_MSGS[] = {
   {0x340, 0, 8}, // LKAS11 Bus 0
+  {0x340, 1, 8}, // LKAS11 Bus 1: to the MDPS (MDPS 저속개조 only, tx hook)
+  {0x4F1, 1, 4}, // CLU11 Bus 1: to the MDPS (MDPS 저속개조 only, tx hook)
+  {0x251, 2, 8}, // MDPS12 Bus 2: to the camera (MDPS 저속개조 only, tx hook)
   {0x4F1, 0, 4}, // CLU11 Bus 0
   {0x485, 0, 4}, // LFAHDA_MFC Bus 0
   {0x420, 0, 8}, // SCC11 Bus 0
@@ -48,6 +54,9 @@ const CanMsg HYUNDAI_LONG_TX_MSGS[] = {
 // optech: no SCC + comma pedal: GAS_COMMAND instead of the SCC messages (CLU11 cancels the car's own cruise)
 const CanMsg HYUNDAI_NON_SCC_PEDAL_TX_MSGS[] = {
   {0x340, 0, 8}, // LKAS11 Bus 0
+  {0x340, 1, 8}, // LKAS11 Bus 1: to the MDPS (MDPS 저속개조 only, tx hook)
+  {0x4F1, 1, 4}, // CLU11 Bus 1: to the MDPS (MDPS 저속개조 only, tx hook)
+  {0x251, 2, 8}, // MDPS12 Bus 2: to the camera (MDPS 저속개조 only, tx hook)
   {0x4F1, 0, 4}, // CLU11 Bus 0
   {0x485, 0, 4}, // LFAHDA_MFC Bus 0
   {0x485, 0, 8}, // LFAHDA_MFC 8 bytes Bus 0: Kia Ray EV (optech-hkg 2026-11-29, carrot)
@@ -57,6 +66,9 @@ const CanMsg HYUNDAI_NON_SCC_PEDAL_TX_MSGS[] = {
 // optech: no SCC, no pedal: HYUNDAI_TX_MSGS + the Kia Ray EV's 8-byte LFAHDA_MFC (only these cars may send it)
 const CanMsg HYUNDAI_NON_SCC_TX_MSGS[] = {
   {0x340, 0, 8}, // LKAS11 Bus 0
+  {0x340, 1, 8}, // LKAS11 Bus 1: to the MDPS (MDPS 저속개조 only, tx hook)
+  {0x4F1, 1, 4}, // CLU11 Bus 1: to the MDPS (MDPS 저속개조 only, tx hook)
+  {0x251, 2, 8}, // MDPS12 Bus 2: to the camera (MDPS 저속개조 only, tx hook)
   {0x4F1, 0, 4}, // CLU11 Bus 0
   {0x485, 0, 4}, // LFAHDA_MFC Bus 0
   {0x485, 0, 8}, // LFAHDA_MFC 8 bytes Bus 0: Kia Ray EV (optech-hkg 2026-11-29, carrot)
@@ -64,6 +76,9 @@ const CanMsg HYUNDAI_NON_SCC_TX_MSGS[] = {
 
 const CanMsg HYUNDAI_CAMERA_SCC_TX_MSGS[] = {
   {0x340, 0, 8}, // LKAS11 Bus 0
+  {0x340, 1, 8}, // LKAS11 Bus 1: to the MDPS (MDPS 저속개조 only, tx hook)
+  {0x4F1, 1, 4}, // CLU11 Bus 1: to the MDPS (MDPS 저속개조 only, tx hook)
+  {0x251, 2, 8}, // MDPS12 Bus 2: to the camera (MDPS 저속개조 only, tx hook)
   {0x4F1, 2, 4}, // CLU11 Bus 2
   {0x485, 0, 4}, // LFAHDA_MFC Bus 0
 };
@@ -73,6 +88,9 @@ const CanMsg HYUNDAI_CAMERA_SCC_TX_MSGS[] = {
 // back in the fwd hook meanwhile). No radar UDS (the radar keeps running), no FCA: the radar's FCA (AEB) goes through.
 const CanMsg HYUNDAI_SCC2_LONG_TX_MSGS[] = {
   {0x340, 0, 8}, // LKAS11 Bus 0
+  {0x340, 1, 8}, // LKAS11 Bus 1: to the MDPS (MDPS 저속개조 only, tx hook)
+  {0x4F1, 1, 4}, // CLU11 Bus 1: to the MDPS (MDPS 저속개조 only, tx hook)
+  {0x251, 2, 8}, // MDPS12 Bus 2: to the camera (MDPS 저속개조 only, tx hook)
   {0x4F1, 0, 4}, // CLU11 Bus 0
   {0x485, 0, 4}, // LFAHDA_MFC Bus 0
   {0x420, 0, 8}, // SCC11 Bus 0
@@ -289,13 +307,14 @@ static void hyundai_rx_hook(const CANPacket_t *to_push) {
     hyundai_radar_aeb = (GET_BYTE(to_push, 2) != 0U) || GET_BIT(to_push, 54U) || GET_BIT(to_push, 1U);
   }
 
-  if (bus == 0) {
-    if (addr == 0x251) {
-      int torque_driver_new = (GET_BYTES(to_push, 0, 2) & 0x7ffU) - 1024U;
-      // update array of samples
-      update_sample(&torque_driver, torque_driver_new);
-    }
+  // optech 2026-12-06 MDPS 저속개조: the driver torque comes from the MDPS on bus 1
+  if ((addr == 0x251) && (bus == (hyundai_mdps_bus1 ? 1 : 0))) {
+    int torque_driver_new = (GET_BYTES(to_push, 0, 2) & 0x7ffU) - 1024U;
+    // update array of samples
+    update_sample(&torque_driver, torque_driver_new);
+  }
 
+  if (bus == 0) {
     // ACC steering wheel buttons
     if (addr == 0x4F1) {
       int cruise_button = GET_BYTE(to_push, 0) & 0x7U;
@@ -363,10 +382,23 @@ static void hyundai_rx_hook(const CANPacket_t *to_push) {
 
 // optech (optech-hkg 2026-11-29): when openpilot last sent LFAHDA_MFC (cars without SCC: fwd hook)
 uint32_t last_ts_lfahda_from_op = 0;
+// optech 2026-12-06 MDPS 저속개조 (from optech-hkg): openpilot's CLU11 to the MDPS (bus 1) and MDPS12 to the camera
+uint32_t last_ts_clu11_mdps_from_op = 0;
+uint32_t last_ts_mdps12_from_op = 0;
+// ... the LKAS11 copy for the MDPS must be the one just checked on bus 0 (same torque and request, allowed)
+bool hyundai_mdps_lkas_ok = false;
+int hyundai_mdps_lkas_torque = 0;
+bool hyundai_mdps_lkas_req = false;
 
 static bool hyundai_tx_hook(const CANPacket_t *to_send) {
   bool tx = true;
   int addr = GET_ADDR(to_send);
+  int bus = GET_BUS(to_send);
+
+  // optech 2026-12-06: bus 1 (LKAS11 / CLU11 to the MDPS) and MDPS12 to the camera only on a car with the MDPS 저속개조
+  if (((bus == 1) || (addr == 0x251)) && !hyundai_mdps_bus1) {
+    tx = false;
+  }
 
   // optech: the 8-byte LFAHDA_MFC (Kia Ray EV, like carrot) only on a car without SCC
   if ((addr == 0x485) && (GET_LEN(to_send) == 8U) && !hyundai_non_scc) {
@@ -414,13 +446,23 @@ static bool hyundai_tx_hook(const CANPacket_t *to_send) {
     last_ts_scc_from_op = microsecond_timer_get();
   }
 
-  // LKA STEER: safety check
-  if (addr == 0x340) {
+  // LKA STEER: safety check (on bus 0; the MDPS 저속개조 copy on bus 1 must be the one just checked)
+  if ((addr == 0x340) && (bus == 0)) {
     int desired_torque = ((GET_BYTES(to_send, 0, 4) >> 16) & 0x7ffU) - 1024U;
     bool steer_req = GET_BIT(to_send, 27U) != 0U;
 
     const SteeringLimits limits = hyundai_alt_limits ? HYUNDAI_STEERING_LIMITS_ALT : HYUNDAI_STEERING_LIMITS;
     if (steer_torque_cmd_checks(desired_torque, steer_req, limits)) {
+      tx = false;
+    }
+    hyundai_mdps_lkas_ok = tx;
+    hyundai_mdps_lkas_torque = desired_torque;
+    hyundai_mdps_lkas_req = steer_req;
+  }
+  if ((addr == 0x340) && (bus == 1)) {
+    int desired_torque = ((GET_BYTES(to_send, 0, 4) >> 16) & 0x7ffU) - 1024U;
+    bool steer_req = GET_BIT(to_send, 27U) != 0U;
+    if (!hyundai_mdps_lkas_ok || (desired_torque != hyundai_mdps_lkas_torque) || (steer_req != hyundai_mdps_lkas_req)) {
       tx = false;
     }
   }
@@ -460,8 +502,9 @@ static bool hyundai_tx_hook(const CANPacket_t *to_send) {
     }
   }
 
-  // BUTTONS: used for resume spamming and cruise cancellation
-  if ((addr == 0x4F1) && !hyundai_longitudinal) {
+  // BUTTONS: used for resume spamming and cruise cancellation. Not the CLU11 for the MDPS on bus 1: a copy of the
+  // car's own (its buttons as the driver presses them), only the speed changed
+  if ((addr == 0x4F1) && !hyundai_longitudinal && (bus != 1)) {
     int button = GET_BYTE(to_send, 0) & 0x7U;
 
     // optech HKG > 브레이크 후 다시 켜기: RES / SET also after a brake pause (HYUNDAI_PARAM_OPTECH_RESUME, brake off)
@@ -473,6 +516,13 @@ static bool hyundai_tx_hook(const CANPacket_t *to_send) {
     if (!(allowed_resume || allowed_set_decel || allowed_cancel)) {
       tx = false;
     }
+  }
+
+  if ((addr == 0x4F1) && (bus == 1) && tx) {
+    last_ts_clu11_mdps_from_op = microsecond_timer_get();
+  }
+  if ((addr == 0x251) && tx) {
+    last_ts_mdps12_from_op = microsecond_timer_get();
   }
 
   return tx;
@@ -520,6 +570,30 @@ static int hyundai_fwd_hook(int bus_num, int addr) {
     }
   }
 
+  // optech 2026-12-06 MDPS 저속개조 (optech-hkg, car-tested 12-05): the MDPS (bus 1) is cut from the car, so what the
+  // car and the camera send goes to it too, and what it sends goes to the car and the camera. The car's CLU11 is held
+  // back from it for 0.4 s after openpilot's own (speed shown as 60 km/h at low speed while steering; openpilot's comes
+  // irregularly on a C2); openpilot's MDPS12 for the camera replaces the MDPS's for 0.2 s. Two buses: 12 = bus 1 and 2,
+  // 20 = bus 2 and 0, 10 = bus 1 and 0 (drivers/bxcan.h).
+  if (hyundai_mdps_bus1 && !mdps_probe_loop()) {
+    uint32_t now = microsecond_timer_get();
+    if (bus_num == 0) {
+      bool op_clu11 = (addr == 0x4F1) && ((now - last_ts_clu11_mdps_from_op) < 400000U);
+      if (!op_clu11) {
+        bus_fwd = (bus_fwd == 2) ? 12 : 1;
+      }
+    }
+    if (bus_num == 1) {
+      bus_fwd = 20;
+      if ((addr == 0x251) && ((now - last_ts_mdps12_from_op) < 200000U)) {
+        bus_fwd = 0;  // openpilot sends its own MDPS12 to the camera
+      }
+    }
+    if ((bus_num == 2) && (bus_fwd == 0)) {
+      bus_fwd = 10;  // blocked camera messages (its LKAS11) stay blocked for both
+    }
+  }
+
   return bus_fwd;
 }
 
@@ -532,6 +606,9 @@ static safety_config hyundai_init(uint16_t param) {
   hyundai_scc2_long = hyundai_camera_scc && hyundai_longitudinal;
   hyundai_radar_aeb = false;
   last_ts_scc_from_op = 0;
+  last_ts_clu11_mdps_from_op = 0;
+  last_ts_mdps12_from_op = 0;
+  hyundai_mdps_lkas_ok = false;
 
   safety_config ret;
   if (hyundai_scc2_long) {
@@ -558,6 +635,9 @@ static safety_config hyundai_legacy_init(uint16_t param) {
   hyundai_scc2_long = hyundai_camera_scc && hyundai_longitudinal;
   hyundai_radar_aeb = false;
   last_ts_scc_from_op = 0;
+  last_ts_clu11_mdps_from_op = 0;
+  last_ts_mdps12_from_op = 0;
+  hyundai_mdps_lkas_ok = false;
   // optech: no SCC (optech-hkg's 11 cars, legacy checks): engage on the car's own cruise control; with a comma pedal
   // openpilot does the speed (SET / RES engage like op long, no SCC messages to send)
   hyundai_longitudinal = hyundai_non_scc_pedal || hyundai_scc2_long;

@@ -306,6 +306,18 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"OpkrBattLess", PERSISTENT},  // 화면 > 배터리리스 사용 (optech-hkg 2026-11-28, OPKR same name): no battery boxes
     {"OptechGitPullOnBoot", PERSISTENT},  // 소프트웨어 > 켤 때마다 자동 업데이트 (launch_chffrplus.sh, optech_git.sh bootpull)
     {"PathOffset", PERSISTENT},
+    {"OptechBlinkerSteerPause", PERSISTENT},  // 조향 > 깜빡이 켜면 조향 잠시 멈춤 (optech-hkg 12-10, 2026-12-11)
+    {"OptechLaneCentering", PERSISTENT},  // 조향 > 차선 가운데 맞추기 (StarPilot lane centering, 2026-12-05)
+    {"OptechLaneCenteringStrength", PERSISTENT},  // 조향 > 차선 가운데 맞추기 세기 (0.1 단위, 15 = 1.5)
+    {"OptechMdpsProbeOff", PERSISTENT},  // 2026-12-06 MDPS 저속개조: another brand here -> the panda never looks (boardd)
+    {"OptechGpsSource", PERSISTENT},  // 고급 > GPS 종류: 0 자동, 1 판다 GPS, 2 폰 내장 GPS (2026-12-06, read at start)
+    // GPS 자동 (selfdrive/optech/optech_gps.py, 2026-12-06, same keys as optech-hkg): the GPS in use "panda" / "phone"
+    // (boardd, manager read it), the one that last had a fix (start with it next boot), the panda uBlox did not answer
+    // this boot (boardd), the panda has a uBlox "1" / "0" (boardd, spst only)
+    {"OptechGpsActive", CLEAR_ON_MANAGER_START},
+    {"OptechGpsLearned", PERSISTENT},
+    {"OptechGpsPandaDead", CLEAR_ON_MANAGER_START},
+    {"OptechGpsPandaHw", CLEAR_ON_MANAGER_START},
     {"NNFF", PERSISTENT},
     {"NNFFLite", PERSISTENT},
     {"JerkStartLimit", PERSISTENT},

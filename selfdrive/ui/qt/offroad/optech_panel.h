@@ -20,6 +20,9 @@ public:
                      int min, int max, int step, std::function<QString(int)> format);
   void refresh();
   std::function<void(int)> on_change;  // optional: called with the new value after a －/＋ press
+  // optional (optech 2026-12-11): values between 0 and this are skipped (－ goes to 0, ＋ goes to this), e.g.
+  // '차선변경 최소 속도' 끄기 -> 20 mph. 0 = no skipping. Set the property optechSkipBelow too (optech web)
+  int skip_below = 0;
 
 private:
   std::string key;
@@ -74,6 +77,7 @@ private:
   QList<ListWidget *> tab_lists;
   QList<OptechValueControl *> values;
   OptechValueControl *lane_priority_speed = nullptr;
+  OptechValueControl *lane_center_strength = nullptr;  // 차선 가운데 맞추기 세기 (only while the toggle is on)
   QList<QWidget *> toyota_items, vag_items, bolt_items, hkg_items;
   QList<QWidget *> non_hkg_items;  // shown unless the car is a Hyundai / Kia / Genesis (e.g. dp_alka '사용 방식')
   QList<QWidget *> ray_items, porter_items;  // cars without SCC with their own settings (optech-hkg)

@@ -81,6 +81,12 @@ class HyundaiFlags(IntFlag):
   SCC2_LONG = 65536
   # optech: the lead comes from the radar's tracks on bus 1 (0x500-0x51F): comma's (a DBC radar) or '레이더 트랙 사용'
   RADAR_TRACKS = 131072
+  # optech 2026-12-06 MDPS 저속개조 (from optech-hkg, car-tested there 12-05): the MDPS is cut from the car's C-CAN and
+  # wired to the panda bus 1 only (harness bus 1 or the OBD-II lines; the panda finds and joins it itself from power-on,
+  # panda/board/safety/safety_mdps_probe.h). MDPS12 comes in on bus 1; openpilot sends LKAS11 and CLU11 (speed shown
+  # as 60 km/h while steering slower) there and MDPS12 to the camera
+  MDPS_BUS1 = 262144
+  SAS_BUS1 = 524288  # ... SAS11 (the steering angle) on that line too
 
 
 class CAR(StrEnum):
