@@ -20,6 +20,9 @@ public:
                      int min, int max, int step, std::function<QString(int)> format);
   void refresh();
   std::function<void(int)> on_change;  // optional: called with the new value after a －/＋ press
+  // optional (optech 2026-12-11): values between 0 and this are skipped (－ goes to 0, ＋ goes to this), e.g.
+  // '차선변경 최소 속도' 끄기 -> 20 mph. 0 = no skipping. Set the property optechSkipBelow too (optech web)
+  int skip_below = 0;
 
 private:
   std::string key;

@@ -6,7 +6,7 @@ from openpilot.system.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.legacy_lateral_mpc_lib.lat_mpc import LateralMpc
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, MPC_COST_LAT, LAT_MPC_N, CAR_ROTATION_RADIUS
 from openpilot.selfdrive.controls.lib.lane_planner import LanePlanner, TRAJECTORY_SIZE
-from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, lane_change_speed_mph
 from openpilot.selfdrive.controls.lib.lane_center.host import LaneCenteringHost
 import cereal.messaging as messaging
 from cereal import log
@@ -49,7 +49,8 @@ class LateralPlanner:
     self._dp_lat_lane_priority_mode = self.params.get_bool("dp_lat_lane_priority_mode")
     self._dp_lat_lane_priority_mode_active = False
     self._dp_lat_lane_priority_mode_active_prev = False
-    self._dp_lat_lane_change_assist_speed = int(self.params.get("dp_lat_lane_change_assist_speed", encoding="utf-8")) * CV.MPH_TO_MS
+    # optech 2026-12-11: 0(끄기)이 아니면 20 mph(32 km/h)부터 (desire_helper.lane_change_speed_mph)
+    self._dp_lat_lane_change_assist_speed = lane_change_speed_mph(self.params.get("dp_lat_lane_change_assist_speed", encoding="utf-8")) * CV.MPH_TO_MS
 
     self.last_cloudlog_t = 0
     try:

@@ -34,6 +34,7 @@ from openpilot.selfdrive.controls.lib.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.optech_signal import OptechSignal, GREEN, RED
 from openpilot.selfdrive.controls.lib.optech_speed_up import OptechSpeedUp, NAVI_TIMEOUT
 from openpilot.selfdrive.controls.lib.optech_brake_resume import OptechBrakeResume, resume_car
+from openpilot.selfdrive.controls.lib.blinker_steer_pause import BlinkerSteerPause
 from openpilot.system.hardware import HARDWARE, TICI
 
 SOFT_DISABLE_TIME = 3  # seconds
@@ -127,6 +128,8 @@ class Controls:
     self._dp_vag_timebomb_bypass = self.params.get_bool("dp_vag_timebomb_bypass")
     self._dp_lat_lane_change_assist_disabled = int(self.params.get("dp_lat_lane_change_assist_speed", encoding="utf-8")) == 0
     self._dp_lat_lane_change_assist_disabled_active = False
+    # optech 2026-12-11 조향 > '깜빡이 켜면 조향 잠시 멈춤' (optech-hkg 12-10), 1초마다 다시 읽음
+    self.blinker_pause = BlinkerSteerPause(self.params)
     self.sm = sm
     if self.sm is None:
       ignore = ['testJoystick']
@@ -1123,6 +1126,13 @@ class Controls:
       if self._dp_lat_lane_change_assist_disabled_active:
         self.events.add(EventName.laneChange)
         CC.latActive = False
+
+    # optech 2026-12-11 '깜빡이 켜면 조향 잠시 멈춤': '차선변경 최소 속도'보다 느릴 때 방향지시등을 켜는 동안
+    # 조향만 멈춤 (가속·감속 그대로). ALKA 가 켠 조향도 멈춤
+    if self.sm.frame % 100 == 0:
+      self.blinker_pause.read_params()
+    if self.blinker_pause.update(CS, DT_CTRL):
+      CC.latActive = False
 
     # rick - vag timebomb bypass
     if self._dp_vag_timebomb_bypass:

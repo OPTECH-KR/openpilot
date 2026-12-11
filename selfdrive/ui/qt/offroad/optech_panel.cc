@@ -111,6 +111,8 @@ static void optech_web_walk(QLayout *layout, const QString &tab, QString &sectio
       o["step"] = w->property("optechStep").toInt();
       const QStringList labels = w->property("optechLabels").toStringList();
       if (!labels.isEmpty()) o["labels"] = QJsonArray::fromStringList(labels);
+      const int skip_below = w->property("optechSkipBelow").toInt();  // OptechValueControl::skip_below
+      if (skip_below > 0) o["skipBelow"] = skip_below;
     } else if (type == "choice") {
       o["names"] = QJsonArray::fromStringList(w->property("optechNames").toStringList());
       o["values"] = QJsonArray::fromStringList(w->property("optechValues").toStringList());
@@ -216,6 +218,7 @@ OptechValueControl::OptechValueControl(const QString &param, const QString &titl
 
 void OptechValueControl::change(int delta) {
   int v = QString::fromStdString(Params().get(key)).toInt() + delta;
+  if (skip_below > 0 && v > 0 && v < skip_below) v = delta > 0 ? skip_below : 0;
   if (v < min_v) v = min_v;
   if (v > max_v) v = max_v;
   Params().put(key, std::to_string(v));
@@ -932,9 +935,22 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
          "NNFF 모델이 없는 차(K7, 그랜저 등)용입니다. 주행 모델이 예상한 앞쪽 커브 변화를 미리 보고, 커브에 들어가거나 나올 때 핸들 마찰 보정을 "
          "미리 넣어 늦게 꺾이거나 늦게 풀리는 느낌을 줄입니다. 보정 크기는 기존 마찰 값 안으로 제한됩니다. "
          "모델이 있는 차에서 NNFF를 켜면 NNFF가 우선합니다. 조향 방식이 토크인 차량에서만 동작합니다. 재부팅해야 적용됩니다.");
-  value(steer, "dp_lat_lane_change_assist_speed", "차선변경 최소 속도",
-        "방향지시등을 켰을 때 이 속도 이상이면 차선 변경을 도와줍니다. 끄기: 차선 변경 보조를 쓰지 않습니다.",
+  // optech 2026-12-11: 끄기가 아니면 20 mph(32 km/h)부터 (desire_helper.lane_change_speed_mph; optech-hkg 는 30 km/h 부터)
+  OptechValueControl *lc_speed = value(steer, "dp_lat_lane_change_assist_speed", "차선변경 최소 속도",
+        "방향지시등을 켜고 핸들을 살짝 밀면, 이 속도 이상에서 차선 변경을 도와줍니다. "
+        "이 속도보다 느리면 방향지시등을 켜도 차선 변경을 하지 않습니다. 교차로에서 도는 것을 차선 변경으로 잘못 알고 "
+        "핸들을 같이 돌리지 않게 합니다. 가장 낮은 값은 32 km/h입니다. 끄기: 차선 변경 보조를 쓰지 않습니다.",
         0, 80, 5, [](int v) { return v == 0 ? QString("끄기") : QString("%1 km/h").arg((int)std::round(v * 1.609)); });
+  lc_speed->skip_below = 20;                       // 끄기 다음은 바로 20 mph (32 km/h)
+  lc_speed->setProperty("optechSkipBelow", 20);    // optech web: the same jump
+  // optech 2026-12-11 (optech-hkg 12-10 cd472cf06): selfdrive/controls/lib/blinker_steer_pause.py, 기본 꺼짐
+  toggle(steer, "OptechBlinkerSteerPause", "깜빡이 켜면 조향 잠시 멈춤",
+         "켜 두면 '차선변경 최소 속도'보다 느릴 때 방향지시등을 켜는 동안 오픈파일럿 조향을 잠시 멈춥니다. "
+         "교차로에서 직접 돌 때 핸들을 같이 돌리거나 반대로 버티지 않습니다. 가속·감속은 그대로 합니다.\n"
+         "· 방향지시등이 꺼지거나, 켠 채로 그 속도보다 3 km/h 넘게 빨라지면 0.5초 뒤 다시 조향합니다\n"
+         "· 멈춘 동안 화면 오른쪽 위 핸들 그림이 회색이 됩니다\n"
+         "· '차선변경 최소 속도'가 끄기이면 32 km/h를 기준으로 씁니다\n"
+         "커브길에서 방향지시등을 켜고 들어갈 때도 조향이 멈추니 주의하세요.");
   ParamControl *lane_priority = toggle(steer, "dp_lat_lane_priority_mode", "차선 우선 모드",
          "차선이 잘 보이면 차선을 따라 조향하고, 차선이 흐리면 자동으로 차선 없는 모드로 바뀝니다.");
   QObject::connect(lane_priority, &ToggleControl::toggleFlipped, [=]() { updateToggles(); });

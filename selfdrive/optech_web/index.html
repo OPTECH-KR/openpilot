@@ -233,9 +233,13 @@ function itemView(it) {
       const k = Math.round(((parseInt(i.value) || 0) - it.min) / it.step);
       lab.textContent = it.labels && k >= 0 && k < it.labels.length && it.labels[k] !== String(i.value) ? it.labels[k] : '';
     };
-    const set = (v) => { v = Math.max(it.min, Math.min(it.max, v)); i.value = v; showLab(); save(v); };
-    m.onclick = () => set((parseInt(i.value) || 0) - it.step); p.onclick = () => set((parseInt(i.value) || 0) + it.step);
-    i.onchange = () => set(parseInt(i.value) || 0);
+    // skipBelow (spst 2026-12-11, '차선변경 최소 속도'): values between 0 and it are skipped - up goes to it, down to 0
+    const set = (v, up) => {
+      if (it.skipBelow && v > 0 && v < it.skipBelow) v = up ? it.skipBelow : 0;
+      v = Math.max(it.min, Math.min(it.max, v)); i.value = v; showLab(); save(v);
+    };
+    m.onclick = () => set((parseInt(i.value) || 0) - it.step, false); p.onclick = () => set((parseInt(i.value) || 0) + it.step, true);
+    i.onchange = () => set(parseInt(i.value) || 0, true);  // a typed 5 means "on, as low as it goes" -> skipBelow
     for (const x of [m, i, p]) x.disabled = !canChange;
     showLab();
     w.append(lab, m, i, p); top.append(w);

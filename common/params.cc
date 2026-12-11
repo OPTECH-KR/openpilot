@@ -306,6 +306,7 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"OpkrBattLess", PERSISTENT},  // 화면 > 배터리리스 사용 (optech-hkg 2026-11-28, OPKR same name): no battery boxes
     {"OptechGitPullOnBoot", PERSISTENT},  // 소프트웨어 > 켤 때마다 자동 업데이트 (launch_chffrplus.sh, optech_git.sh bootpull)
     {"PathOffset", PERSISTENT},
+    {"OptechBlinkerSteerPause", PERSISTENT},  // 조향 > 깜빡이 켜면 조향 잠시 멈춤 (optech-hkg 12-10, 2026-12-11)
     {"OptechLaneCentering", PERSISTENT},  // 조향 > 차선 가운데 맞추기 (StarPilot lane centering, 2026-12-05)
     {"OptechLaneCenteringStrength", PERSISTENT},  // 조향 > 차선 가운데 맞추기 세기 (0.1 단위, 15 = 1.5)
     {"OptechMdpsProbeOff", PERSISTENT},  // 2026-12-06 MDPS 저속개조: another brand here -> the panda never looks (boardd)

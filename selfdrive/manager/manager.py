@@ -85,6 +85,19 @@ def optech_hkg_like_defaults(params) -> None:
       params.put(key, hkg_value if from_hkg else OPTECH_SPST_VALUES.get(key, "0"))
 
 
+def optech_lane_change_speed_floor(params) -> None:
+  """optech 2026-12-11: 조향 > '차선변경 최소 속도'(dp_lat_lane_change_assist_speed, mph)는 끄기(0)가 아니면
+  20 mph(32 km/h)부터 (desire_helper.lane_change_speed_mph). 예전 메뉴는 5 mph 까지 내려갔으므로, 0 과 20 사이
+  (또는 숫자가 아닌 값)로 저장된 것은 켤 때 20 으로 올려 메뉴에도 실제로 쓰는 값이 보이게 함. 기본값을 쓴 뒤 부름."""
+  raw = params.get("dp_lat_lane_change_assist_speed", encoding="utf8")
+  try:
+    mph = int(raw)
+  except (TypeError, ValueError):
+    mph = -1
+  if mph < 0 or 0 < mph < 20:
+    params.put("dp_lat_lane_change_assist_speed", "20")
+
+
 def optech_navi_link_migrate(params) -> None:
   """optech 2026-11-25 (same as optech-hkg): 내비 연동 방식 (OptechNaviLinkMode) names the phone app now: 0 사용 안 함,
   1 TmapNda (NDA 843 + carrot 7706), 2 당근내비 (carrot 7706). It was 0 내비 안 씀 / 1 APM / 2 APM + 순정 / 3 NDA, and
@@ -170,6 +183,7 @@ def manager_init() -> None:
     ("dp_long_accel_btn", "0"),
     ("dp_long_personality_btn", "0"),
     ("dp_lat_lane_change_assist_speed", "20"),
+    ("OptechBlinkerSteerPause", "0"),   # 조향 > 깜빡이 켜면 조향 잠시 멈춤 (optech-hkg 12-10), 기본 꺼짐
     # optech-hkg menu items (same keys and first values as optech-hkg)
     ("OptechLdwsCar", "0"),             # 토글 > LDWS 차량 (LKAS11 CF_Lkas_LdwsOpt_USM = 3)
     ("OptechSettingsTimeout", "180"),   # 화면 > 화면 유지 시간 (seconds, -1 항상)
@@ -261,6 +275,8 @@ def manager_init() -> None:
   for k, v in default_params:
     if params.get(k) is None:
       params.put(k, v)
+
+  optech_lane_change_speed_floor(params)
 
   # is this dashcam?
   if os.getenv("PASSIVE") is not None:

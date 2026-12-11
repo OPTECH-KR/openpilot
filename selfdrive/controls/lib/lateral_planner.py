@@ -6,7 +6,7 @@ from openpilot.system.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.lateral_mpc_lib.lat_mpc import LateralMpc
 from openpilot.selfdrive.controls.lib.lateral_mpc_lib.lat_mpc import N as LAT_MPC_N
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, MIN_SPEED, get_speed_error
-from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, lane_change_speed_mph
 from openpilot.selfdrive.controls.lib.lane_center.host import LaneCenteringHost
 import cereal.messaging as messaging
 from cereal import log
@@ -61,7 +61,8 @@ class LateralPlanner:
     self._d_path_w_lines_xyz = np.zeros((TRAJECTORY_SIZE, 3))
     self._dp_lat_lane_priority_mode_speed_based = int(self.params.get("dp_lat_lane_priority_mode_speed_based", encoding="utf-8")) if self._dp_lat_lane_priority_mode else 0
     self.param_read_counter = 0
-    self._dp_lat_lane_change_assist_speed = int(self.params.get("dp_lat_lane_change_assist_speed", encoding="utf-8")) * CV.MPH_TO_MS
+    # optech 2026-12-11: 0(끄기)이 아니면 20 mph(32 km/h)부터 (desire_helper.lane_change_speed_mph)
+    self._dp_lat_lane_change_assist_speed = lane_change_speed_mph(self.params.get("dp_lat_lane_change_assist_speed", encoding="utf-8")) * CV.MPH_TO_MS
 
     # Vehicle model parameters used to calculate lateral movement of car
     self.factor1 = CP.wheelbase - CP.centerToFront

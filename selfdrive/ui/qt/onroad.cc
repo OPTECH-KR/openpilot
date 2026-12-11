@@ -593,6 +593,7 @@ void AnnotatedCameraWidget::updateState(const UIState &s) {
     optech_hud = op_params.getBool("OptechHud");
     optech_show_dm = op_params.get("ShowDmInfo") == "1";
     optech_show_dev = op_params.getBool("OptechShowDeviceState");
+    optech_blinker_pause = op_params.getBool("OptechBlinkerSteerPause");
     optech_personality = std::atoi(op_params.get("LongitudinalPersonality").c_str());
     optech_accel_profile = std::atoi(op_params.get("dp_long_accel_profile").c_str());
     optech_show_tpms = op_params.getBool("ShowTpms");
@@ -1212,7 +1213,12 @@ void AnnotatedCameraWidget::drawOptechRight(QPainter &p) {
   const bool blink_on = optech_blink < 7;
   float top = 20;
   optech_box(p, rx, top, colw, boxh, box_fill, 14, 3, box_line);
-  const QColor wc = optech_enabled ? bg_colors[optech_status] : QColor(0x17, 0x33, 0x49, 0xc8);
+  // 조향 > '깜빡이 켜면 조향 잠시 멈춤' (optech-hkg 12-10): steering paused while engaged -> grey wheel. Only with one
+  // blinker on, so cars that do not steer below their own minimum speed keep the normal colour then
+  const bool steer_paused = optech_blinker_pause && optech_enabled && !uiState()->scene.lat_active && optech_v_ego > 1.f &&
+                            optech_left_blinker != optech_right_blinker;
+  const QColor wc = !optech_enabled ? QColor(0x17, 0x33, 0x49, 0xc8)
+                   : steer_paused ? bg_colors[STATUS_OVERRIDE] : bg_colors[optech_status];
   p.setPen(Qt::NoPen);
   p.setBrush(wc);
   p.drawEllipse(QPointF(rcx, top + boxh / 2), 66, 66);
