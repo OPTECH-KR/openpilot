@@ -336,6 +336,14 @@ function launch {
   # write tmux scrollback to a file
   tmux capture-pane -pq -S-1000 > /tmp/launch_log
 
+  # OPTECH release with the build inside (optech-hkg b6552bc03, spst 2026-12-11, testers: the first install took too
+  # long to build): the branch tip carries the built files and the tracked mark .optech_prebuilt, so its commit counts
+  # as built here. spst has no '빠른 부팅' menu (OpkrPrebuiltOn): an empty value counts as on, as in optech-hkg.
+  if [ -f "$BASEDIR/.optech_prebuilt" ] && [ "$(cat /data/params/d/OpkrPrebuiltOn 2>/dev/null)" != "0" ] && \
+     git -C "$BASEDIR" ls-files --error-unmatch .optech_prebuilt > /dev/null 2>&1; then
+    git -C "$BASEDIR" rev-parse HEAD > "$BASEDIR/.prebuilt_commit" 2>/dev/null && touch "$BASEDIR/prebuilt"
+  fi
+
   # optech 빠른 부팅 (optech-hkg 2026-11-17): after a good build the manager marks the commit it was built from
   # ('prebuilt' + .prebuilt_commit). While the code is still that commit the build check is skipped: scons going over
   # every file and copying every built file into its cache took a long while at every power-on on the phone. A new
