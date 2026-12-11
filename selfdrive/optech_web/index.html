@@ -281,9 +281,8 @@ async function loadTools() {
   u.append(ck, out); s.append(u);
 
   const p = el('div', 'card'); p.append(el('h2', '', '다시 켜기'));
-  const rb = el('button', 'btn', '기기 다시 켜기'); rb.onclick = () => tool('reboot', {}, '기기를 다시 켤까요?');
-  rb.disabled = !st.can_change;
-  p.append(rb); s.append(p);
+  const rb = el('button', 'btn', '기기 다시 켜기'); rb.onclick = () => tool('reboot', {}, '기기를 다시 켤까요? 주행 중이면 약 1분 동안 오픈파일럿이 꺼져요. 핸들을 꼭 잡고 직접 운전해 주세요.');
+  p.append(rb); s.append(p);  // 기기 다시 켜기 is always allowed (optech-hkg 2026-12-07)
 
   const b = el('div', 'card'); b.append(el('h2', '', '브랜치 바꾸기'));
   b.append(el('div', 'small', '지금: ' + (st.branch || '-') + '. 바꾸면 받은 뒤 자동으로 다시 켜지고, 켤 때 몇 분 빌드해요. 설정값은 그대로 남아요.'));

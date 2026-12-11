@@ -35,6 +35,7 @@ from openpilot.selfdrive.controls.lib.optech_signal import OptechSignal, GREEN, 
 from openpilot.selfdrive.controls.lib.optech_speed_up import OptechSpeedUp, NAVI_TIMEOUT
 from openpilot.selfdrive.controls.lib.optech_brake_resume import OptechBrakeResume, resume_car
 from openpilot.selfdrive.controls.lib.blinker_steer_pause import BlinkerSteerPause
+from openpilot.selfdrive.controls.lib.optech_resume import StandstillResumeGate
 from openpilot.system.hardware import HARDWARE, TICI
 
 SOFT_DISABLE_TIME = 3  # seconds
@@ -225,6 +226,9 @@ class Controls:
     # HKG > 가속페달 속도 맞춤 상한 / 제한속도까지 자동 올림 (optech_speed_up.py, as optech-hkg): openpilot long sets the set
     # speed here; for the car's own SCC (CAN, with SCC) the Hyundai car controller presses RES+ (stock_scc_raise)
     self.speed_up_car = self.CP.carName == "hyundai"
+    # optech 정지 중 재출발 신호 (optech_resume.py, as optech-hkg): the car's own SCC on Hyundai / Kia / Genesis gets no RES
+    # while a stopped lead is in front (the car's radar picks the gap); other brands and openpilot long as before
+    self.resume_gate = StandstillResumeGate() if self.speed_up_car and not self.CP.openpilotLongitudinalControl else None
     self.stock_scc_raise = bool(getattr(self.CI.CC, "speed_up", False)) if self.CI.CC is not None else False
     # HKG > 브레이크 후 다시 켜기 / 악셀로 다시 켜기 (optech_brake_resume.py, as optech-hkg): only when the panda got
     # HYUNDAI_PARAM_OPTECH_RESUME at this start (a menu on, CAN with SCC under the cruise button rule). openpilot long
@@ -1275,7 +1279,18 @@ class Controls:
 
     speeds = self.sm['longitudinalPlan'].speeds
     if len(speeds):
-      CC.cruiseControl.resume = self.enabled and CS.cruiseState.standstill and speeds[-1] > 0.1
+      resume = self.enabled and CS.cruiseState.standstill and speeds[-1] > 0.1
+      if self.resume_gate is not None:
+        # optech (as optech-hkg d7e4e4b6a): no RES while a stopped lead is in front (optech_resume.py)
+        lead = self.sm['radarState'].leadOne
+        resume_ok = self.resume_gate.update(CS.cruiseState.standstill, lead.status, lead.dRel, lead.vLead)
+        if resume and not resume_ok and not self.resume_gate.logged:
+          from openpilot.selfdrive.optech.drivelog import diag_write
+          diag_write(f"정지 중 RES 보류: 앞차={lead.status} 거리={lead.dRel:.1f} m 속도={lead.vLead:.1f} m/s "
+                     f"가장 가까울 때={self.resume_gate.closest}")
+          self.resume_gate.logged = True
+        resume = resume and resume_ok
+      CC.cruiseControl.resume = resume
 
     hudControl = CC.hudControl
     hudControl.setSpeed = float(self.v_cruise_helper.v_cruise_cluster_kph * CV.KPH_TO_MS)
