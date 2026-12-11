@@ -1116,10 +1116,10 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
     cruiseToggles->addItem(gap_btn);
   }
   // optech: same camera items as optech-spst - 내장 카메라 DB / 카메라 감속 (on/off) / 내비 연동 방식 (hkg only).
-  // 내비 연동 방식 (OptechNaviLinkMode, user 2026-11-25) names the phone app: 0 사용 안 함, 1 TmapNda, 2 당근내비 (it was
+  // 내비 연동 방식 (OptechNaviLinkMode, user 2026-11-25) names the phone app: 0 사용 안 함, 1 RusiWay, 2 당근내비 (it was
   // 0 / 1 APM / 2 APM + 순정 / 3 NDA; manager.py moves old values at boot). AutoNaviSpeedCtrl stays the internal switch
   // road_speed_limiter / cruise_helper read: 0 camera slowdown off, 1 no app, 3 NDA + carrot protocol + the car's navi
-  // (TmapNda speaks both), 2 carrot protocol + the car's navi (당근내비; APM is no longer received). The toggle writes 0
+  // (RusiWay speaks both), 2 carrot protocol + the car's navi (당근내비; APM is no longer received). The toggle writes 0
   // or the mode's value.
   // The bump speed item was removed (bump data only comes from the navi app; 35 km/h stays).
   auto navi_ctrl = [](int mode) { return mode == 1 ? 3 : mode == 2 ? 2 : 1; };
@@ -1143,7 +1143,7 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   // shown right under '카메라 감속' while it is on: how it works with the navigation link and with the built-in DB
   QLabel *cam_note = new QLabel("● 과속카메라 앞 '감속 시작'에 정한 시간(처음 값 22초) 전부터 설정 속도를 조금씩 내려서, '감속 끝'(6초 전)까지 '목표 속도'(처음 값: 제한 속도 그대로 100%)에 맞춥니다. "
                                 "구간단속은 구간이 끝날 때까지 제한 속도를 지킵니다.\n"
-                                "● 내비 연동(TmapNda·당근내비): 폰 내비 앱이 보내는 카메라 정보를 먼저 쓰고, 앱 정보가 없을 때는 내장 카메라 DB로 채웁니다 ('순정 내비 사용'을 켜면 차 순정 내비의 카메라 정보도).\n"
+                                "● 내비 연동(RusiWay·당근내비): 폰 내비 앱이 보내는 카메라 정보를 먼저 쓰고, 앱 정보가 없을 때는 내장 카메라 DB로 채웁니다 ('순정 내비 사용'을 켜면 차 순정 내비의 카메라 정보도).\n"
                                 "● 내장 카메라 DB만(내비 연동 '사용 안 함'): 내비 앱 없이 기기 GPS와 전국 카메라 위치(약 3만 1천 대)로 찾습니다. "
                                 "이동식·새 카메라는 모르고, 반대 차로의 카메라에도 줄일 수 있습니다.\n"
                                 "● 가감속이 켜져 있을 때만 속도를 줄입니다. GPS가 안 잡히면 동작하지 않습니다.");
@@ -1185,11 +1185,11 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   ButtonControl *navi_mode = choice("OptechNaviLinkMode", "내비 연동 방식",
     "폰 내비 앱에서 카메라·과속방지턱·길안내 정보를 받습니다. 쓰는 앱에 맞춰 고르세요.\n"
     "사용 안 함: 내비 앱 정보를 받지 않고 내장 카메라 DB만 씁니다.\n"
-    "TmapNda(처음 값): 앱의 오픈파일럿 연결이 당근 방식이든 NDA 방식이든 모두 받습니다. 주행 화면에는 어느 방식이든 TMAP으로 떠서 당근내비(CARROT)와 구별됩니다.\n"
+    "RusiWay(처음 값, 예전 이름 TmapNda): 앱의 오픈파일럿 연결이 당근 방식이든 NDA 방식이든 모두 받습니다. 주행 화면에는 어느 방식이든 TMAP으로 떠서 당근내비(CARROT)와 구별됩니다.\n"
     "당근내비: 당근 방식으로 받습니다.\n"
-    "TmapNda·당근내비 공통: 폰과 C2가 같은 와이파이(핫스팟)에 붙어 있어야 합니다. 앱 정보가 없을 때는 내장 카메라 DB로 채웁니다 ('순정 내비 사용'을 켜면 차 순정 내비의 카메라 정보도).\n"
+    "RusiWay·당근내비 공통: 폰과 C2가 같은 와이파이(핫스팟)에 붙어 있어야 합니다. 앱 정보가 없을 때는 내장 카메라 DB로 채웁니다 ('순정 내비 사용'을 켜면 차 순정 내비의 카메라 정보도).\n"
     "'카메라 감속'이 켜져 있을 때 적용되고, 바꾼 뒤 재부팅해야 적용됩니다.",
-    {"사용 안 함", "TmapNda", "당근내비"}, 1, [=](int cam_v) {
+    {"사용 안 함", "RusiWay", "당근내비"}, 1, [=](int cam_v) {
       Params cam_params;
       if (std::atoi(cam_params.get("AutoNaviSpeedCtrl").c_str()) > 0) cam_params.put("AutoNaviSpeedCtrl", std::to_string(navi_ctrl(cam_v)));
     });
@@ -1198,7 +1198,7 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   // navigation Navi_HU (interface.py naviCluster -> carstate speedLimit). Off by default; read at start (reboot)
   ParamControl *stock_navi = new ParamControl("OptechStockNavi", "순정 내비 사용",
     "차에 순정 내비가 있으면, 순정 내비가 알려 주는 단속카메라 제한속도로도 속도를 줄입니다.\n\n"
-    "● 폰 내비 앱(TmapNda·당근내비), 내장 카메라 DB와 같이 켜 두고 쓸 수 있습니다. 같이 쓰면 TMAP 같은 폰 내비 앱 정보를 먼저 받고, "
+    "● 폰 내비 앱(RusiWay·당근내비), 내장 카메라 DB와 같이 켜 두고 쓸 수 있습니다. 같이 쓰면 TMAP 같은 폰 내비 앱 정보를 먼저 받고, "
     "앱이 카메라 정보를 보내지 않을 때는 내장 카메라 DB, 그것도 없을 때 순정 내비 정보를 씁니다.\n"
     "● 순정 내비는 카메라의 제한속도만 알려 주고 거리는 알려 주지 않아서, '속도 × 6m 앞'으로 짐작합니다. "
     "구간단속·과속방지턱 정보는 없습니다.\n"
@@ -1503,7 +1503,7 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
     optech_web_choice(radar_btn, "ShowRadarInfo", radar_names, optech_index_values(radar_names.size()));
     dispToggles->addItem(radar_btn);
   }
-  dispToggles->addItem(new ParamControl("ShowConnInfo", "연결 상태 표시", "켜 두면(초록색) 주행 화면 왼쪽 위에 연결 상태를 보여 줍니다.\nTMAP: TmapNda가 보내는 중 (NDA 방식, 당근 방식 모두)\nCARROT: 당근내비가 보내는 중\n초록은 정보가 들어오는 중, 회색은 연결됐지만 아직 정보가 없음\nHDA(보라): 차 순정 내비의 카메라 정보를 쓰는 중 (과속카메라 > '순정 내비 사용'을 켰을 때만)\n맨 앞 칸 = 누가 가감속을 하는지\n  SCC(남색): 롱컨 안 한 차, 차의 순정 SCC가 가감속\n  SCC2(빨강): 롱컨 한 차, 오픈파일럿이 가감속\n  E2E(청록): 롱컨 차에서 지금 주행 모델이 판단하며 가감속 (실험 모드, E2E 모드)\n  SCC 없는 차(레이 EV, 포터 EV, NO SCC 트림): 페달 없으면 일반(남색) = 차의 일반 크루즈, 코마 페달을 쓰면 SCC2(빨강) = 오픈파일럿이 가감속\nRADAR(주황): 레이더 트랙 사용 중", SHELL_ICON, this));
+  dispToggles->addItem(new ParamControl("ShowConnInfo", "연결 상태 표시", "켜 두면(초록색) 주행 화면 왼쪽 위에 연결 상태를 보여 줍니다.\nTMAP: RusiWay가 보내는 중 (NDA 방식, 당근 방식 모두)\nCARROT: 당근내비가 보내는 중\n초록은 정보가 들어오는 중, 회색은 연결됐지만 아직 정보가 없음\nHDA(보라): 차 순정 내비의 카메라 정보를 쓰는 중 (과속카메라 > '순정 내비 사용'을 켰을 때만)\n맨 앞 칸 = 누가 가감속을 하는지\n  SCC(남색): 롱컨 안 한 차, 차의 순정 SCC가 가감속\n  SCC2(빨강): 롱컨 한 차, 오픈파일럿이 가감속\n  E2E(청록): 롱컨 차에서 지금 주행 모델이 판단하며 가감속 (실험 모드, E2E 모드)\n  SCC 없는 차(레이 EV, 포터 EV, NO SCC 트림): 페달 없으면 일반(남색) = 차의 일반 크루즈, 코마 페달을 쓰면 SCC2(빨강) = 오픈파일럿이 가감속\nRADAR(주황): 레이더 트랙 사용 중", SHELL_ICON, this));
   // '운전자 모니터링 아이콘' (ShowDmInfo 0 / 1); the mode itself is chosen on the 토글 page (optech_dm_mode)
   dmIcon = new ToggleControl("운전자 모니터링 아이콘",
     "주행 화면 왼쪽 아래에 운전자 모니터링 아이콘(얼굴 모양)을 보여 줍니다. 얼굴을 잘 보고 있으면 선명하게, 아니면 흐리게 보입니다. 토글 화면의 운전자 모니터링이 '기본 사용'일 때만 쓸 수 있습니다.",

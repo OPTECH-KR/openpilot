@@ -23,7 +23,7 @@ class Port:
   RECEIVE_PORT = 2843
   LOCATION_PORT = BROADCAST_PORT
   # optech 2026-11-25: carrot protocol (carrotpilot carrot_man.py): the device announces itself on 7705 with its ip and
-  # receive port, the phone app (CarrotNavi = Tmap with carrot code, TmapNda) then sends Tmap SDK JSON to 7706 -
+  # receive port, the phone app (CarrotNavi = Tmap with carrot code, RusiWay) then sends Tmap SDK JSON to 7706 -
   # the same keys (nTBTTurnType, nSdiType, nRoadLimitSpeed ...) this file already reads from APM's "apilot" object
   CARROT_BROADCAST_PORT = 7705
   CARROT_RECEIVE_PORT = 7706
@@ -112,7 +112,7 @@ class RoadLimitSpeedServer:
               location.accuracy,
               # optech 2026-11-26: was location.timestamp, a field this cereal does not have (GpsLocationData @7 is
               # unixTimestampMillis): the AttributeError was caught below, so the GPS never reached the app.
-              # TmapNda asks for it (request_gps) and uses it for its openpilot GPS state and the parked spot.
+              # RusiWay asks for it (request_gps) and uses it for its openpilot GPS state and the parked spot.
               location.unixTimestampMillis,
               # location.source,
               # location.vNED,
@@ -235,9 +235,9 @@ class RoadLimitSpeedServer:
     """roadLimitSpeed.naviSource, by the port the data came in on (user 2026-11-25: show which link is on, not
     APM / APN): 1 carrot (7706) while it sends - its Tmap values are the ones used -, else 2 NDA (843) while that app
     sends, else 0. 6 s like the other timeouts in this file. (3 was APM, no longer received.)
-    4 (2026-12-06, testers: TmapNda showed CARROT): TmapNda in its carrot mode sends the same keys as 당근내비 on 7706
+    4 (2026-12-06, testers: RusiWay showed CARROT): RusiWay in its carrot mode sends the same keys as 당근내비 on 7706
     plus "navitype": "tmap" in every packet (its UdpSenderService.kt); 당근내비 (CarrotNavi) never sends that key, so
-    a packet with it = TmapNda over 7706 (screen TMAP). Display and logs only, the values are used the same way."""
+    a packet with it = RusiWay over 7706 (screen TMAP). Display and logs only, the values are used the same way."""
     now = sec_since_boot()
     json_carrot = self.json_carrot
     if json_carrot is not None and now - self.carrot_updated < 6.:
@@ -439,7 +439,7 @@ def main():
     navi_off = int(Params().get("OptechNaviLinkMode") or 1) == 0
   except (TypeError, ValueError):
     navi_off = False
-  # optech 2026-11-25: 0.2 s for NDA too (it was 1.0): 내비 연동 방식 1 TmapNda runs as NDA, and with 1.0 the built-in
+  # optech 2026-11-25: 0.2 s for NDA too (it was 1.0): 내비 연동 방식 1 RusiWay runs as NDA, and with 1.0 the built-in
   # camera DB and the distances were recomputed only once a second while no app sends
   sockWaitTime = 0.2
   send_time = sec_since_boot()
@@ -458,7 +458,7 @@ def main():
         sock.setblocking(False)
         app_sock = sock
 
-      # optech: carrot protocol (CarrotNavi / TmapNda) next to NDA, whenever a navigation app is in use
+      # optech: carrot protocol (CarrotNavi / RusiWay) next to NDA, whenever a navigation app is in use
       carrot_sock = None
       if not navi_off:
         try:
