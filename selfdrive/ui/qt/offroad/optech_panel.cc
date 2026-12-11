@@ -722,7 +722,7 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   QLabel *cam_note = optech_note(
     "● 과속카메라 앞 '감속 시작'에 정한 시간(처음 값 22초) 전부터 설정 속도를 조금씩 내려서, '감속 끝'(6초 전)까지 '목표 속도'(제한 속도의 %)에 맞춥니다. "
     "구간단속은 구간이 끝날 때까지 제한 속도를 지킵니다.\n"
-    "● 내비 연동(TmapNda·당근내비): 폰 내비 앱(TmapNda·당근내비)이 보내는 카메라 정보를 먼저 쓰고, 앱 정보가 없을 때는 내장 카메라 DB로 채웁니다.\n"
+    "● 내비 연동(RusiWay·당근내비): 폰 내비 앱(RusiWay·당근내비)이 보내는 카메라 정보를 먼저 쓰고, 앱 정보가 없을 때는 내장 카메라 DB로 채웁니다.\n"
     "● 내장 카메라 DB: 내비 앱 없이 기기 GPS와 전국 카메라 위치(약 3만 1천 대)로 찾습니다. "
     "이동식·새 카메라는 모르고, 반대 차로의 카메라에도 줄일 수 있습니다.\n"
     "● 오픈파일럿이 가감속을 맡는 차량은 속도를 줄입니다. 차의 순정 크루즈를 쓰는 차량은 화면에 CAM 표시만 됩니다 "
@@ -761,16 +761,16 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
           return (b.isEmpty() || HKG_BRANDS.contains(b)) ? CAM_HAPTIC_NAMES : CAM_HAPTIC_NAMES_OTHER;
         });
   cam_group.append(cam_haptic_btn);
-  // 내비 연동 방식 (OptechNaviLinkMode, same as optech-hkg since 2026-11-25) names the phone app: 0 사용 안 함, 1 TmapNda
+  // 내비 연동 방식 (OptechNaviLinkMode, same as optech-hkg since 2026-11-25) names the phone app: 0 사용 안 함, 1 RusiWay
   // (NDA 843 + carrot 7706), 2 당근내비 (carrot 7706). manager.py moves the old values (0 / 1 APM / 2 APM + 순정 / 3 NDA) once.
   cam_group.append(choice(drive, "OptechNaviLinkMode", "내비 연동 방식",
         "폰 내비 앱에서 카메라·과속방지턱·길안내 정보를 받습니다. 쓰는 앱에 맞춰 고르세요.\n"
         "사용 안 함: 내비 앱 정보를 받지 않고 내장 카메라 DB만 씁니다.\n"
-        "TmapNda: 앱의 오픈파일럿 연결이 당근 방식이든 NDA 방식이든 모두 받습니다. 주행 화면에는 어느 방식이든 TMAP으로 떠서 당근내비(CARROT)와 구별됩니다.\n"
+        "RusiWay(예전 이름 TmapNda): 앱의 오픈파일럿 연결이 당근 방식이든 NDA 방식이든 모두 받습니다. 주행 화면에는 어느 방식이든 TMAP으로 떠서 당근내비(CARROT)와 구별됩니다.\n"
         "당근내비: 당근 방식으로 받습니다.\n"
-        "TmapNda·당근내비 공통: 폰과 이 기기가 같은 와이파이(핫스팟)에 붙어 있어야 합니다. 앱 정보가 없을 때는 내장 카메라 DB로 채웁니다.\n"
+        "RusiWay·당근내비 공통: 폰과 이 기기가 같은 와이파이(핫스팟)에 붙어 있어야 합니다. 앱 정보가 없을 때는 내장 카메라 DB로 채웁니다.\n"
         "바꾼 뒤 재부팅해야 적용됩니다.",
-        {"사용 안 함", "TmapNda", "당근내비"}));
+        {"사용 안 함", "RusiWay", "당근내비"}));
   cam_group.append(toggle(drive, "OptechSpeedCam", "내장 카메라 DB",
          "내비 앱 없이 기기 GPS로 앞쪽 고정식 단속카메라(과속·신호과속·구간단속)를 찾습니다.\n"
          "전국 약 3만 1천 대(공공데이터, 2026년 10월)의 위치가 기기에 들어 있습니다. 구간단속은 구간이 끝날 때까지 제한속도를 지킵니다.\n\n"
@@ -1119,7 +1119,7 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
          "  일반(남색): 어댑티브 크루즈가 없는 차, 오픈파일럿은 조향만\n"
          "  롱컨(빨강): 어댑티브 크루즈가 없는 차에서 오픈파일럿이 가감속\n"
          "  E2E(청록): 오픈파일럿이 가감속하는 차에서 지금 주행 모델이 판단하며 가감속 (실험 모드, E2E 모드)\n"
-         "TMAP: TmapNda가 보내는 중 (NDA 방식, 당근 방식 모두)\n"
+         "TMAP: RusiWay가 보내는 중 (NDA 방식, 당근 방식 모두)\n"
          "CARROT: 당근내비가 보내는 중\n"
          "초록은 정보가 들어오는 중, 회색은 연결됐지만 아직 정보가 없음\n"
          "RADAR(주황): 레이더가 여러 물체를 보내는 차");

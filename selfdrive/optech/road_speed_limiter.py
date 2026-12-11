@@ -25,7 +25,7 @@ def sec_since_boot():
 
 def navi_mode():
   # 주행 > 과속카메라 > '내비 연동 방식' (OptechNaviLinkMode, same as optech-hkg since 2026-11-25): 0 사용 안 함,
-  # 1 TmapNda (NDA 843 + carrot 7706), 2 당근내비 (carrot 7706). (It was 0 / 1 APM / 2 APM + 순정 / 3 NDA; manager.py
+  # 1 RusiWay (NDA 843 + carrot 7706), 2 당근내비 (carrot 7706). (It was 0 / 1 APM / 2 APM + 순정 / 3 NDA; manager.py
   # moves old values once.) APM (APilotMan + Mappy) is no longer received.
   try:
     return int(Params().get("OptechNaviLinkMode", encoding="utf8") or 1)
@@ -40,7 +40,7 @@ class Port:
   RECEIVE_PORT = 2843
   LOCATION_PORT = BROADCAST_PORT
   # optech 2026-11-25: carrot protocol (carrotpilot carrot_man.py): the device announces itself on 7705 with its ip and
-  # receive port, the phone app (CarrotNavi = Tmap with carrot code, TmapNda) then sends Tmap SDK JSON to 7706 -
+  # receive port, the phone app (CarrotNavi = Tmap with carrot code, RusiWay) then sends Tmap SDK JSON to 7706 -
   # the same keys (nTBTTurnType, nSdiType, nRoadLimitSpeed ...) this file already reads from APM's "apilot" object
   CARROT_BROADCAST_PORT = 7705
   CARROT_RECEIVE_PORT = 7706
@@ -76,7 +76,7 @@ class RoadLimitSpeedServer:
     self.json_carrot = None
     self.cmd_ignored = False
     # optech 2026-11-25 (optech-hkg): APM (APilotMan, UDP 7707 / beacon 7708) is no longer received (APilotMan + Mappy
-    # can't be used any more). Only NDA (843 / beacon 2899) uses the app socket, in 내비 연동 방식 1 TmapNda
+    # can't be used any more). Only NDA (843 / beacon 2899) uses the app socket, in 내비 연동 방식 1 RusiWay
     self.nda = navi_mode() == 1
 
     broadcast = Thread(target=self.broadcast_thread, args=[])
@@ -249,9 +249,9 @@ class RoadLimitSpeedServer:
     """roadLimitSpeed.naviSource, by the port the data came in on (user 2026-11-25: show which link is on, not
     APM / APN): 1 carrot (7706) while it sends - its Tmap values are the ones used -, else 2 NDA (843) while that app
     sends, else 0. 6 s like the other timeouts in this file. (3 was APM, no longer received.)
-    4 (optech-hkg 714fc2a70 2026-12-06, testers: TmapNda showed CARROT): TmapNda in its carrot mode sends the same keys
+    4 (optech-hkg 714fc2a70 2026-12-06, testers: RusiWay showed CARROT): RusiWay in its carrot mode sends the same keys
     as 당근내비 on 7706 plus "navitype": "tmap" in every packet (its UdpSenderService.kt); 당근내비 (CarrotNavi) never
-    sends that key, so a packet with it = TmapNda over 7706 (screen TMAP). Display and logs only, the values are used
+    sends that key, so a packet with it = RusiWay over 7706 (screen TMAP). Display and logs only, the values are used
     the same way."""
     now = sec_since_boot()
     json_carrot = self.json_carrot
@@ -445,7 +445,7 @@ def main():
 
   with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
     try:
-      # the NDA app socket (843, else 2843) only in 내비 연동 방식 1 TmapNda. optech 2026-11-25: the APM
+      # the NDA app socket (843, else 2843) only in 내비 연동 방식 1 RusiWay. optech 2026-11-25: the APM
       # port 7707 is no longer opened (APilotMan + Mappy can't be used any more; it was also where a remote 'cmd' came in)
       app_sock = None
       if server.nda and not navi_off:
@@ -457,7 +457,7 @@ def main():
         sock.setblocking(False)
         app_sock = sock
 
-      # optech: carrot protocol (CarrotNavi / TmapNda) next to NDA, whenever a navigation app is in use
+      # optech: carrot protocol (CarrotNavi / RusiWay) next to NDA, whenever a navigation app is in use
       carrot_sock = None
       if not navi_off:
         try:

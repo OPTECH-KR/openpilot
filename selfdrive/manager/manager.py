@@ -100,7 +100,7 @@ def optech_lane_change_speed_floor(params) -> None:
 
 def optech_navi_link_migrate(params) -> None:
   """optech 2026-11-25 (same as optech-hkg): 내비 연동 방식 (OptechNaviLinkMode) names the phone app now: 0 사용 안 함,
-  1 TmapNda (NDA 843 + carrot 7706), 2 당근내비 (carrot 7706). It was 0 내비 안 씀 / 1 APM / 2 APM + 순정 / 3 NDA, and
+  1 RusiWay (NDA 843 + carrot 7706), 2 당근내비 (carrot 7706). It was 0 내비 안 씀 / 1 APM / 2 APM + 순정 / 3 NDA, and
   APM (APilotMan + Mappy) is no longer received. Old values move once, like optech-hkg's: 3 NDA -> 1, 1 APM and
   2 APM + 순정 -> 2, 0 stays. spst has no AutoNaviSpeedCtrl to tell an old 1 from a new 1, so OptechNaviLinkVer "2"
   marks a device that has the new meaning (a new install gets it before the defaults are written: nothing to move)."""
@@ -207,7 +207,7 @@ def manager_init() -> None:
     ("LateralTorqueAccelFactor", "2500"),
     ("LateralTorqueFriction", "100"),
     # optech-hkg stage 2 (same first values as optech-hkg)
-    ("OptechNaviLinkMode", "1"),            # 주행 > 과속카메라 > 내비 연동 방식 (0 사용 안 함, 1 TmapNda, 2 당근내비)
+    ("OptechNaviLinkMode", "1"),            # 주행 > 과속카메라 > 내비 연동 방식 (0 사용 안 함, 1 RusiWay, 2 당근내비)
     ("HapticFeedbackWhenSpeedCamera", "0"), # 과속 단속 알림 (0 off, 1 핸들 진동, 2 계기판, 3 화면)
     ("OptechSignalEnable", "1"),            # 주행 > 신호등 > 신호등 사용
     ("OptechGreenAlert", "1"),              # 주행 > 신호등 > 초록불 알림

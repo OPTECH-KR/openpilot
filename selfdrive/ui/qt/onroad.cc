@@ -639,7 +639,7 @@ void AnnotatedCameraWidget::updateState(const UIState &s) {
     optech_lead_radar = lead.getRadar();
   }
   optech_radar_tracks = sm.alive("liveTracks") && sm["liveTracks"].getLiveTracks().size() > 1;
-  // navigation app (TmapNda / 당근내비, selfdrive/optech/road_speed_limiter.py): sent about 5 times a second
+  // navigation app (RusiWay / 당근내비, selfdrive/optech/road_speed_limiter.py): sent about 5 times a second
   const bool navi = sm.rcv_frame("roadLimitSpeed") > 0 && (sm.frame - sm.rcv_frame("roadLimitSpeed")) < 2 * UI_FREQ;
   if (navi) {
     const auto road = sm["roadLimitSpeed"].getRoadLimitSpeed();
@@ -653,7 +653,7 @@ void AnnotatedCameraWidget::updateState(const UIState &s) {
     optech_bump = road.getXSpdLimit() > 0 && road.getXSpdDist() > 0 && (road.getXSignType() == 124 || road.getCamType() == 22);
     optech_bump_dist = optech_bump ? road.getXSpdDist() : 0;
     // road name at the bottom centre (optech-hkg 2026-11-27 f9fff8a52): when the map data (mapd) has none, the name
-    // the navigation app sends (road_speed_limiter xRoadName: 당근내비 / TmapNda in carrot mode, szPosRoadName). The
+    // the navigation app sends (road_speed_limiter xRoadName: 당근내비 / RusiWay in carrot mode, szPosRoadName). The
     // limiter adds its debug values after a ':' - only the part before it. Only while the app is linked.
     const QString navi_road = QString::fromStdString(road.getXRoadName()).section(':', 0, 0).trimmed();
     if (roadName.isEmpty() && optech_navi_active > 0 && !navi_road.isEmpty()) setProperty("roadName", navi_road);
@@ -1382,7 +1382,7 @@ void AnnotatedCameraWidget::drawOptechHud(QPainter &p) {
       badge(lbl, lc);
     }
     // navigation link by the port the data came in on (roadLimitSpeed.naviSource): CARROT (1, 7706: 당근내비), TMAP
-    // (2, 843: TmapNda in NDA mode; 4, 7706: TmapNda in carrot mode, told apart by its "navitype" key since optech-hkg
+    // (2, 843: RusiWay in NDA mode; 4, 7706: RusiWay in carrot mode, told apart by its "navitype" key since optech-hkg
     // 2026-12-06); green while it delivers, grey while linked with nothing yet
     {
       const QColor app(0, 170, 0, 230), idle(110, 110, 110, 220);
@@ -1630,7 +1630,7 @@ void AnnotatedCameraWidget::drawOptechHud(QPainter &p) {
       if (optech_right_blinker) optech_chevron(p, rx0 + i * gap, y, w, h, true, col);
     }
   }
-  // navigation turn guidance right under the speed (TmapNda / 당근내비)
+  // navigation turn guidance right under the speed (RusiWay / 당근내비)
   if (optech_navi_active > 0 && optech_turn > 0) {
     int arrow = 0;
     QString label;
