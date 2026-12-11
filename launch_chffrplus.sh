@@ -245,6 +245,14 @@ function launch {
   # write tmux scrollback to a file
   #tmux capture-pane -pq -S-1000 > /tmp/launch_log
 
+  # OPTECH release with the build inside (2026-12-11, testers: the first install builds for too long): the release
+  # branch tip carries the built files and the tracked mark .optech_prebuilt, so its commit counts as built here.
+  # '빠른 부팅' off (OpkrPrebuiltOn 0) still builds; a branch without the mark (the -dev branches) builds as before.
+  if [ -f "$BASEDIR/.optech_prebuilt" ] && [ "$(cat /data/params/d/OpkrPrebuiltOn 2>/dev/null)" != "0" ] && \
+     git -C "$BASEDIR" ls-files --error-unmatch .optech_prebuilt > /dev/null 2>&1; then
+    git -C "$BASEDIR" rev-parse HEAD > "$BASEDIR/.prebuilt_commit" 2>/dev/null && touch "$BASEDIR/prebuilt"
+  fi
+
   # fast boot: keep prebuilt only while the code is the same commit that was built
   if [ -f "$BASEDIR/prebuilt" ]; then
     CUR_COMMIT=$(git -C "$BASEDIR" rev-parse HEAD 2>/dev/null)
