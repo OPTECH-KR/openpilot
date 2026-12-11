@@ -85,6 +85,7 @@ class CruiseHelper:
     self.longActiveUser = 0
     self.car_scc_prev = False    # the car's SCC on last frame (stock SCC: stock_scc_follow)
     self.stock_sync_frames = 0   # stock SCC: frames left to take the car's set speed after it came on
+    self.stock_follow_pending = False  # stock SCC: the car's SCC came on during braking, speed control on after it
     self.preBrakePressed = False
     self.preGasPressedMax = 0.0
     self.gasPressedCount = 0
@@ -916,17 +917,37 @@ class CruiseHelper:
     """carrot's cruise button rule on stock-SCC cars (pcmCruise): the cruise button gave steering only (or a short
     CANCEL paused speed control), and the driver's SET/RES turn the car's own SCC on -> openpilot's speed control
     (set speed through the buttons, curve / camera slow-down, RES after the brake) comes on with it. For about 0.5 s
-    the set speed follows the car's, so openpilot does not press the buttons toward an old value."""
+    the set speed follows the car's, so openpilot does not press the buttons toward an old value.
+    2026-12-11 Kona EV tester: SET pressed while stopped with the brake held - the car's SCC came on during braking,
+    the follow was skipped and the one-frame rising edge was gone: openpilot kept its old set speed (69), stepped the
+    car's set speed from 30 up to it one press at a time, pushed the driver's short +/- back and left speed control
+    paused until the cruise was turned off. Now the car's SCC coming on during braking (EV regen too) takes the car's
+    set speed at once and keeps following it while the brake is held; brake off with the car's SCC still on -> speed
+    control on, as with SET while driving. The car's SCC going off first cancels it."""
     if not controls.CP.pcmCruise:
       return longActiveUser, v_cruise_kph
-    if car_scc_rising and longActiveUser <= 0 and not brakePressed:
+    car_set = CS.cruiseState.speed * CV.MS_TO_KPH
+    if not CS.cruiseState.enabled:
+      self.stock_follow_pending = False
+    elif car_scc_rising and longActiveUser <= 0 and brakePressed:
+      self.stock_follow_pending = True
+      diag_write(f"cruise: car SCC on while braking -> set speed follows the car, speed control on after the brake "
+                 f"(stock SCC, car set {car_set:.0f} km/h, {self.v_ego_kph} km/h now)")
+    if self.stock_follow_pending and not brakePressed:
+      self.stock_follow_pending = False
+      if longActiveUser <= 0:
+        longActiveUser = 1
+      self.stock_sync_frames = int(0.5 / DT_CTRL)
+      diag_write(f"cruise: brake off, car SCC still on -> speed control on (stock SCC, car set {car_set:.0f} km/h, "
+                 f"{self.v_ego_kph} km/h now)")
+    elif car_scc_rising and longActiveUser <= 0 and not brakePressed:
       longActiveUser = 1
       self.stock_sync_frames = int(0.5 / DT_CTRL)
       diag_write(f"cruise: car SCC on -> speed control on (stock SCC, car set "
-                 f"{CS.cruiseState.speed * CV.MS_TO_KPH:.0f} km/h, {self.v_ego_kph} km/h now)")
-    if self.stock_sync_frames > 0:
-      self.stock_sync_frames -= 1
-      car_set = CS.cruiseState.speed * CV.MS_TO_KPH
+                 f"{car_set:.0f} km/h, {self.v_ego_kph} km/h now)")
+    if self.stock_follow_pending or self.stock_sync_frames > 0:
+      if self.stock_sync_frames > 0:
+        self.stock_sync_frames -= 1
       v_cruise_kph = car_set if car_set >= self.cruiseSpeedMin else self.v_ego_kph_set
     return longActiveUser, v_cruise_kph
 
@@ -1189,6 +1210,7 @@ class CruiseHelper:
 
     if not controls.enabled:
       self.brake_paused = False
+      self.stock_follow_pending = False
     self.preBrakePressed = brakePressed
     self.xState_prev = self.xState
     if self.v_ego_kph < 20.0:
