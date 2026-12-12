@@ -2,6 +2,7 @@ import importlib
 import os
 import signal
 import struct
+import sys
 import time
 import subprocess
 from typing import Optional, List, ValuesView
@@ -56,6 +57,12 @@ def launcher(proc: str, name: str) -> None:
     except Exception:
       pass
     raise
+  finally:
+    # diag lines still queued for the helper thread (drivelog.diag_write, 2026-12-12) go to the file first:
+    # multiprocessing ends this child with os._exit, so the atexit flush would not run
+    drivelog = sys.modules.get("selfdrive.carrot.tools.drivelog")
+    if drivelog is not None and hasattr(drivelog, "diag_flush"):
+      drivelog.diag_flush(1.0)
 
 
 def nativelauncher(pargs: List[str], cwd: str, name: str) -> None:

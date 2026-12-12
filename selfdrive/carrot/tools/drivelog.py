@@ -15,8 +15,11 @@ so the CPU cost stays small. The newest KEEP_FILES files are kept.
 
 Read later over SSH:  ls /data/drivelog  /  cat /data/drivelog/<file>
 """
+import atexit
 import datetime
 import os
+import queue
+import threading
 import time
 
 import cereal.messaging as messaging
@@ -146,18 +149,93 @@ def esc_frames_summary(frames):
 
 DIAG_FILE = os.path.join(LOG_DIR, "diag.txt")
 DIAG_MAX_BYTES = 2_000_000
+DIAG_QUEUE_MAX = 1000  # lines waiting for the storage in one process; more are dropped (and counted in the file)
+
+# diag lines are written by a helper thread (one per process, started by the first line), 2026-12-12: Soul EV
+# 15:38:48 and 12-08 07:58:32 '레이더 오류' = radard waited ~0.45 s inside its own diag file write (the storage was
+# slow for a moment; the drive record stopped at the same instant), radarState came > 0.5 s late -> radarFault.
+# controlsd (100 Hz), the planners and radard now only queue the line and go on; comma / StarPilot radard write no
+# files at all (cloudlog -> logmessaged). File I/O releases the Python lock, so the waiting helper holds nobody up.
+_diag_lock = threading.Lock()
+_diag_queue = None
+_diag_pid = None
+_diag_dropped = 0
+
+
+def _diag_stamp():
+  return f"{datetime.datetime.now():%m-%d %H:%M:%S.%f}"[:-3]
+
+
+def _diag_writer(q):
+  global _diag_dropped
+  while True:
+    lines = [q.get()]
+    try:
+      while True:  # everything already waiting goes into the same open / close
+        try:
+          lines.append(q.get_nowait())
+        except queue.Empty:
+          break
+      with _diag_lock:
+        dropped, _diag_dropped = _diag_dropped, 0
+      text = "".join(lines)
+      if dropped:
+        text += f"{_diag_stamp()} diag: {dropped} lines dropped (storage slow, {DIAG_QUEUE_MAX} were waiting)\n"
+      os.makedirs(LOG_DIR, exist_ok=True)
+      mode = "w" if os.path.isfile(DIAG_FILE) and os.path.getsize(DIAG_FILE) > DIAG_MAX_BYTES else "a"
+      with open(DIAG_FILE, mode, encoding="utf8") as f:
+        f.write(text)
+    except Exception:  # noqa: BLE001
+      pass
+    finally:
+      for _ in lines:
+        q.task_done()
+
+
+def _diag_start():
+  """This process's queue; a new one (and helper thread) after a fork, as threads do not survive it."""
+  global _diag_queue, _diag_pid
+  pid = os.getpid()
+  if _diag_queue is None or _diag_pid != pid:
+    with _diag_lock:
+      if _diag_queue is None or _diag_pid != pid:
+        q = queue.Queue(maxsize=DIAG_QUEUE_MAX)
+        threading.Thread(target=_diag_writer, args=(q,), name="diag_write", daemon=True).start()
+        _diag_queue, _diag_pid = q, pid
+  return _diag_queue
 
 
 def diag_write(text):
-  """Append one diagnostic line (controlsd: which services made commIssue / radarFault). Only called on a change,
-  never raises, and starts over when the file passes DIAG_MAX_BYTES."""
+  """Queue one diagnostic line for diag.txt and return at once (controlsd: which services made commIssue /
+  radarFault, ...). The time stamp is taken here, when it happened; the helper thread writes it. Never raises; the
+  file starts over when it passes DIAG_MAX_BYTES."""
+  global _diag_dropped
   try:
-    os.makedirs(LOG_DIR, exist_ok=True)
-    mode = "w" if os.path.isfile(DIAG_FILE) and os.path.getsize(DIAG_FILE) > DIAG_MAX_BYTES else "a"
-    with open(DIAG_FILE, mode, encoding="utf8") as f:
-      f.write(f"{datetime.datetime.now():%m-%d %H:%M:%S.%f}"[:-3] + f" {text}\n")
+    line = f"{_diag_stamp()} {text}\n"
+    try:
+      _diag_start().put_nowait(line)
+    except queue.Full:
+      with _diag_lock:
+        _diag_dropped += 1
   except Exception:  # noqa: BLE001
     pass
+
+
+def diag_flush(timeout=1.0):
+  """Wait up to timeout s until this process's queued lines are in the file. Called when a process ends
+  (selfdrive/manager/process.py launcher: multiprocessing ends a child with os._exit, so atexit does not run there)."""
+  try:
+    q = _diag_queue
+    if q is None or _diag_pid != os.getpid():
+      return
+    end = time.monotonic() + timeout
+    while q.unfinished_tasks and time.monotonic() < end:
+      time.sleep(0.01)
+  except Exception:  # noqa: BLE001
+    pass
+
+
+atexit.register(diag_flush)
 
 
 def b(x):
