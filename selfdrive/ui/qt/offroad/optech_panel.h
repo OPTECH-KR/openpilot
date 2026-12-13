@@ -80,6 +80,8 @@ private:
   OptechValueControl *lane_center_strength = nullptr;  // 차선 가운데 맞추기 세기 (only while the toggle is on)
   QList<QWidget *> toyota_items, vag_items, bolt_items, hkg_items;
   QList<QWidget *> non_hkg_items;  // shown unless the car is a Hyundai / Kia / Genesis (e.g. dp_alka '사용 방식')
+  QList<QWidget *> gm_rule_items;  // 2026-12-13 GM under the cruise rule (gm/values.gm_cruise_rule): the button note;
+                                   // '사용 방식' is hidden there (non_hkg_items)
   QList<QWidget *> ray_items, porter_items;  // cars without SCC with their own settings (optech-hkg)
   QLabel *non_scc_note = nullptr;            // the trims without SCC (… NO SCC)
   QList<QWidget *> cam_group;      // 과속카메라: shown while 카메라 감속 is on

@@ -245,6 +245,8 @@ static const QStringList BRAND_HIDDEN = {"COMMA", "mock"};
 // Hyundai / Kia / Genesis come from dp_car_list "hkg_menu" (selfdrive/car/hyundai/car_menu.py): normal CAN cars only,
 // already in menu order (model family, then year), with optech-hkg names. The cars are not sorted again here.
 static const QStringList HKG_BRANDS = {"HYUNDAI", "KIA", "GENESIS"};
+// car name brands of selfdrive/car/gm/values.py, and "GM" = carName gm when auto detected (currentBrand)
+static const QStringList GM_BRANDS = {"CHEVROLET", "GMC", "CADILLAC", "BUICK", "HOLDEN", "GM"};
 // the menu tabs (the web page uses the same names). 'HKG' (user 2026-12-04: Hyundai, Kia and Genesis all use it, so not
 // '현대') holds every setting that only works on those cars; its button shows only for them (and while the car is not known)
 static const QStringList OPTECH_TAB_NAMES = {"시작", "주행", "속도", "조향", "화면", "고급", "HKG"};
@@ -532,10 +534,13 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   QLabel *pedal_section = optech_section("페달 (comma 페달 장치)");
   start->addItem(pedal_section);
   bolt_items.append(pedal_section);
-  bolt_items.append(toggle(start, "BoltPedal", "페달 사용",
+  ParamControl *bolt_pedal = toggle(start, "BoltPedal", "페달 사용",
     "comma 페달 장치를 단 경우에만 켜세요(스타파일럿 볼트 EV 방식). 켜면 openpilot이 가속페달로 가감속을 맡습니다. "
     "기어는 L(원페달) 모드여야 하고(아래 'D 모드에서도 사용'을 켜면 D도 됩니다), 차의 크루즈 메인 버튼은 꺼 둔 채 SET 또는 RES 버튼으로 켭니다. "
-    "브레이크 장치가 없어 감속은 회생제동만큼만 됩니다. 페달 장치가 인식되지 않으면 켜 두어도 조향만 합니다. 재부팅해야 적용됩니다."));
+    "브레이크 장치가 없어 감속은 회생제동만큼만 됩니다. 페달 장치가 인식되지 않으면 켜 두어도 조향만 합니다. 재부팅해야 적용됩니다.");
+  bolt_items.append(bolt_pedal);
+  // 2026-12-13: with the pedal the 주행 tab shows '사용 방식', without it the GM button note (updateBrandItems)
+  QObject::connect(bolt_pedal, &ToggleControl::toggleFlipped, [=]() { updateBrandItems(); });
   bolt_items.append(value(start, "BoltPedalMax", "페달 최대 밟는 양",
     "openpilot이 가속페달을 최대 몇 %까지 밟을지 정합니다. 처음에는 낮게 시작해 보세요. 20~100%, 기본 100%(스타파일럿 그대로). "
     "저속에서는 스타파일럿이 따로 정한 상한(정지 근처 20%부터)이 먼저 적용됩니다.",
@@ -628,6 +633,24 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   optech_web_choice(engage_mode_btn, "dp_alka", engage_names, {"0", "1"}, true);
   drive->addItem(engage_mode_btn);
   non_hkg_items.append(engage_mode_btn);
+  // 2026-12-13 GM: the same cruise button rule as Hyundai / Kia / Genesis (gm/values.gm_cruise_rule, every GM car but
+  // the Bolt EV with the comma pedal) instead of '사용 방식' (updateBrandItems hides it there)
+  QLabel *gm_button_note = new QLabel(
+    "쉐보레·GMC·캐딜락 버튼 사용법 (현대·기아와 같은 규칙)\n"
+    "● 크루즈(메인) 버튼: 조향만 켭니다. 켜져 있을 때 누르면 조향과 가감속이 모두 꺼집니다. "
+    "스마트 크루즈(ACC) 차, 일반 크루즈만 있는 차, openpilot 가감속을 쓰는 차 모두 같습니다.\n"
+    "● SET / RES: 가감속을 켭니다. 조향이 꺼져 있었으면 같이 켜집니다. "
+    "차의 크루즈를 쓰는 차는 차의 크루즈가 속도를 맡고, openpilot 가감속을 쓰는 차는 openpilot이 맡습니다.\n"
+    "● CANCEL: 짧게 누르면 가감속만 꺼지고 조향은 남습니다. 0.4초 넘게 누르면 모두 꺼집니다.\n"
+    "● 브레이크: 가감속만 꺼지고 조향은 남습니다. 다시 켤 때는 SET이나 RES를 누르세요.\n"
+    "차의 크루즈가 일반 크루즈 모드여도 조향은 켜집니다. 조향만 켜져 있어도 운전자 감시는 그대로 동작합니다. "
+    "comma 페달을 단 볼트 EV만 예전 그대로이고, 그 차에서는 이 설명 대신 '사용 방식'이 보입니다.");
+  gm_button_note->setWordWrap(true);
+  gm_button_note->setStyleSheet("font-size: 36px; color: #E0E0E0; background-color: #333333; border-radius: 10px; "
+                                "padding: 20px; margin: 10px 0px;");
+  gm_button_note->setProperty("optechNote", true);
+  drive->addItem(gm_button_note);
+  gm_rule_items.append(gm_button_note);
   // Hyundai / Kia / Genesis: optech-hkg's cruise button rule instead of '사용 방식' (selfdrive/car/hyundai/values.py
   // optech_cruise_rule, interface.py cruise_rule_events, controlsd update_long_pause); the note says how the buttons work.
   // 2026-12-13 (the owner's rule for every car, optech_steer_engage.py): the cruise button = steering only, SET / RES =
@@ -1419,7 +1442,13 @@ void OptechPanel::updateBrandItems() {
     w->setVisible(hkg_car && gas_resume);
     w->setProperty("optechShowIf", hkg_car ? "OptechGasResume=1" : "");
   }
-  for (auto w : non_hkg_items) w->setVisible(!HKG_BRANDS.contains(brand));
+  // 2026-12-13 GM under the cruise rule (gm/values.gm_cruise_rule): the button note instead of '사용 방식' (dp_alka),
+  // except the Bolt EV with the comma pedal (BoltPedal on the 볼트 EV page)
+  const bool gm_pedal = QString::fromStdString(params.get("dp_car_assigned")).trimmed() == BOLT_CC_CAR &&
+                        params.getBool("BoltPedal");
+  const bool gm_rule = GM_BRANDS.contains(brand) && !gm_pedal;
+  for (auto w : gm_rule_items) w->setVisible(gm_rule);
+  for (auto w : non_hkg_items) w->setVisible(!HKG_BRANDS.contains(brand) && !gm_rule);
   // the HKG tab only for those cars; other cars leave it if it was open (its items are hidden, so the web has no HKG tab)
   if (tab_btns.size() > HKG_TAB) {
     tab_btns[HKG_TAB]->setVisible(hkg_car);
