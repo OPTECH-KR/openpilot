@@ -122,6 +122,12 @@ class HyundaiFlags(IntFlag):
   # FLAG_HYUNDAI_FREE_LONG), openpilot sends SCC / FCA itself, the lead comes from the camera only (no radar points).
   # The car's own forward collision braking is off while this is on
   FREE_LONG = 16777216
+  # '조향 버튼으로 조향 켜기' (optech 2026-12-13, menu 'OptechSteerButton'; Sonata DN8 tester: steering only without the
+  # car's SCC): carstate reads the LFA button - BCM_PO_11 (913) LFA_Pressed, or on cars without 913 the lane button
+  # CLU13 CF_Clu_LdwsLkasSW - and controlsd turns steering only on / off with it (optech_steer_engage.py). Not on cars
+  # whose panda allows control only from SET / RES (safety mode hyundai with openpilot long)
+  STEER_BUTTON = 33554432
+  STEER_BUTTON_913 = 67108864  # ... the car has BCM_PO_11 (913) on bus 0: its LFA_Pressed is the button
 
 
 class CAR:

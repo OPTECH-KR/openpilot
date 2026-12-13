@@ -25,7 +25,7 @@ from selfdrive.controls.lib.latcontrol_indi import LatControlINDI
 from selfdrive.controls.lib.latcontrol_lqr import LatControlLQR
 from selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
 from selfdrive.controls.lib.latcontrol_torque import LatControlTorque
-from selfdrive.controls.lib.events import Events, ET
+from selfdrive.controls.lib.events import Events, ET, EVENTS
 from selfdrive.controls.lib.alertmanager import AlertManager, set_offroad_alert
 from selfdrive.controls.lib.vehicle_model import VehicleModel
 from selfdrive.locationd.calibrationd import Calibration
@@ -34,6 +34,7 @@ from selfdrive.manager.process_config import managed_processes
 from selfdrive.controls.lib.cruise_helper import CruiseHelper, engage_long_user
 from selfdrive.controls.lib.optech_resume import StandstillResumeGate
 from selfdrive.controls.lib.blinker_steer_pause import BlinkerSteerPause
+from selfdrive.controls.lib.optech_steer_engage import SteerEngage, MAIN_OFF_OK
 
 GearShifter = car.CarState.GearShifter
 
@@ -250,6 +251,16 @@ class Controls:
     self.mdps_main_armed = False
     self.mdps_main_prev = False
     self.mdps_main_wait = 0
+    # 2026-12-13 how steering comes on, every car (optech_steer_engage.py): SCC2 long mod / Ray pedal cruise main =
+    # steering only, '조향 버튼으로 조향 켜기' (the LFA button), '자동 조향' (steering only 2 s after D)
+    is_hkg = self.CP.carName == "hyundai"
+    self.steer_engage = SteerEngage(self.CP,
+                                    steer_button=is_hkg and bool(self.CP.flags & HyundaiFlags.STEER_BUTTON.value),
+                                    auto_steer=is_hkg and Params().get_bool("OptechAutoSteer"),
+                                    scc2_long=is_hkg and self.CP.openpilotLongitudinalControl and self.CP.sccBus == 2,
+                                    ray_pedal=self.ray_pedal)
+    if self.steer_engage.auto_on:
+      self.enableAutoEngage = 0  # '자동 조향' replaces 오토인게이지 (steering only instead of both)
     self.right_lane_visible = False
     self.left_lane_visible = False
 
@@ -293,6 +304,8 @@ class Controls:
     """Compute carEvents from carState"""
 
     self.events.clear()
+    # how steering comes on (optech_steer_engage): the driver's buttons and the car's cruise main, every frame
+    self.steer_engage.update(CS, self.car_main_on(CS), self.enabled)
 
     # Add startup event
     if self.startup_event is not None:
@@ -331,6 +344,11 @@ class Controls:
     # Add car events, ignore if CAN isn't valid
     if CS.canValid:
       self.events.add_from_msg(CS.events)
+
+    # '조향 버튼으로 조향 켜기': the LFA button with steering only on turns it off (speed control on: nothing)
+    if self.steer_engage.off_request(self.enabled, self.cruise_helper.longActiveUser):
+      self.events.add(EventName.buttonCancel)
+      diag_write(f"cruise: steering button with steering only on -> off ({CS.vEgo * 3.6:.0f} km/h)")
 
     # Create events for battery, temperature, disk space, and memory
     if EON and (self.sm['peripheralState'].pandaType != PandaType.uno) and \
@@ -713,7 +731,15 @@ class Controls:
         self.mdps_main_wait = 0
       if mdps_main:
         autoEngage = True
-      if self.events.any(ET.ENABLE) or autoEngage:
+      # how steering comes on (optech_steer_engage): the car's cruise main (SCC2 long mod, Ray pedal), the LFA button,
+      # '자동 조향' -> steering only. The LFA button / '자동 조향' may engage with the car's cruise main off.
+      steer_src = None
+      if not (self.events.any(ET.ENABLE) or autoEngage):
+        no_entry_main_off_ok = any(e != EventName.wrongCarMode and ET.NO_ENTRY in EVENTS.get(e, {}) for e in self.events.names)
+        steer_src = self.steer_engage.engage_request(CS, self.events.any(ET.NO_ENTRY), no_entry_main_off_ok)
+        if steer_src in MAIN_OFF_OK:
+          self.events.events = [e for e in self.events.events if e != EventName.wrongCarMode]
+      if self.events.any(ET.ENABLE) or autoEngage or steer_src:
         if self.events.any(ET.NO_ENTRY):
           self.current_alert_types.append(ET.NO_ENTRY)
 
@@ -740,15 +766,31 @@ class Controls:
           if mdps_main:
             self.cruise_helper.longActiveUser = 0  # the main button: steering only (SET / RES add speed control)
             diag_write(f"cruise: MDPS 저속개조 - cruise main on -> steering back on by itself ({CS.vEgo * 3.6:.0f} km/h)")
+          # the cruise main / LFA button / '자동 조향', and the SCC2 radar's SCC turned on by the cruise button (no SET /
+          # RES) -> steering only (2026-12-13 rule)
+          self.cruise_helper.longActiveUser, src = self.steer_engage.on_engaged(steer_src, self.car_main_on(CS),
+                                                                                self.events.names, self.cruise_helper.longActiveUser)
           diag_write(f"cruise: engaged, {'steering + speed control' if self.cruise_helper.longActiveUser > 0 else 'steering only'} "
                      f"({'openpilot long' if self.CP.openpilotLongitudinalControl else 'stock SCC'}, car SCC "
-                     f"{'on' if CS.cruiseState.enabled else 'off'}, {CS.vEgo * 3.6:.0f} km/h)")
+                     f"{'on' if CS.cruiseState.enabled else 'off'}, {CS.vEgo * 3.6:.0f} km/h{', by ' + src if src else ''})")
 
     # Check if openpilot is engaged and actuators are enabled
     self.enabled = self.state in ENABLED_STATES
     self.active = self.state in ACTIVE_STATES
     if self.active:
       self.current_alert_types.append(ET.WARNING)
+    # steering from the LFA button / '자동 조향' with the car's cruise main still off: the car interface skips the
+    # main-off disengage (wrongCarMode, pcmDisable) and the cruise button's cancel (interfaces.py, hyundai interface.py)
+    self.CI.optech_steer_hold = self.steer_engage.hold(self.enabled)
+
+  def car_main_on(self, CS):
+    """The car's own cruise main for optech_steer_engage: the Ray pedal's stock cruise ready / on, the SCC2 radar's
+    MainMode_ACC (cruiseState.available falls back to 'ACC not disabled' there), else cruiseState.available."""
+    if self.ray_pedal:
+      return bool(getattr(self.CI.CS, "pedal_cruise_blocked", False))
+    if self.steer_engage.scc2_long:
+      return bool(getattr(self.CI.CS, "scc2_radar_main", False))
+    return bool(CS.cruiseState.available)
 
   def k5jf_main_first(self, CS):
     """K5 JF 2016-2019, SCC2 long mod (tester 2026-12-06/07, user '크루즈 먼저 안내'): openpilot's speed control only
