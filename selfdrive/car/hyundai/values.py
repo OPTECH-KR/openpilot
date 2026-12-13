@@ -87,6 +87,12 @@ class HyundaiFlags(IntFlag):
   # as 60 km/h while steering slower) there and MDPS12 to the camera
   MDPS_BUS1 = 262144
   SAS_BUS1 = 524288  # ... SAS11 (the steering angle) on that line too
+  # '조향 버튼으로 조향 켜기' (optech-hkg 2026-12-13, menu 'OptechSteerButton'; Sonata DN8 tester: steering only without
+  # the car's SCC): carstate reads the LFA button - BCM_PO_11 (913) LFA_Pressed, or on cars without 913 the lane button
+  # CLU13 CF_Clu_LdwsLkasSW - and controlsd turns steering only on / off with it (optech_steer_engage.py). CAN cars
+  # under the cruise button rule only (their panda steers without SET / RES)
+  STEER_BUTTON = 1048576
+  STEER_BUTTON_913 = 2097152  # ... the car has BCM_PO_11 (913) on bus 0: its LFA_Pressed is the button
 
 
 class CAR(StrEnum):

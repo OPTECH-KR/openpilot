@@ -185,6 +185,8 @@ def manager_init() -> None:
     ("dp_long_personality_btn", "0"),
     ("dp_lat_lane_change_assist_speed", "20"),
     ("OptechBlinkerSteerPause", "0"),   # 조향 > 깜빡이 켜면 조향 잠시 멈춤 (optech-hkg 12-10), 기본 꺼짐
+    ("OptechSteerButton", "0"),   # HKG > 조향 버튼으로 조향 켜기 (optech-hkg 12-13, optech_steer_engage.py), 기본 꺼짐
+    ("OptechAutoSteer", "0"),     # HKG > 자동 조향 (optech-hkg 12-13), 기본 꺼짐
     # optech-hkg menu items (same keys and first values as optech-hkg)
     ("OptechLdwsCar", "0"),             # 토글 > LDWS 차량 (LKAS11 CF_Lkas_LdwsOpt_USM = 3)
     ("OptechSettingsTimeout", "180"),   # 화면 > 화면 유지 시간 (seconds, -1 항상)

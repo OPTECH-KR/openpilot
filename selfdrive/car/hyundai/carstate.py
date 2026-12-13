@@ -56,6 +56,15 @@ class CarState(CarStateBase):
     self.scc2_not_modded = False  # '롱컨' on, but the radar is on the car side (no harness mod): openpilot stops sending
     self.scc11 = self.scc12 = self.scc13 = self.scc14 = None
     self.radar_aeb = False  # the radar's SCC12 asks for emergency braking: its own SCC12 goes to the car (panda)
+    self.scc2_radar_main = False  # '롱컨': the radar's SCC11 MainMode_ACC (controlsd car_main_on, 2026-12-13)
+    # '조향 버튼으로 조향 켜기' (HyundaiFlags.STEER_BUTTON, optech-hkg 2026-12-13): the LFA button (913) or the lane button
+    self.steer_btn_on = bool(CP.flags & HyundaiFlags.STEER_BUTTON)
+    self.steer_btn_913 = bool(CP.flags & HyundaiFlags.STEER_BUTTON_913)
+    self.steer_btn_held = False
+    self.steer_btn_neutral = False  # seen released once: a button held (or a bit stuck on) since start is no press
+    self.steer_btn_change = None    # this frame: True pressed / False released (interface.py -> altButton1), else None
+    self.steer_btn_raw = None       # (LFA_Pressed, CF_Clu_LdwsLkasSW) last written to the drive diag
+    self.steer_btn_logs = 0
     self.nexo_gear = GearShifter.unknown
     self.tpms = [0., 0., 0., 0.]  # optech 주행 화면 (psi; controlsd puts it in controlsStateExt)
     can_define = CANDefine(DBC[CP.carFingerprint]["pt"])
@@ -290,6 +299,7 @@ class CarState(CarStateBase):
       self.scc14 = copy.copy(cp_cam.vl["SCC14"]) if cp_cam.ts_nanos["SCC14"]["ACCMode"] > 0 else None
       self.radar_aeb = self.scc12["CR_VSM_DecCmd"] != 0 or self.scc12["AEB_CmdAct"] != 0 or \
                        self.scc12["CF_VSM_DecCmdAct"] != 0
+      self.scc2_radar_main = self.scc11["MainMode_ACC"] == 1  # the radar follows the car's cruise main button
 
     # save the entire LKAS11 and CLU11
     self.lkas11 = copy.copy(cp_cam.vl["LKAS11"])
@@ -299,8 +309,33 @@ class CarState(CarStateBase):
     self.prev_cruise_buttons = self.cruise_buttons[-1]
     self.cruise_buttons.extend(cp.vl_all["CLU11"]["CF_Clu_CruiseSwState"])
     self.main_buttons.extend(cp.vl_all["CLU11"]["CF_Clu_CruiseSwMain"])
+    self.steer_btn_change = None
+    if self.steer_btn_on:
+      self.update_steer_button(cp)
 
     return ret
+
+  def update_steer_button(self, cp):
+    """'조향 버튼으로 조향 켜기' (optech-hkg 2026-12-13): the LFA button - BCM_PO_11 (913) LFA_Pressed, or on cars without
+    913 the lane button CLU13 CF_Clu_LdwsLkasSW (both are held-while-pressed bits in StarPilot, which reads the same two;
+    the Sonata DN8 uses 913 only there). Every sample since the last frame counts, so a short press is not missed. A
+    press counts only after the bit was seen released once (held since start / stuck on -> nothing). Both raw bits go to
+    the drive diag when they change (first 200), to check on real cars what the lane button does."""
+    msg, sig = ("BCM_PO_11", "LFA_Pressed") if self.steer_btn_913 else ("CLU13", "CF_Clu_LdwsLkasSW")
+    samples = cp.vl_all[msg][sig]
+    held = bool(any(samples)) if len(samples) else self.steer_btn_held
+    if not held:
+      self.steer_btn_neutral = True
+    if held != self.steer_btn_held and self.steer_btn_neutral:
+      self.steer_btn_change = held
+    self.steer_btn_held = held
+    raw = (int(cp.vl["BCM_PO_11"]["LFA_Pressed"]), int(cp.vl["CLU13"]["CF_Clu_LdwsLkasSW"]))
+    if raw != self.steer_btn_raw and self.steer_btn_logs < 200:
+      self.steer_btn_logs += 1
+      from openpilot.selfdrive.optech.drivelog import diag_write
+      diag_write(f"조향 버튼: BCM_PO_11 LFA_Pressed {raw[0]}, CLU13 차로 버튼 {raw[1]} "
+                 f"({'913' if self.steer_btn_913 else 'CLU13'} 사용)")
+    self.steer_btn_raw = raw
 
   def update_canfd(self, cp, cp_cam):
     ret = car.CarState.new_message()
@@ -445,6 +480,11 @@ class CarState(CarStateBase):
       for m in (avail_msg, on_msg, speed_msg):
         if m not in [x[0] for x in messages]:
           messages.append((m, 10))
+
+    # '조향 버튼으로 조향 켜기' (optech-hkg 2026-12-13): the LFA button and the lane button, not checked (a car without
+    # BCM_PO_11 just keeps 0, no CAN error) - only when the menu is on (HyundaiFlags.STEER_BUTTON)
+    if CP.flags & HyundaiFlags.STEER_BUTTON:
+      messages += [("BCM_PO_11", 0), ("CLU13", 0)]
 
     # optech MDPS 저속개조: these come in on bus 1 (get_adas_can_parser), not on bus 0
     on_bus1 = mdps_bus1_msgs(CP)

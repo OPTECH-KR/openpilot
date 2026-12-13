@@ -16,7 +16,7 @@ from openpilot.system.swaglog import cloudlog
 from openpilot.system.version import is_release_branch, get_short_branch
 from openpilot.selfdrive.boardd.boardd import can_list_to_can_capnp
 from openpilot.selfdrive.car.car_helpers import get_car, get_startup_event, get_one_can
-from openpilot.selfdrive.car.hyundai.values import optech_cruise_rule, HyundaiFlags
+from openpilot.selfdrive.car.hyundai.values import optech_cruise_rule, HyundaiFlags, CANFD_CAR
 from openpilot.selfdrive.car.hyundai import pedal as hkg_pedal
 from openpilot.selfdrive.controls.lib.lateral_planner import CAMERA_OFFSET
 from openpilot.selfdrive.controls.lib.drive_helpers import VCruiseHelper, get_lag_adjusted_curvature, V_CRUISE_MAX, \
@@ -28,7 +28,7 @@ from openpilot.selfdrive.controls.lib.latcontrol_indi import LatControlINDI
 from openpilot.selfdrive.controls.lib.latcontrol_lqr import LatControlLQR
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
-from openpilot.selfdrive.controls.lib.events import Events, ET
+from openpilot.selfdrive.controls.lib.events import Events, ET, EVENTS
 from openpilot.selfdrive.controls.lib.alertmanager import AlertManager, set_offroad_alert
 from openpilot.selfdrive.controls.lib.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.optech_signal import OptechSignal, GREEN, RED
@@ -36,6 +36,7 @@ from openpilot.selfdrive.controls.lib.optech_speed_up import OptechSpeedUp, NAVI
 from openpilot.selfdrive.controls.lib.optech_brake_resume import OptechBrakeResume, resume_car
 from openpilot.selfdrive.controls.lib.blinker_steer_pause import BlinkerSteerPause
 from openpilot.selfdrive.controls.lib.optech_resume import StandstillResumeGate
+from openpilot.selfdrive.controls.lib.optech_steer_engage import SteerEngage, MAIN_OFF_OK
 from openpilot.system.hardware import HARDWARE, TICI
 
 SOFT_DISABLE_TIME = 3  # seconds
@@ -209,6 +210,7 @@ class Controls:
     # the set speed is kept for RES). The driver's CANCEL or cruise main off ends that wait. Speed control on: as before.
     self.gear_pause_car = self.cruise_rule
     self.gear_paused = False
+    self.gear_paused_src = None  # optech_steer_engage source of the paused steering (LFA button / '자동 조향')
     self.gear_resume_wait = 0
     self.gear_resumed = False  # the last engage came from it (steering only)
     self.ray_gas_prev = False
@@ -235,6 +237,22 @@ class Controls:
     # turns its paused speed control back on here; the car's own SCC gets RES / SET from the Hyundai car controller
     self.brake_resume_car = resume_car(self.CP) and self.cruise_rule and not self.ray_pedal
     self.brake_off_frame = 0  # the last frame with the brake pressed (a pandaStates newer than it sees the brake off)
+
+    # 2026-12-13 how steering comes on (optech-hkg's rule for every car, optech_steer_engage.py): the cruise main =
+    # steering only also on SCC 롱컨 개조, the Ray pedal and openpilot long with the radar off; '조향 버튼으로 조향 켜기'
+    # (the LFA button), '자동 조향' (steering only 2 s after D). The cruise button rule CAN cars (panda: ALKA above)
+    is_hkg = self.CP.carName == "hyundai"
+    scc2_long = is_hkg and bool(self.CP.flags & HyundaiFlags.SCC2_LONG)
+    self.steer_engage = SteerEngage(
+      panda_ok=self.cruise_rule and self.CP.carFingerprint not in CANFD_CAR,
+      steer_button=is_hkg and bool(self.CP.flags & HyundaiFlags.STEER_BUTTON),
+      auto_steer=is_hkg and self.params.get_bool("OptechAutoSteer"),
+      main_steer=scc2_long or self.ray_pedal,
+      press_main=is_hkg and self.CP.openpilotLongitudinalControl and not scc2_long and
+                 not (self.CP.flags & HyundaiFlags.NON_SCC))
+    self.steer_only_engaged = False  # the last engage came from it (steering only)
+    if self.steer_engage.auto_on:
+      self.ray_auto_engage = False  # '자동 조향' replaces 오토인게이지 (both: steering only 2 s after D)
 
     if self._dp_alka:
       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.ALKA
@@ -358,6 +376,8 @@ class Controls:
     """Compute carEvents from carState"""
 
     self.events.clear()
+    # how steering comes on (optech_steer_engage): the driver's buttons and the car's cruise main, every frame
+    self.steer_engage.update(CS, self.car_main_on(CS), self.enabled, getattr(self.CI, "main_press_edge", False))
 
     # Add startup event
     if self.startup_event is not None:
@@ -437,6 +457,12 @@ class Controls:
     # Add car events, ignore if CAN isn't valid
     if CS.canValid:
       self.events.add_from_msg(CS.events)
+
+    # '조향 버튼으로 조향 켜기': the LFA button with steering only on turns it off (speed control on: nothing)
+    speed_on = not self.long_paused if self.CP.openpilotLongitudinalControl else CS.cruiseState.enabled
+    if self.steer_engage.off_request(self.enabled, speed_on):
+      self.events.add(EventName.buttonCancel)
+      self.steer_diag(f"조향만 켜진 상태에서 조향 버튼 -> 끔 ({CS.vEgo * 3.6:.0f} km/h)")
 
     # Create events for temperature, disk space, and memory
     if not self.dp_device_disable_temp_check and self.sm['deviceState'].thermalStatus >= ThermalStatus.red:
@@ -752,11 +778,25 @@ class Controls:
       auto_engage = self.ray_auto_engage_step(CS)
       mdps_main = self.mdps_main_step()
       gear_resume = self.gear_resume_step()
-      if self.events.contains(ET.ENABLE) or auto_engage or mdps_main or gear_resume:
+      # how steering comes on (optech_steer_engage): the car's cruise main (SCC 롱컨 개조, Ray pedal) or the cruise
+      # main button (openpilot long, radar off), the LFA button, '자동 조향' -> steering only. The LFA button /
+      # '자동 조향' may engage with the car's cruise main off.
+      steer_src = None
+      gear_src = getattr(self, "gear_paused_src", None) if gear_resume else None  # back in D the way it was on
+      if not (self.events.contains(ET.ENABLE) or auto_engage or mdps_main or gear_resume):
+        no_entry_main_off_ok = any(e != EventName.wrongCarMode and ET.NO_ENTRY in EVENTS.get(e, {})
+                                   for e in self.events.names)
+        steer_src = self.steer_engage.engage_request(CS, self.events.contains(ET.NO_ENTRY), no_entry_main_off_ok)
+      if steer_src in MAIN_OFF_OK or gear_src in MAIN_OFF_OK:
+        self.events.events = [e for e in self.events.events if e != EventName.wrongCarMode]
+      if self.events.contains(ET.ENABLE) or auto_engage or mdps_main or gear_resume or steer_src:
         if self.events.contains(ET.NO_ENTRY):
           self.current_alert_types.append(ET.NO_ENTRY)
 
         else:
+          self.steer_only_engaged = self.steer_engage.on_engaged(steer_src or gear_src, self.car_main_on(CS))
+          if steer_src:
+            self.steer_diag(f"{steer_src} -> 조향만 켜짐 ({CS.vEgo * 3.6:.0f} km/h)")
           self.mdps_main_engaged = mdps_main and not auto_engage and not self.events.contains(ET.ENABLE)
           self.mdps_main_wait = 0
           if self.mdps_main_engaged:
@@ -776,8 +816,10 @@ class Controls:
           else:
             self.state = State.enabled
           self.current_alert_types.append(ET.ENABLE)
-          # back from R: the set speed stays what it was before (RES brings it back)
-          if not (self.gear_resumed and self.v_cruise_helper.v_cruise_initialized):
+          # back from R: the set speed stays what it was before (RES brings it back). Steering only from the cruise
+          # main / LFA button / '자동 조향' (optech_steer_engage): no set speed now either - SET sets the current speed,
+          # RES the one from before (none yet after start: '처음에는 SET 버튼으로 시작하세요')
+          if not ((self.gear_resumed and self.v_cruise_helper.v_cruise_initialized) or self.steer_only_engaged):
             self.v_cruise_helper.initialize_v_cruise(CS, self.experimental_mode)
 
     # Check if openpilot is engaged and actuators are enabled
@@ -788,6 +830,23 @@ class Controls:
     self.optech_brake_resume_step(CS, long_on_before)  # HKG > 브레이크 후 다시 켜기 / 악셀로 다시 켜기
     if self.active or (self._dp_alka and self._dp_alka_active):
       self.current_alert_types.append(ET.WARNING)
+    # steering from the LFA button / '자동 조향' with the car's cruise main still off: the car interface skips the
+    # main-off disengage (wrongCarMode, pcmDisable) and the cruise button's cancel (interfaces.py, hyundai interface.py)
+    self.CI.optech_steer_hold = self.steer_engage.hold(self.enabled)
+
+  def car_main_on(self, CS):
+    """The car's own cruise main for optech_steer_engage: the Ray pedal's stock cruise control ready / on, the SCC 롱컨
+    개조 radar's MainMode_ACC (cruiseState.available is 'ACC not disabled' there), else cruiseState.available."""
+    if self.ray_pedal:
+      return bool(getattr(self.CI.CS, "pedal_cruise_blocked", False))
+    if self.steer_engage.main_steer:
+      return bool(getattr(self.CI.CS, "scc2_radar_main", False))
+    return bool(CS.cruiseState.available)
+
+  @staticmethod
+  def steer_diag(text):
+    from openpilot.selfdrive.optech.drivelog import diag_write
+    diag_write("조향 켜기: " + text)
 
   def update_long_pause(self, CS, was_enabled):
     """optech-hkg cruise button rule, openpilot long (values.optech_cruise_rule): a short CANCEL or the brake pauses
@@ -805,6 +864,13 @@ class Controls:
          self.gear_resumed:
         self.long_paused = True  # steering back after R / P / N: speed control stays off (SET / RES)
         cloudlog.info("optech cruise: steering back after R / P / N, speed control stays off")
+        return
+      if self.cruise_rule and self.CP.openpilotLongitudinalControl and self.enabled and not was_enabled and \
+         self.steer_only_engaged:
+        # 2026-12-13 (optech_steer_engage): the cruise main / LFA button / '자동 조향' = steering only (SET / RES add
+        # speed control)
+        self.long_paused = True
+        cloudlog.info("optech cruise: engaged steering only (cruise main / steering button / auto steering)")
         return
       if self.ray_pedal and self.enabled and not was_enabled:
         why = "auto engage" if self.ray_auto_engaged else self.ray_long_block(CS)
@@ -999,10 +1065,12 @@ class Controls:
     back in D (gear_resume_step). The driver's CANCEL or cruise main off while it waits ends the wait."""
     if not self.gear_pause_car:
       return
+    paused_src = getattr(self, "gear_paused_src", None)
     if self.gear_paused:
       if self.state != State.disabled:
         self.gear_paused = False
-      elif any(be.type == ButtonType.cancel for be in CS.buttonEvents) or not CS.cruiseState.available:
+      elif any(be.type == ButtonType.cancel for be in CS.buttonEvents) or \
+           (not CS.cruiseState.available and paused_src not in MAIN_OFF_OK):
         self.gear_paused = False
         self.gear_diag("CANCEL / 크루즈 메인 끔 -> D 에서 조향 다시 켜기 취소")
       return
@@ -1012,6 +1080,9 @@ class Controls:
     reverse = EventName.reverseGear in self.events.names
     if not steer_only or not (reverse or (EventName.wrongGear in self.events.names and CS.vEgo < 2.5)):
       return
+    # steering from the LFA button / '자동 조향' with the car's cruise main off (optech_steer_engage hold): it comes
+    # back the same way in D (the main still off is no reason to wait)
+    self.gear_paused_src = self.steer_engage.src if getattr(self.CI, "optech_steer_hold", False) else None
     self.state = State.disabled
     self.gear_paused = True
     self.gear_resume_wait = 0
@@ -1020,7 +1091,10 @@ class Controls:
   def gear_resume_step(self):
     """optech: True once steering was paused by R / P / N and nothing has blocked an engage for 0.5 s (D again, ...);
     waits silently while something does"""
-    if self.gear_paused and not self.events.contains(ET.NO_ENTRY) and not self.events.contains(ET.ENABLE):
+    no_entry = self.events.contains(ET.NO_ENTRY)
+    if getattr(self, "gear_paused_src", None) in MAIN_OFF_OK:  # LFA button / '자동 조향': the main may stay off
+      no_entry = any(e != EventName.wrongCarMode and ET.NO_ENTRY in EVENTS.get(e, {}) for e in self.events.names)
+    if self.gear_paused and not no_entry and not self.events.contains(ET.ENABLE):
       self.gear_resume_wait += 1
       return self.gear_resume_wait >= int(0.5 / DT_CTRL)
     self.gear_resume_wait = 0

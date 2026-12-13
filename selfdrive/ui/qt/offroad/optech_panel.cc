@@ -629,19 +629,26 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   drive->addItem(engage_mode_btn);
   non_hkg_items.append(engage_mode_btn);
   // Hyundai / Kia / Genesis: optech-hkg's cruise button rule instead of '사용 방식' (selfdrive/car/hyundai/values.py
-  // optech_cruise_rule, interface.py cruise_rule_events, controlsd update_long_pause); the note says how the buttons work
+  // optech_cruise_rule, interface.py cruise_rule_events, controlsd update_long_pause); the note says how the buttons work.
+  // 2026-12-13 (the owner's rule for every car, optech_steer_engage.py): the cruise button = steering only, SET / RES =
+  // speed control, also on the openpilot long cars
   QLabel *hkg_button_note = new QLabel(
     "현대·기아·제네시스 버튼 사용법 (optech-hkg와 같은 규칙)\n"
-    "● 크루즈 버튼: 차의 순정 크루즈(SCC)를 쓰는 차는 누르면 조향이 켜지고, 다시 누르면 모두 꺼집니다. "
-    "openpilot 가감속을 쓰는 차는 크루즈 버튼으로 끄기만 하고, 켜는 것은 SET이나 RES로 합니다.\n"
-    "● SET(-) / RES(+): 가감속을 켭니다. SET은 지금 속도로, RES는 이전 설정 속도로 켜지고, 켜져 있을 때는 설정 속도를 바꿉니다. "
-    "openpilot 가감속을 쓰는 차는 조향도 같이 켜집니다. 다만 기기를 켠 뒤 처음 켤 때는 이전 설정 속도가 없어서 RES로는 켜지지 않습니다 "
+    "● 크루즈 버튼: 조향만 켭니다. 켜져 있을 때 누르면 조향과 가감속이 모두 꺼집니다. "
+    "openpilot 가감속을 쓰는 차(롱컨, 레이더 트랙 포함)도 크루즈 버튼으로 조향만 켜집니다. "
+    "쏘나타 DN8처럼 크루즈 한 번에 차가 SCC까지 켜는 순정 SCC 차는 가감속도 같이 켜집니다 "
+    "(조향만 쓰려면 아래 '조향 버튼으로 조향 켜기').\n"
+    "● SET(-) / RES(+): 가감속을 켭니다. 조향이 꺼져 있었으면 같이 켜집니다. 순정 SCC 차는 크루즈를 먼저 켜야 합니다. "
+    "SET은 지금 속도로, RES는 이전 설정 속도로 켜지고, 켜져 있을 때는 설정 속도를 바꿉니다. "
+    "다만 기기를 켠 뒤 처음 켤 때는 이전 설정 속도가 없어서 RES로는 켜지지 않습니다 "
     "('처음에는 SET 버튼으로 시작하세요'). 처음에는 SET을 누르세요. "
     "순정 SCC 차는 차의 크루즈가 켜지고, 아래 '켤 때 지금 속도로 설정'이 켜져 있으면 RES로 켜도 지금 속도로 맞춥니다.\n"
     "● CANCEL: 짧게 누르면 가감속만 꺼지고 조향은 남습니다 (SET / RES로 다시 켜기). 0.4초 넘게 누르면 모두 꺼집니다.\n"
     "● 브레이크: 가감속만 꺼지고 조향은 남습니다. 다시 켤 때는 SET이나 RES를 누르세요 "
     "(아래 '브레이크 후 다시 켜기'·'악셀로 다시 켜기'로 저절로 다시 켜지게 할 수 있습니다).\n"
-    "comma 페달을 단 레이 EV도 위 규칙대로 CANCEL·브레이크에 조향은 남습니다 (아이페달 모드 등은 '레이 EV' 설정 설명). "
+    "comma 페달을 단 레이 EV도 위 규칙대로입니다. 크루즈를 누르면 차의 순정 크루즈가 대기하고 조향만 켜지며, "
+    "그 뒤 SET을 누르면 차의 순정 크루즈가 속도를 맡습니다. 크루즈를 켜지 않고 SET / RES를 누르면 페달로 가감속합니다 "
+    "(아이페달 모드 등은 '레이 EV' 설정 설명). "
     "comma 페달을 단 포터 II EV만 예전 그대로 SET / RES로 켜고, CANCEL이나 브레이크로 모두 꺼집니다.");
   hkg_button_note->setWordWrap(true);
   hkg_button_note->setStyleSheet("font-size: 36px; color: #E0E0E0; background-color: #333333; border-radius: 10px; "
@@ -657,6 +664,19 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     "openpilot이 크루즈 버튼(SET-, RES+)을 대신 눌러 1 km/h씩 맞추고, 다 맞춘 뒤에는 운전자가 버튼으로 바꾸는 대로 따릅니다.\n"
     "차의 크루즈는 30 km/h 아래로는 설정되지 않아서, 그보다 느릴 때는 30 km/h로 맞춥니다. "
     "현대·기아·제네시스에서 차의 순정 크루즈를 쓸 때만 동작합니다. 시동을 다시 걸면 적용됩니다."));
+  // 2026-12-13 other ways to turn steering on (optech-hkg's names and texts; optech_steer_engage.py, read at the start
+  // of a drive). spst: also on the openpilot long cars with the radar off (their panda steers without SET / RES here)
+  hkg_section("조향 켜기");
+  hkg_items.append(toggle(hkg_tab, "OptechSteerButton", "조향 버튼으로 조향 켜기",
+    "켜 두면(초록색) 핸들의 LFA 버튼(LFA 버튼이 없는 예전 차는 차로 유지 버튼)으로 크루즈와 상관없이 조향만 켭니다. "
+    "꺼져 있을 때 누르면 조향만 켜지고, 조향만 켜져 있을 때 누르면 꺼집니다. 가감속이 켜져 있을 때는 아무 일도 하지 않습니다. "
+    "조향만 켠 뒤 크루즈 버튼을 누르면 차 크루즈가 켜지고, SET이나 RES로 가감속을 켭니다. "
+    "쏘나타 DN8처럼 크루즈 한 번에 차가 SCC까지 켜는 차는 이때 가감속도 같이 켜집니다. "
+    "CAN FD 차와 comma 페달을 단 포터 II EV는 해당 없습니다. 시동을 다시 걸면 적용됩니다."));
+  hkg_items.append(toggle(hkg_tab, "OptechAutoSteer", "자동 조향",
+    "켜 두면(초록색) 시동을 걸고 D에 넣은 뒤 2초가 지나면 조향만 저절로 켜집니다. 시동을 걸 때마다 한 번입니다. "
+    "가감속은 SET이나 RES로 켭니다. 레이 '오토인게이지 (당근)'을 같이 켜 두면 이 설정이 먼저입니다 (조향만 켜짐). "
+    "CAN FD 차와 comma 페달을 단 포터 II EV는 해당 없습니다. 시동을 다시 걸면 적용됩니다."));
   // OptechBrakeResumeMode / OptechGasResume / OptechGasResumeSpeed / OptechGasResumeTarget (2026-12-04, optech-hkg's
   // names, texts and choices): selfdrive/controls/lib/optech_brake_resume.py, controlsd optech_brake_resume_step,
   // hyundai carcontroller stock_scc_resume, panda HYUNDAI_PARAM_OPTECH_RESUME (set at the start while one is on);
