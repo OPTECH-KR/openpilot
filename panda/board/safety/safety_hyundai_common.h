@@ -28,6 +28,10 @@ const int HYUNDAI_PARAM_OPTECH_RESUME = 4096;
 const int HYUNDAI_PARAM_MDPS_BUS1 = 8192;
 // ... wired to the harness pins of the OBD-II lines: bus 1 stays in CAN_MODE_OBD_CAN2 in the Hyundai car modes
 const int HYUNDAI_PARAM_MDPS_OBD = 16384;
+// optech 2026-12-13 (optech-hkg / carrot-wip 0a99089dc): K7 / K7 HEV / K9 / G90 - openpilot's MDPS12 copy (not taking
+// torque) goes to the camera instead of the car's, or the camera sees the MDPS steer for openpilot and faults (LKAS /
+// FCA warnings). The car's own MDPS12 (bus 0) is held back from the camera for 0.2 s after openpilot's
+const int HYUNDAI_PARAM_MDPS12_CAM = 32768;
 const uint32_t HYUNDAI_RESUME_ARM_WINDOW = 1000000U;  // us: the brake may show up to 1 s after controls went off
 
 const uint8_t HYUNDAI_PREV_BUTTON_SAMPLES = 8;  // roughly 160 ms
@@ -54,6 +58,7 @@ bool hyundai_non_scc_no_tcs = false;
 bool hyundai_optech_resume = false;
 bool hyundai_mdps_bus1 = false;  // MDPS 저속개조 (HYUNDAI_PARAM_MDPS_BUS1, or found by the panda: safety_mdps_probe.h)
 bool hyundai_mdps_obd = false;   // ... on the OBD-II lines (HYUNDAI_PARAM_MDPS_OBD)
+bool hyundai_mdps12_cam = false; // MDPS12 to the camera without the MDPS 저속개조 (HYUNDAI_PARAM_MDPS12_CAM)
 bool hyundai_resume_armed = false;      // controls went off with the brake while openpilot stayed on
 bool hyundai_resume_blocked = true;     // the driver's CANCEL / cruise button, or openpilot off, since controls came on
 bool hyundai_resume_allowed_prev = false;
@@ -76,6 +81,7 @@ void hyundai_common_init(uint16_t param) {
   // openpilot's flag, or the panda found the MDPS itself at power-on (safety_mdps_probe.h): keep it joined to the car
   hyundai_mdps_bus1 = GET_FLAG(param, HYUNDAI_PARAM_MDPS_BUS1) || mdps_probe_found();
   hyundai_mdps_obd = GET_FLAG(param, HYUNDAI_PARAM_MDPS_BUS1) && GET_FLAG(param, HYUNDAI_PARAM_MDPS_OBD);
+  hyundai_mdps12_cam = !hyundai_mdps_bus1 && GET_FLAG(param, HYUNDAI_PARAM_MDPS12_CAM);
   hyundai_resume_armed = false;
   hyundai_resume_blocked = true;
   hyundai_resume_allowed_prev = false;

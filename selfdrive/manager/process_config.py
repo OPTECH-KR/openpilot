@@ -9,6 +9,9 @@ from openpilot.selfdrive.manager.process import PythonProcess, NativeProcess, Da
 NO_IR_CTRL = os.path.isfile('/data/media/0/no_ir_ctrl') or Params().get_bool('dp_device_no_ir_ctrl')
 # optech 토글 > 운전자 모니터링 '경도 사용' (OptechDmMode 1): no camera, dragonpilot's steering / pedal check instead
 DM_LITE = NO_IR_CTRL and Params().get("OptechDmMode", encoding="utf8") == "1"
+# the processes started by manager inherit this: controlsd (events.py) shows the warning texts of the monitor that
+# really runs, even when the menu was changed after boot (applies only at reboot) - optech-hkg 443f76784
+os.environ["OPTECH_DM_LIGHT"] = "1" if DM_LITE else "0"
 
 WEBCAM = os.getenv("USE_WEBCAM") is not None
 
@@ -22,8 +25,9 @@ def optech_navi_link(params: Params) -> int:
     return 0
 
 def optech_speedcam(started: bool, params: Params, CP: car.CarParams) -> bool:
-  # built-in camera DB or the navigation app's cameras (주행 > 과속카메라)
-  return started and (params.get_bool("OptechSpeedCam") or optech_navi_link(params) > 0)
+  # built-in camera DB, the navigation app's cameras (주행 > 과속카메라) or HKG '순정 내비 사용' (the car's navigation)
+  return started and (params.get_bool("OptechSpeedCam") or optech_navi_link(params) > 0 or
+                      (CP.carName == "hyundai" and params.get_bool("OptechStockNavi")))
 
 def optech_road_speed_limiter(started: bool, params: Params, CP: car.CarParams) -> bool:
   # 내비 연동 방식 1 RusiWay / 2 당근내비: listen for the phone navigation app, also with the car off so it can pair

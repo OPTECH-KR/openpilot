@@ -898,6 +898,21 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
         "멈춰 있을 때는 깜박이지 않습니다.\n"
         "처음 값: 사용 안 함 (optech-hkg에서 넘어온 기기는 hkg에서 쓰던 값). 주행 중에도 몇 초 안에 적용됩니다.",
         {"AUTO와 차선 그림", "AUTO만", "깜박이지 않음", "사용 안 함"}));
+  // OptechStockNavi '순정 내비 사용' (optech-hkg 2026-11-28 naviCluster, spst 2026-12-13): hyundai interface STOCK_NAVI ->
+  // carstate optechNaviLimit (Navi_HU) -> speedcamd StockNaviCam, the last camera source. Off by default; read at start
+  {
+    ParamControl *stock_navi = toggle(hkg_tab, "OptechStockNavi", "순정 내비 사용",
+        "차에 순정 내비가 있으면, 순정 내비가 알려 주는 단속카메라 제한속도로도 속도를 줄입니다 (optech-hkg와 같음).\n\n"
+        "● 폰 내비 앱(RusiWay·당근내비), 내장 카메라 DB와 같이 켜 두고 쓸 수 있습니다. 같이 쓰면 폰 내비 앱 정보를 먼저 받고, "
+        "앱이 카메라 정보를 보내지 않을 때는 내장 카메라 DB, 그것도 없을 때 순정 내비 정보를 씁니다.\n"
+        "● 순정 내비는 카메라의 제한속도만 알려 주고 거리는 알려 주지 않아서, '속도 × 6m 앞'으로 짐작합니다. "
+        "구간단속·과속방지턱 정보는 없습니다. 악셀을 밟으면 그 카메라는 건너뜁니다.\n"
+        "● '주행' 탭의 '카메라 감속'이 켜져 있어야 속도를 줄입니다. 차의 순정 크루즈(SCC)로 달리는 차는 위 '순정 SCC 자동 감속'도 켜야 합니다.\n"
+        "● 순정 내비가 없는 차와 CAN FD 차는 켜도 아무 변화가 없습니다.\n\n"
+        "처음 값: 꺼짐. 바꾼 뒤 재부팅해야 적용됩니다.");
+    stock_navi->setProperty("optechReboot", true);
+    hkg_items.append(stock_navi);
+  }
   value(speed, "StartAccelApply", "출발 가속",
         "정차 후 출발할 때 처음 가속을 몇 % 줄지 정합니다(100% = 2.0m/s²). 출발이 굼뜨면 올려 보세요. 0:차 기본값",
         0, 100, 10, [](int v) { return v == 0 ? QString("차 기본값") : QString("%1%").arg(v); });
@@ -1368,6 +1383,44 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   hkg_items.append(toggle(hkg_tab, "dp_hkg_min_steer_speed_bypass", "저속 조향 허용",
          "차가 정한 최저 조향 속도보다 느릴 때도 openpilot이 조향합니다(0 km/h까지).\n"
          "차에 따라 MDPS 개조가 필요할 수 있어요. 재부팅해야 적용됩니다."));
+  // OptechSteerMax '최대 조향 힘' (optech-hkg 86f925e35, spst 2026-12-13; hyundai values.optech_steer_max, read when
+  // the car starts). The same param and values as optech-hkg (the number, 0 = the car's own), so it stays when switching
+  // branches. Only the LIMIT goes up: torque below the car's own STEER_MAX is exactly as before. The spst panda allows
+  // 384 (safety_hyundai.h, unchanged), so only the cars whose own value is 255 can gain anything
+  {
+    auto sm_btn = new ButtonControl("", "선택",
+      "급한 커브에서 핸들을 끝까지 못 꺾고 바깥으로 밀릴 때 올립니다. "
+      "평소 핸들 힘은 그대로이고, 차 기본값보다 더 큰 힘이 필요할 때만 여기서 고른 값까지 더 씁니다.\n"
+      "차 기본값: 대부분의 차는 384(판다가 허락하는 최대)라서 바뀌지 않습니다. "
+      "제네시스 G80·G90, 아반떼, 아이오닉, 쏘나타 LF, K3, 니로 PHEV, K5 하이브리드, 쏘렌토 2018 같은 차는 255라서 여기서 올릴 수 있습니다. "
+      "차 기본값보다 낮은 값을 고르면 차 기본값을 씁니다.\n"
+      "너무 올리면 차의 조향 장치(MDPS)가 오류를 내서 계기판 경고와 함께 조향이 잠시 끊길 수 있습니다. "
+      "한 단계씩 올려 보고, 오류가 나면 한 단계 내리세요. "
+      "운전자가 핸들을 반대로 잡으면 지금과 똑같이 힘이 줄어듭니다. "
+      "CAN FD 차는 바뀌지 않습니다. 바꾼 뒤 재부팅해야 적용됩니다.");
+    const QList<int> sm_vals = {0, 300, 330, 360, 384};
+    QStringList sm_names;
+    for (int v : sm_vals) sm_names << (v == 0 ? QString("차 기본값") : QString::number(v));
+    auto sm_index = [=]() {
+      // a device from optech-hkg may have 409 / 450 / 509: the car code caps it at the panda's 384, so show 384
+      const int i = sm_vals.indexOf(std::min(std::atoi(params.get("OptechSteerMax").c_str()), 384));
+      return i < 0 ? 0 : i;
+    };
+    auto sm_refresh = [=]() { sm_btn->setTitle("최대 조향 힘: " + sm_names[sm_index()]); };
+    QObject::connect(sm_btn, &ButtonControl::clicked, [=]() {
+      const QString cur = sm_names[sm_index()];
+      const QString sel = MultiOptionDialog::getSelection("최대 조향 힘", sm_names, cur, this);
+      if (sel.isEmpty() || sel == cur) return;
+      params.put("OptechSteerMax", std::to_string(sm_vals[sm_names.indexOf(sel)]));
+      sm_refresh();
+      ConfirmationDialog::alert("기기를 다시 켜야 적용됩니다.", this);
+    });
+    sm_refresh();
+    choice_refresh.append(sm_refresh);
+    optech_web_choice(sm_btn, "OptechSteerMax", sm_names, optech_int_values(sm_vals), true);
+    hkg_tab->addItem(sm_btn);
+    hkg_items.append(sm_btn);
+  }
   hkg_items.append(toggle(hkg_tab, "OptechHkgCameraScc", "크루즈(SCC)가 카메라 쪽에 있음",
          "차의 크루즈(SCC) 신호가 레이더 쪽이 아니라 카메라 쪽 선에서 오는 차입니다 (롱컨 배선 개조를 한 차 등). "
          "주행 중 오픈파일럿이 스스로 알아내서 켜 주니 보통은 그대로 두세요.\n"

@@ -270,6 +270,8 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"OptechDriveDim", PERSISTENT},
     {"OpkrHotspotOnBoot", PERSISTENT},
     {"OptechLatMethod", PERSISTENT},
+    {"OptechStockNavi", PERSISTENT},  // HKG > 순정 내비 사용 (hyundai interface STOCK_NAVI, optech-hkg naviCluster)
+    {"OptechSteerMax", PERSISTENT},  // HKG > 최대 조향 힘 (hyundai values.optech_steer_max, optech-hkg 86f925e35)
     {"OptechPidKp", PERSISTENT},
     {"OptechPidKi", PERSISTENT},
     {"OptechPidKf", PERSISTENT},

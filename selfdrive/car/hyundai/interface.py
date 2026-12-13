@@ -349,6 +349,15 @@ class CarInterface(CarInterfaceBase):
       ret.wheelbase = 2.52
       ret.steerRatio = 14.5
       ret.tireStiffnessFactor = 0.65
+    elif candidate == CAR.TUCSON_TL_SCC:  # optech-hkg (carrot)
+      ret.mass = 1594.
+      ret.wheelbase = 2.67
+      ret.steerRatio = 14.00
+      ret.tireStiffnessFactor = 0.7
+    elif candidate == CAR.KIA_SOUL_EV_SK3:  # optech-hkg (carrot)
+      ret.mass = 1375.
+      ret.wheelbase = 2.6
+      ret.steerRatio = 13.7
     elif candidate == CAR.PORTER_II_EV:  # carrot
       ret.mass = 1970.
       ret.wheelbase = 2.64
@@ -521,6 +530,13 @@ class CarInterface(CarInterfaceBase):
         ret.flags |= HyundaiFlags.SAS_BUS1.value
       ret.minSteerSpeed = 0.
       ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_MDPS_BUS1
+    # optech 2026-12-13 (optech-hkg 5ef373855 / carrot-wip 0a99089dc): these cars' camera faults when it sees the MDPS
+    # take openpilot's torque (K7 Premier Hybrid 2021 on carrot: LKAS fault + FCA warning; optech-hkg K7 HEV 2018
+    # testers: '전방 충돌방지 보조 시스템을 점검하세요' coming and going). openpilot gives the camera its own MDPS12 copy
+    # (not taking torque) instead; the MDPS 저속개조 already does that
+    elif candidate in (CAR.K7, CAR.K7_PE, CAR.K7_HEV, CAR.K7_HEV_PE, CAR.KIA_K9, CAR.GENESIS_G90, CAR.GENESIS_G90_2019):
+      ret.flags |= HyundaiFlags.MDPS12_CAM.value
+      ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_MDPS12_CAM
 
     # '조향 버튼으로 조향 켜기' (OptechSteerButton, optech-hkg 2026-12-13): CAN cars under the cruise button rule (their
     # panda steers without SET / RES, ALKA in controlsd). The button: LFA_Pressed in BCM_PO_11 (913) when the car has it
@@ -531,10 +547,22 @@ class CarInterface(CarInterfaceBase):
       if 913 in fingerprint[0]:
         ret.flags |= HyundaiFlags.STEER_BUTTON_913.value
 
+    # '순정 내비 사용' (OptechStockNavi, optech-hkg naviCluster, spst 2026-12-13): the car navigation's camera limit
+    # (Navi_HU 1348) as one more camera source for speedcamd, after the phone app and the built-in DB. CAN cars that
+    # send it; off by default, read at the start (restart to apply). carstate reads it unchecked (no CAN error)
+    if params.get_bool("OptechStockNavi") and candidate not in CANFD_CAR and 1348 in fingerprint[0] and \
+       DBC[candidate]["pt"] == "hyundai_kia_generic":
+      ret.flags |= HyundaiFlags.STOCK_NAVI.value
+
     return ret
 
   @staticmethod
   def init(CP, logcan, sendcan):
+    if CP.flags & HyundaiFlags.MDPS_BUS1.value:
+      # MDPS 저속개조 (optech-hkg 2026-12-09, spst 2026-12-13): the ESC / radar / cluster / MDPS / camera trouble codes,
+      # read only, into the drive diag (before ControlsReady: the panda still lets diagnostic messages out)
+      from openpilot.selfdrive.car.hyundai.optech_dtc import log_trouble_codes
+      log_trouble_codes(logcan, sendcan)
     # optech: no SCC radar to switch off on the cars without SCC (the pedal ones run openpilot long without one);
     # '롱컨' (SCC 롱컨 개조) keeps the radar running: openpilot sends its SCC messages with the accel written in
     if CP.openpilotLongitudinalControl and not (CP.flags & HyundaiFlags.CANFD_CAMERA_SCC.value) and \

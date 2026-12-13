@@ -193,6 +193,8 @@ def manager_init() -> None:
     ("OptechDriveDim", "0"),            # 화면 > 주행 중 밝기 (%, 0 off)
     ("OpkrHotspotOnBoot", "0"),         # 고급 > 부팅 시 핫스팟 켜기
     ("OptechLatMethod", "0"),           # 조향 > 조향 방식 (0 기본, 1 PID, 2 INDI, 3 LQR) and their values
+    ("OptechStockNavi", "0"),           # HKG > 순정 내비 사용 (the car navigation's camera limit, as optech-hkg)
+    ("OptechSteerMax", "0"),            # HKG > 최대 조향 힘: 0 = the car's own STEER_MAX (same values as optech-hkg)
     ("OptechPidKp", "25"),
     ("OptechPidKi", "40"),
     ("OptechPidKf", "7"),
