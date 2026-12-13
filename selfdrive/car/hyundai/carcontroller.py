@@ -372,7 +372,10 @@ class CarController:
       #CC.debugTextCC = "230206"
 
       # K7 2020 also needs MDPS12 feedback toward the camera, or LKAS/FCA faults appear while openpilot steers (carrot-wip fix)
-      if self.CP.carFingerprint in (CAR.GENESIS_G90_2019, CAR.GENESIS_G90, CAR.K7, CAR.K7_PE):
+      # K7 hybrids + K9 too (carrot-wip 0a99089dc, 2026-12-02: K7 Premier Hybrid 2021 camera saw ToiActive while openpilot
+      # steered -> fault + FCA warning; our K7 HEV 2018 testers saw '전방 충돌방지 보조 시스템을 점검하세요' come and go)
+      if self.CP.carFingerprint in (CAR.GENESIS_G90_2019, CAR.GENESIS_G90, CAR.K7, CAR.K7_PE,
+                                   CAR.K7_HEV, CAR.K7_HEV_PE, CAR.KIA_K9):
         can_sends.append(hyundaican.create_mdps12(self.packer, self.frame, CS.mdps12))
 
       if self.frame % 2 == 0 and self.CP.openpilotLongitudinalControl:
