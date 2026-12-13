@@ -29,6 +29,7 @@ DT = 0.01               # controlsd 100 Hz
 SET_RES_WINDOW = 1.0    # s: SET / RES pressed this recently -> the engage is theirs (speed control on)
 MAIN_ARM_TIME = 1.0     # s: after the car's cruise main turns on, steering comes on as soon as nothing blocks it
 AUTO_DELAY = 2.0        # s in D with nothing blocking -> '자동 조향'
+CANCEL_LONG_TIME = 0.4  # s: CANCEL held this long turns everything off (cruise_helper's rule)
 
 SRC_LFA = "steering button"
 SRC_MAIN = "cruise main"
@@ -74,12 +75,18 @@ class SteerEngage:
     self.auto_done = not self.auto_on
     self.src = None            # what engaged openpilot (None: disengaged or the usual ways)
     self.main_seen = False     # the car's cruise main has been on since that engage
+    self.cancel_frame = None   # frame the CANCEL button went down (None: not held)
+    self.cancel_off = False    # CANCEL held long during hold(): turn everything off this frame
 
   def update(self, CS, main_on, enabled):
     """Every frame with the new carState, before the events: the driver's buttons and the car's cruise main."""
     self.frame += 1
     self.lfa_press = False
+    self.cancel_off = False
     for be in CS.buttonEvents:
+      if be.type == ButtonType.cancel:
+        self.cancel_frame = self.frame if be.pressed else None
+        continue
       if not be.pressed:
         continue
       if be.type in (ButtonType.accelCruise, ButtonType.decelCruise):
@@ -101,13 +108,23 @@ class SteerEngage:
       self.src = None
     elif main_on:
       self.main_seen = True
+    # CANCEL held 0.4 s turns everything off (the rule for turning off is unchanged). cruise_helper does it only while
+    # cruiseState.available (update_v_cruise_apilot): steering held on by the LFA button / '자동 조향' with the car's
+    # cruise main off needs it here
+    if self.cancel_frame is not None and self.frame - self.cancel_frame >= int(CANCEL_LONG_TIME / DT):
+      self.cancel_frame = None
+      self.cancel_off = self.hold(enabled) and not CS.cruiseState.available
 
   def off_request(self, enabled, long_active_user):
-    """The LFA button with steering only on -> turn it off (controlsd adds buttonCancel). Speed control on -> nothing."""
+    """What turns openpilot off now (controlsd adds buttonCancel), or None: the LFA button with steering only on (speed
+    control on -> nothing), CANCEL held 0.4 s while hold() runs with the car's main off."""
+    if self.cancel_off and enabled:
+      self.cancel_off = False
+      return "CANCEL held"
     if self.lfa_press and enabled and long_active_user <= 0:
       self.lfa_press = False
-      return True
-    return False
+      return "steering button"
+    return None
 
   def engage_request(self, CS, no_entry, no_entry_main_off_ok):
     """While disengaged: a source that wants steering only now, or None. no_entry: any NO_ENTRY event;

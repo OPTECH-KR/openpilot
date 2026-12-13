@@ -345,10 +345,12 @@ class Controls:
     if CS.canValid:
       self.events.add_from_msg(CS.events)
 
-    # '조향 버튼으로 조향 켜기': the LFA button with steering only on turns it off (speed control on: nothing)
-    if self.steer_engage.off_request(self.enabled, self.cruise_helper.longActiveUser):
+    # '조향 버튼으로 조향 켜기': the LFA button with steering only on turns it off (speed control on: nothing); CANCEL
+    # held 0.4 s turns steering from the LFA button / '자동 조향' off also with the car's cruise main off
+    steer_off = self.steer_engage.off_request(self.enabled, self.cruise_helper.longActiveUser)
+    if steer_off:
       self.events.add(EventName.buttonCancel)
-      diag_write(f"cruise: steering button with steering only on -> off ({CS.vEgo * 3.6:.0f} km/h)")
+      diag_write(f"cruise: {steer_off} with steering only on -> off ({CS.vEgo * 3.6:.0f} km/h)")
 
     # Create events for battery, temperature, disk space, and memory
     if EON and (self.sm['peripheralState'].pandaType != PandaType.uno) and \
