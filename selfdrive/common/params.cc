@@ -407,6 +407,9 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "NNFF", PERSISTENT },
     { "NNFFLite", PERSISTENT },
     { "OptechSteerMax", PERSISTENT },  // 조향 탭 '최대 조향 힘' (hyundai values.optech_steer_max)
+    // 조향 탭 '차선 가운데 맞추기' + 세기 (0.1 units, 15 = 1.5) (2026-12-13, selfdrive/controls/lib/lane_center)
+    { "OptechLaneCentering", PERSISTENT },
+    { "OptechLaneCenteringStrength", PERSISTENT },
     { "ScreenAlwaysOn", PERSISTENT },
     { "BrakeResumeSpeedMode", PERSISTENT },
     { "ShowAdvancedSettings", PERSISTENT },

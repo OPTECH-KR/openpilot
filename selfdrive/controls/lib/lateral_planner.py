@@ -8,6 +8,7 @@ from selfdrive.controls.lib.lateral_mpc_lib.lat_mpc import LateralMpc
 from selfdrive.controls.lib.lateral_mpc_lib.lat_mpc import N as LAT_MPC_N
 from selfdrive.controls.lib.drive_helpers import CONTROL_N, MIN_SPEED, get_speed_error
 from selfdrive.controls.lib.desire_helper import DesireHelper
+from selfdrive.controls.lib.lane_center.host import LaneCenteringHost
 import cereal.messaging as messaging
 from cereal import log
 
@@ -42,6 +43,11 @@ class LateralPlanner:
     self.useLaneLineSpeed = float(int(Params().get("UseLaneLineSpeed", encoding="utf8")))
 
     self.useLaneLineMode = False
+
+    # optech 2026-12-13 '차선 가운데 맞추기' (StarPilot lane centering via optech-spst, default off): only while the lane
+    # lines are NOT being followed (lanelines_active), see lane_center/host.py
+    self.lane_center = LaneCenteringHost(CP)
+    self.lane_center.read_params(Params(), self.pathOffset)
 
     # Vehicle model parameters used to calculate lateral movement of car
     self.factor1 = CP.wheelbase - CP.centerToFront
@@ -78,6 +84,7 @@ class LateralPlanner:
       self.pathOffset = float(int(Params().get("PathOffset", encoding="utf8")))*0.01
       self.pathCostApply = float(int(Params().get("PathCostApply", encoding="utf8")))*0.01
       self.steeringRateCost = float(int(Params().get("SteeringRateCost", encoding="utf8")))
+      self.lane_center.read_params(Params(), self.pathOffset)
     elif self.readParams == 50:
       self.lateralMotionCost = float(int(Params().get("LateralMotionCost", encoding="utf8")))*0.01
       self.lateralAccelCost = float(int(Params().get("LateralAccelCost", encoding="utf8")))*0.01
@@ -184,10 +191,18 @@ class LateralPlanner:
     lateralPlan = plan_send.lateralPlan
     #C2#lateralPlan.modelMonoTime = sm.logMonoTime['modelV2']
     lateralPlan.dPathPoints = self.y_pts.tolist()
-    lateralPlan.psis = self.lat_mpc.x_sol[0:CONTROL_N, 2].tolist()
-
-    lateralPlan.curvatures = (self.lat_mpc.x_sol[0:CONTROL_N, 3]/self.v_ego).tolist()
-    lateralPlan.curvatureRates = [float(x/self.v_ego) for x in self.lat_mpc.u_sol[0:CONTROL_N - 1]] + [0.0]
+    psis = self.lat_mpc.x_sol[0:CONTROL_N, 2].tolist()
+    curvatures = (self.lat_mpc.x_sol[0:CONTROL_N, 3]/self.v_ego).tolist()
+    curvature_rates = [float(x/self.v_ego) for x in self.lat_mpc.u_sol[0:CONTROL_N - 1]] + [0.0]
+    # optech '차선 가운데 맞추기' (lane_center/host.py): when on and the lane lines are not being followed, a small
+    # curvature toward the lane middle is added to the whole plan (controlsd's get_lag_adjusted_curvature gives base + it)
+    psis, curvatures = self.lane_center.shift_plan(
+      sm, psis, curvatures, curvature_rates,
+      use_lane_lines=bool(self.lanelines_active),
+      lane_change_active=self.DH.lane_change_state != log.LateralPlan.LaneChangeState.off)
+    lateralPlan.psis = psis
+    lateralPlan.curvatures = curvatures
+    lateralPlan.curvatureRates = curvature_rates
 
     lateralPlan.mpcSolutionValid = bool(plan_solution_valid)
     #C2#lateralPlan.solverExecutionTime = self.lat_mpc.solve_time

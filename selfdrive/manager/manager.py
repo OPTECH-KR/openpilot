@@ -257,6 +257,8 @@ def manager_init() -> None:
     ("NNFF", "0"),
     ("NNFFLite", "0"),
     ("OptechSteerMax", "0"),  # 조향 탭 '최대 조향 힘': 0 = the car's own STEER_MAX
+    ("OptechLaneCentering", "0"),  # 조향 탭 '차선 가운데 맞추기' (StarPilot lane centering, off)
+    ("OptechLaneCenteringStrength", "15"),  # its 세기, 0.1 units (StarPilot default 1.5)
     ("ScreenAlwaysOn", "0"),
     ("BrakeResumeSpeedMode", "1"),
     ("ShowAdvancedSettings", "0"),
