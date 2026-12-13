@@ -1378,6 +1378,23 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
     lm_refresh();
   }
   steerToggles->addItem(new CValueControl("PathOffset", "경로 좌우 보정 (쏠릴 때)", "차가 차로 안에서 한쪽으로 치우쳐 달리면 보정합니다. -값:왼쪽으로, +값:오른쪽으로 옮깁니다.", ROAD_ICON, -200, 200, 1));
+  // optech 2026-12-13 '차선 가운데 맞추기' (StarPilot lane centering via optech-spst; selfdrive/controls/lib/lane_center,
+  // run by lateral_planner): only while the lane lines are NOT being followed (user: keep the automatic lane lines as is)
+  auto laneCenter = new ParamControl("OptechLaneCentering", "차선 가운데 맞추기",
+    "켜 두면(초록색) 오픈파일럿이 차선을 따라가지 않고 주행 모델 경로로 달리는 동안, 차로 안에서 한쪽으로 치우치면 "
+    "차선을 보고 아주 조금씩 옮겨 줍니다. 양쪽 차선이 또렷하면 원래대로 차선 가운데를 따라가므로 이 기능은 쉽니다. "
+    "그래서 주로 한쪽 차선만 또렷할 때(다른 쪽이 지워졌거나 흐릴 때) 그 차선과 알맞은 거리를 두도록 작동합니다. "
+    "시속 18km 아래, 방향지시등을 켰을 때, 차선 변경 중, 핸들을 직접 돌릴 때도 쉽니다. "
+    "'경로 좌우 보정' 값은 그대로 지킵니다(가운데에서 30cm까지). "
+    "스타파일럿 기능을 가져왔습니다. 처음 값은 꺼짐이고, 주행 중 바꿔도 몇 초 안에 적용됩니다.", ROAD_ICON, this);
+  steerToggles->addItem(laneCenter);
+  auto laneCenterStrength = new CValueControl("OptechLaneCenteringStrength", "차선 가운데 맞추기 세기",
+    "가운데로 옮기는 세기입니다(0.1 단위, 15 = 1.5, 스타파일럿 처음 값). 낮추면 더 천천히, 높이면 더 빨리 옮깁니다.",
+    ROAD_ICON, 5, 30, 1);
+  steerToggles->addItem(laneCenterStrength);
+  laneCenterStrength->setProperty("optechShowIf", "OptechLaneCentering=1");  // optech web: only while it is on
+  QObject::connect(laneCenter, &ToggleControl::toggleFlipped, [=](bool on) { laneCenterStrength->setVisible(on); });
+  laneCenterStrength->setVisible(Params().getBool("OptechLaneCentering"));
   steerToggles->addItem(new ParamControl("NNFF", "NNFF 조향 보정", "켜 두면(초록색) 차종별로 미리 학습된 작은 신경망으로 커브에서 필요한 핸들 힘을 더 정확히 계산합니다(twilsonco NNFF, 당근 c3-wip에서 이식). 현대·기아·제네시스 31개 차종에만 모델이 있고, 모델이 없는 차(K7, 그랜저 IG, 볼트 등)는 켜도 기존 방식 그대로입니다. 토크 조향 차량에서만 동작합니다. 바꾼 뒤 재부팅해야 적용됩니다.", ROAD_ICON, this));
   steerToggles->addItem(new ParamControl("NNFFLite", "NNFF 라이트", "NNFF 모델이 없는 차(K7, 그랜저, 볼트 등)용입니다. 켜 두면(초록색) 주행 모델이 예상한 앞쪽 커브 변화를 미리 보고, 커브에 들어가거나 나올 때 핸들 마찰 보정을 미리 넣어 늦게 꺾이거나 늦게 풀리는 느낌을 줄입니다. 보정 크기는 기존 마찰 값 안으로 제한됩니다. 모델이 있는 차에서 NNFF를 켜면 NNFF가 우선합니다. 토크 조향 차량에서만 동작합니다. 바꾼 뒤 재부팅해야 적용됩니다.", ROAD_ICON, this));
   steerToggles->addItem(new CValueControl("AutoLaneChangeSpeed", "차선변경 최소 속도", "이 속도(km/h)보다 느리면 방향지시등을 켜도 차선 변경을 하지 않습니다. 교차로에서 도는 것을 차선 변경으로 잘못 알고 핸들을 같이 돌리지 않게 합니다. 내비 회전 안내는 그대로 작동합니다. 가장 낮은 값은 30입니다.", ROAD_ICON, 30, 60, 5));
