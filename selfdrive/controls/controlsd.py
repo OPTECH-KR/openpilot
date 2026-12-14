@@ -190,6 +190,7 @@ class Controls:
     self.mismatch_counter = 0
     self.cruise_mismatch_counter = 0
     self.can_rcv_timeout_counter = 0
+    self.can_rcv_timeout_streak = 0  # frames in a row without CAN (optech 2026-12-14, see below)
     self.last_blinker_frame = 0
     self.blinker_pause = BlinkerSteerPause(self.params)  # optech '깜빡이 켜면 조향 잠시 멈춤' (기본 꺼짐)
     self.last_steering_pressed_frame = 0
@@ -585,11 +586,15 @@ class Controls:
         Params().put_bool("ControlsReady", True)
 
     # Check for CAN timeout
+    # optech 2026-12-14: commIssue only after 5 frames in a row (~0.1 s) without CAN, as upstream 0.9 / spst
+    # (carrot-wip and StarPilot only count it). A phone with its own white panda over USB misses one 20 ms
+    # window now and then (Kona EV + OnePlus 3T: ~10 an hour, none on C2) and each one showed the warning.
     if not can_strs:
       self.can_rcv_timeout_counter += 1
-      self.can_rcv_timeout = True
+      self.can_rcv_timeout_streak += 1
     else:
-      self.can_rcv_timeout = False
+      self.can_rcv_timeout_streak = 0
+    self.can_rcv_timeout = self.can_rcv_timeout_streak >= 5
 
     # When the panda and controlsd do not agree on controls_allowed
     # we want to disengage openpilot. However the status from the panda goes through
