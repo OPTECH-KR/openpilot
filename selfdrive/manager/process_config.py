@@ -38,6 +38,10 @@ procs = [
   #PythonProcess("uploader", "selfdrive.loggerd.uploader", persistent=True),
   #PythonProcess("statsd", "selfdrive.statsd", persistent=True),
 
+  # OPTECH (2026-12-14): Bolt drive record (selfdrive/optech_dslog.py) + its download page on port 7000 (optech_logweb.py)
+  PythonProcess("optech_dslog", "selfdrive.optech_dslog", persistent=True),
+  PythonProcess("optech_logweb", "selfdrive.optech_logweb", persistent=True),
+
   # EON only
   PythonProcess("rtshield", "selfdrive.rtshield", enabled=EON),
   PythonProcess("shutdownd", "selfdrive.hardware.eon.shutdownd", enabled=EON),
