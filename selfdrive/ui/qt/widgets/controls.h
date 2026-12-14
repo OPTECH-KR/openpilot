@@ -35,7 +35,7 @@ class AbstractControl : public QFrame {
 public:
   AbstractControl(const QString &title, const QString &desc = "", const QString &icon = "", QWidget *parent = nullptr);
   void setDescription(const QString &desc);
-  void setTitle(const QString &title);
+  void setTitle(const QString &title, bool show_label = true);
 
 signals:
   void showDescription();
@@ -103,7 +103,8 @@ class ButtonControl : public AbstractControl {
   Q_OBJECT
 
 public:
-  ButtonControl(const QString &title, const QString &text, const QString &desc = "", QWidget *parent = nullptr);
+  ButtonControl(const QString &title, const QString &text, const QString &desc = "", QWidget *parent = nullptr,
+                int button_text_size = 35);
   inline void setText(const QString &text) { btn.setText(text); }
   inline QString text() const { return btn.text(); }
 
@@ -130,13 +131,18 @@ public:
     QObject::connect(&toggle, &Toggle::stateChanged, this, &ToggleControl::toggleFlipped);
   }
 
+  ToggleControl(const QString &title, const QString &desc, const QString &icon, const QString &param, QWidget *parent = nullptr);
   void setEnabled(bool enabled) { toggle.setEnabled(enabled); }
 
 signals:
   void toggleFlipped(bool state);
 
 protected:
+  void showEvent(QShowEvent *event) override;
   Toggle toggle;
+
+private:
+  std::string state_param;
 };
 
 // widget to toggle params
@@ -144,18 +150,12 @@ class ParamControl : public ToggleControl {
   Q_OBJECT
 
 public:
-  ParamControl(const QString &param, const QString &title, const QString &desc, const QString &icon, QWidget *parent = nullptr) : ToggleControl(title, desc, icon, false, parent) {
+  ParamControl(const QString &param, const QString &title, const QString &desc, const QString &icon, QWidget *parent = nullptr) : ToggleControl(title, desc, icon, param, parent) {
     key = param.toStdString();
     QObject::connect(this, &ToggleControl::toggleFlipped, [=](bool state) {
       params.putBool(key, state);
     });
   }
-
-  void showEvent(QShowEvent *event) override {
-    if (params.getBool(key) != toggle.on) {
-      toggle.togglePosition();
-    }
-  };
 
 private:
   std::string key;

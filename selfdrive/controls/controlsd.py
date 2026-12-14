@@ -45,12 +45,7 @@ REPLAY = "REPLAY" in os.environ
 SIMULATION = "SIMULATION" in os.environ
 NOSENSOR = "NOSENSOR" in os.environ
 IGNORE_PROCESSES = {"rtshield", "uploader", "deleter", "loggerd", "logmessaged", "tombstoned",
-                    "logcatd", "proclogd", "clocksd", "updated", "timezoned", "manage_athenad", "statsd", "shutdownd", 'liveNaviData', 'liveENaviData', 'liveMapData',
-                    "optech_canlog", "optech_logweb",
-                    # OPTECH 2026-12-04: OPKR 7c48fc8 (12-01) added the persistent 'externalnavi', which manager.py keeps in
-                    # not_run unless OPKRNaviSelect == "7" -> processNotRunning noEntry on every engage ('시스템 오작동:
-                    # 장치를 재시작하세요'), Niro tester 12-03/12-04; desk test: with this line OPKR engages again
-                    "externalnavi"} | \
+                    "logcatd", "proclogd", "clocksd", "updated", "timezoned", "manage_athenad", "statsd", "shutdownd", 'liveNaviData', 'liveENaviData', 'liveMapData'} | \
                     {k for k, v in managed_processes.items() if not v.enabled}
 
 ACTUATOR_FIELDS = set(car.CarControl.Actuators.schema.fields.keys())
@@ -174,6 +169,7 @@ class Controls:
 
 
     self.initialized = False
+    self.not_running_processes = ()
     self.state = State.disabled
     self.enabled = False
     self.active = False
@@ -488,9 +484,16 @@ class Controls:
       if self.sm['liveLocationKalman'].excessiveResets:
         self.events.add(EventName.localizerMalfunction)
 
-      # Check if all manager processes are running
-      not_running = {p.name for p in self.sm['managerState'].processes if not p.running}
-      if self.sm.rcv_frame['managerState'] and (not_running - IGNORE_PROCESSES):
+      # Only report processes the manager expects to be running.
+      if self.sm.rcv_frame['managerState'] and self.sm.updated['managerState']:
+        stopped = sorted((p for p in self.sm['managerState'].processes
+                          if p.shouldBeRunning and not p.running and p.name not in IGNORE_PROCESSES), key=lambda p: p.name)
+        names = tuple(p.name for p in stopped)
+        if names and names != self.not_running_processes:
+          cloudlog.event("processNotRunning", error=True,
+                         processes=[{"name": p.name, "pid": p.pid, "exitCode": p.exitCode} for p in stopped])
+        self.not_running_processes = names
+      if self.not_running_processes:
         self.events.add(EventName.processNotRunning)
 
     # Only allow engagement with brake pressed when stopped behind another stopped car
@@ -1024,7 +1027,10 @@ class Controls:
     controlsState = dat.controlsState
     if current_alert:
       controlsState.alertText1 = current_alert.alert_text_1
-      controlsState.alertText2 = current_alert.alert_text_2
+      if current_alert.alert_type.startswith("processNotRunning/") and self.not_running_processes:
+        controlsState.alertText2 = ", ".join(self.not_running_processes)
+      else:
+        controlsState.alertText2 = current_alert.alert_text_2
       controlsState.alertSize = current_alert.alert_size
       controlsState.alertStatus = current_alert.alert_status
       controlsState.alertBlinkingRate = current_alert.alert_rate

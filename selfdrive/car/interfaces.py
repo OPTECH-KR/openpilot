@@ -48,10 +48,7 @@ class CarInterfaceBase(ABC):
       self.CC = CarController(self.cp.dbc_name, CP, self.VM)
 
     self.steer_warning_fix_enabled = Params().get_bool("SteerWarningFix")
-    try:  # OPTECH 2026-12-02: blank / not a number (left by an earlier install) -> 0, as in carcontroller
-      self.user_specific_feature = int(Params().get("UserSpecificFeature", encoding="utf8"))
-    except (TypeError, ValueError):
-      self.user_specific_feature = 0
+    self.user_specific_feature = int(Params().get("UserSpecificFeature", encoding="utf8"))
 
   @staticmethod
   def get_pid_accel_limits(CP, current_speed, cruise_speed):

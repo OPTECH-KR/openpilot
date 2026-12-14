@@ -38,7 +38,7 @@ CSteerWidget::CSteerWidget(QWidget *parent) : QFrame(parent)
   // title
   QString  title = tr("Steer control Method");
   title_label = new QPushButton(title);
-  title_label->setFixedHeight(120);
+  title_label->setFixedHeight(100);
   title_label->setStyleSheet("font-size: 50px; font-weight: 400; text-align: left");
   hlayout->addWidget(title_label);
 
@@ -59,7 +59,11 @@ CSteerWidget::CSteerWidget(QWidget *parent) : QFrame(parent)
     color: #E4E4E4;
     background-color: #00A12E;
   )");
-  method_label->setFixedSize( 500, 100);
+  method_label->setFixedSize(420, 100);
+  auto *help = new AbstractControl("", tr("Selects how steering assistance is reduced when the driver intervenes or reaches the configured wheel angle. Each method shows its relevant torque reduction or angle settings below."));
+  help->setTitle(tr("Steer control Method"), false);
+  help->setFixedWidth(80);
+  hlayout->addWidget(help, 0, Qt::AlignVCenter);
   hlayout->addWidget(method_label);
   connect(method_label, &QPushButton::clicked, [=]() {
     m_nSelect += 1;
@@ -92,7 +96,7 @@ void CSteerWidget::FrameSmooth(QWidget *parent)
 {
  // 1. layer#1 menu
   m_pChildFrame1 = new QFrame(); 
-  m_pChildFrame1->setContentsMargins(40, 10, 40, 50);
+  m_pChildFrame1->setContentsMargins(0, 8, 0, 16);
   m_pChildFrame1->setStyleSheet(R"(
     * {
       padding: 0;
@@ -112,7 +116,7 @@ void CSteerWidget::FrameSmooth(QWidget *parent)
   MenuControl *pMenu1 = new MenuControl( 
     "OpkrMaxSteeringAngle",
     tr("Driver to Steer Angle"),
-    tr("Improve the edge between the driver and the openpilot."),
+    tr("Sets the steering wheel angle at which the smooth steering method begins to reduce assistance. The reduction rates are set in the related fields below."),
     "../assets/offroad/icon_shell.png"    
     );
   pMenu1->SetControl( 10, 180, 5 );
@@ -122,7 +126,7 @@ void CSteerWidget::FrameSmooth(QWidget *parent)
    MenuControl *pMenu2 = new MenuControl( 
     "OpkrMaxDriverAngleWait",
     tr("Driver to Steer"),
-    tr("Controls smooth torque by the driver  From OpkrMaxSteeringAngle. def:0.002(5sec)"),
+    tr("Sets the torque reduction step when the driver is steering and the wheel angle exceeds the configured angle threshold. A larger step reduces assistance faster."),
     "../assets/offroad/icon_shell.png"    
     );
   pMenu2->SetControl( 0, 1, 0.001 );
@@ -133,7 +137,7 @@ void CSteerWidget::FrameSmooth(QWidget *parent)
    MenuControl *pMenu3 = new MenuControl( 
     "OpkrMaxSteerAngleWait" ,
     tr("Steer Angle"),
-    tr("Controls torque by steering angle From OpkrMaxSteeringAngle. def:0.001(10sec)"),
+    tr("Sets the torque reduction step above the configured steering angle threshold when driver steering is not detected."),
     "../assets/offroad/icon_shell.png"    
     );
   pMenu3->SetControl( 0, 1, 0.001 );
@@ -143,7 +147,7 @@ void CSteerWidget::FrameSmooth(QWidget *parent)
    MenuControl *pMenu4 = new MenuControl( 
     "OpkrDriverAngleWait" ,
     tr("Normal driver to Steer"),
-    tr("Controls torque limitation due to normal driver handle intervention. def:0.001(10sec)"),
+    tr("Sets the torque reduction step when driver steering is detected below the configured steering angle threshold."),
     "../assets/offroad/icon_shell.png"
     );
   pMenu4->SetControl( 0, 1, 0.001 );
@@ -208,7 +212,7 @@ void CSteerWidget::FrameNormal(QWidget *parent)
 {
  // 1. layer#2 menu
   m_pChildFrame2 = new QFrame(); 
-  m_pChildFrame2->setContentsMargins(40, 10, 40, 50);
+  m_pChildFrame2->setContentsMargins(0, 8, 0, 16);
   m_pChildFrame2->setStyleSheet(R"(
     * {
       padding: 0;

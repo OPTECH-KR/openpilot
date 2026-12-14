@@ -12,6 +12,7 @@ import time
 DISCOVERY_PORTS = (7705, 17705, 17706)
 TCP_PORT = 7712
 GUIDANCE_TIMEOUT = 4.0
+CONTROL_GUIDANCE_TIMEOUT = 2.0
 SIGNAL_TIMEOUT = 3.0
 IDLE_TIMEOUT = 12.0
 MAX_LINE = 2 * 1024 * 1024  # Same limit as the C4 bridge, including route/image packets.
@@ -40,6 +41,32 @@ def position(lat, lon):
   return lat is not None and lon is not None and (lat != 0 or lon != 0)
 
 
+def route_destination(route):
+  # Kisa route points use [longitude, latitude] or objects with x/y.
+  for _ in range(8):
+    if not isinstance(route, dict):
+      break
+    keys = ("destination", "vrtx", "vertices", "vertexes", "coordinates", "coords", "points", "path", "route")
+    nested = next((route[key] for key in keys if key in route and route[key] is not None), None)
+    if nested is None:
+      break
+    route = nested
+  vertices = isinstance(route, list) and any(isinstance(point, (dict, list)) for point in route)
+  for point in reversed(route) if vertices else (route,):
+    if isinstance(point, dict) and point.get("valid", True) is True:
+      lat = point.get("y", point.get("lat", point.get("latitude")))
+      lon = point.get("x", point.get("lon", point.get("longitude")))
+    elif isinstance(point, list) and len(point) >= 2:
+      lon, lat = point[:2]
+    else:
+      continue
+    # iNavi accepts domestic WGS84 destinations.
+    lat, lon = number(lat, 33, 43), number(lon, 124, 132)
+    if lat is not None and lon is not None:
+      return f"geo:{lat:.7f},{lon:.7f}"
+  return ""
+
+
 def safety(data):
   if not isinstance(data, dict) or not position(data.get("vpPosPointLat"), data.get("vpPosPointLon")):
     return None
@@ -48,7 +75,7 @@ def safety(data):
     kind = number(data.get(prefix + "Type"), 0, 1000)
     distance = positive(data.get(prefix + "Dist"), 50000)
     limit = int(positive(data.get(prefix + "SpeedLimit"), 150))
-    if kind in CAMERA_TYPES and distance:
+    if kind in CAMERA_TYPES and distance and limit:
       cameras.append((distance, limit, kind in (2, 3, 4)))
     if kind == 22 and 0 < distance <= 1000:
       bumps.append(distance)
@@ -57,7 +84,7 @@ def safety(data):
     block_limit = int(positive(data.get(prefix + "BlockSpeed"), 150))
     if block in (1, 2, 3) and block_distance and block_limit:
       cameras.append((block_distance, block_limit, True))
-  distance, limit, section = min(cameras, key=lambda camera: (camera[0], not camera[1]), default=(0, 0, False))
+  distance, limit, section = min(cameras, key=lambda camera: camera[0], default=(0, 0, False))
   return dict(cameraDistance=distance, cameraSpeedLimit=limit, sectionControl=section,
               bumpDistance=min(bumps, default=0), roadLimitSpeed=int(positive(data.get("nRoadLimitSpeed"), 150)))
 
@@ -119,9 +146,12 @@ class Session:
   guidance: dict = field(default_factory=dict)
   signal: tuple = None
   detailed_signal_at: float = float("-inf")
+  destination: str = ""
 
   def feed(self, payload, now):
     if not isinstance(payload, dict) or payload.get("source") not in SOURCES:
+      return
+    if "simulation" in payload and type(payload["simulation"]) is not bool:
       return
     source = SOURCES[payload["source"]]
     state = payload.get("navi_state")
@@ -131,6 +161,7 @@ class Session:
         return
       if instance != self.instance or source != self.source:
         self.guidance_at, self.signal = float("-inf"), None
+        self.destination = ""
         self.detailed_signal_at = float("-inf")
       elif seq <= self.sequence:
         return
@@ -140,11 +171,16 @@ class Session:
       active = state.get("active") is True and state.get("record_only") is not True
     else:
       active = True
+      if source != self.source:
+        self.destination = ""
     self.source = source
     if "simulation" in payload:
       self.simulation = payload["simulation"] is True
     if not active:
       self.guidance_at = float("-inf")
+      self.destination = ""
+    elif "route" in payload or "vrtx" in payload:
+      self.destination = route_destination(payload.get("vrtx", payload.get("route")))
     if "rgdata" in payload:
       guidance = safety(payload["rgdata"]) if active else None
       self.guidance = guidance or {}
@@ -163,7 +199,7 @@ class Session:
             for direction, (color, end) in self.signal[3].items() if end is None or end > now]
 
 
-def snapshot(sessions, selected, now, allow_simulation):
+def snapshot(sessions, selected, now, allow_simulation, control_addresses=()):
   sources = [source for source in sessions if allow_simulation or not source.simulation]
   selected = max((source for source in sources if now - source.guidance_at <= GUIDANCE_TIMEOUT),
                  key=lambda source: (source.foreground, source.foreground_since if source.foreground else 0,
@@ -171,6 +207,8 @@ def snapshot(sessions, selected, now, allow_simulation):
   if selected is None:
     return None, {}
   result = dict(source=selected.source, simulation=selected.simulation, **selected.guidance)
+  result["speedControlAllowed"] = (selected.ip in control_addresses and not selected.simulation and
+                                   now - selected.guidance_at <= CONTROL_GUIDANCE_TIMEOUT)
   candidate = selected
   signals = candidate.live_signal(now)
   if not signals:
@@ -200,6 +238,14 @@ def phone_addresses(setting):
   return addresses
 
 
+def destination_to_publish(sessions, selected, allowed):
+  if selected is None:
+    selected = max((session for session in sessions if session.destination and
+                    session.ip in allowed and not session.simulation),
+                   key=lambda session: (session.foreground, session.received_at), default=None)
+  return selected.destination if selected and selected.ip in allowed and not selected.simulation else ""
+
+
 def advertise(udp, addresses, port, onroad):
   for address in addresses:
     try:
@@ -215,12 +261,13 @@ def advertise(udp, addresses, port, onroad):
       continue
 
 
-def serve(publish, settings, host="0.0.0.0", port=TCP_PORT):
+def serve(publish, settings, host="0.0.0.0", port=TCP_PORT, publish_destination=None):
   sessions = {}
   selected = None
   next_advertise = 0
   next_publish = 0
   previous_targets = None
+  last_destination = ""
   with selectors.DefaultSelector() as selector, socket.socket() as server, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind((host, port))
@@ -274,8 +321,8 @@ def serve(publish, settings, host="0.0.0.0", port=TCP_PORT):
             disconnect(sock)
             continue
           for frame in frames:
-            # C4 also sends route geometry and intersection images. C2 only needs guidance and signals.
-            if len(frame) > 65536 and not any(key in frame for key in (b'"rgdata"', b'"ssinf"', b'"sinf"')):
+            # Skip large unrelated payloads, while keeping route geometry for its endpoint.
+            if len(frame) > 65536 and not any(key in frame for key in (b'"rgdata"', b'"ssinf"', b'"sinf"', b'"route"', b'"vrtx"')):
               continue
             try:
               session.feed(json.loads(frame), now)
@@ -289,8 +336,13 @@ def serve(publish, settings, host="0.0.0.0", port=TCP_PORT):
           advertise(udp, targets, server.getsockname()[1], onroad)
           next_advertise, previous_targets = now + 2, targets
         if now >= next_publish:
-          selected, data = snapshot(sessions.values(), selected, now, allow_simulation)
+          selected, data = snapshot(sessions.values(), selected, now, allow_simulation, allowed if onroad else ())
           publish(data)
+          if publish_destination is not None:
+            destination = destination_to_publish(sessions.values(), selected, allowed)
+            if destination != last_destination:
+              publish_destination(destination)
+              last_destination = destination
           next_publish = now + .25
     finally:
       for sock in list(sessions):
@@ -307,15 +359,24 @@ def main():
   def settings():
     offroad = params.get_bool("IsOffroad")
     # Allow simulated packets only with the explicitly enabled offroad camera preview.
-    return (params.get("ExternalDeviceIP", encoding="utf8"), not offroad,
-            offroad and params.get_bool("IsOpenpilotViewEnabled"))
+    preview = params.get_bool("IsOpenpilotViewEnabled")
+    driving = params.get_bool("IsOnroad") and not offroad and not preview
+    return params.get("ExternalDeviceIP", encoding="utf8"), driving, offroad and preview
 
   def publish(data):
     message = messaging.new_message("externalNavi")
     message.externalNavi = data
     publisher.send("externalNavi", message)
 
-  serve(publish, settings)
+  params.delete("ExternalNaviDestination")
+
+  def publish_destination(destination):
+    if destination:
+      params.put("ExternalNaviDestination", destination)
+    else:
+      params.delete("ExternalNaviDestination")
+
+  serve(publish, settings, publish_destination=publish_destination)
 
 
 if __name__ == "__main__":

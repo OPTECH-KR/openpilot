@@ -38,6 +38,7 @@
 #define COLOR_GREY nvgRGBA(191, 191, 191, 1)
 
 const int bdr_s = 15;
+constexpr char ANDROID_NAVIGATION_WINDOW_SCRIPT[] = "/data/openpilot/selfdrive/assets/addon/script/android_navigation_window.sh";
 const int header_h = 420;
 const int footer_h = 280;
 
@@ -60,9 +61,6 @@ typedef struct Rect {
   }
 } Rect;
 
-const Rect map_overlay_btn = {0, 465, 150, 150};
-const Rect map_return_btn = {1770, 465, 150, 150};
-const Rect map_btn = {1425, 905, 140, 140};
 const Rect mapbox_btn = {465, 905, 140, 140};
 const Rect rec_btn = {1745, 905, 140, 140};
 const Rect laneless_btn = {1585, 905, 140, 140};
@@ -154,9 +152,7 @@ typedef struct UIScene {
   bool map_on_top = false;
   bool map_on_overlay = false;
   bool map_is_running = false;
-  bool move_to_background = false;
   bool navi_on_boot = false;
-  uint64_t navi_started_frame = 0;
 
   float gpsAccuracyUblox;
   float altitudeUblox;
@@ -240,7 +236,6 @@ typedef struct UIScene {
   int display_maxspeed_time = 0;
   bool mapbox_running;
   int navi_select;
-  bool tmux_error_check = false;
   bool speedlimit_signtype;
   bool sl_decel_off;
   bool pause_spdlimit;
@@ -298,9 +293,6 @@ typedef struct UIScene {
   bool started, ignition, is_metric, longitudinal_control, end_to_end;
   uint64_t started_frame;
 
-  uint64_t waze_stop_frame;
-  bool waze_stop = false;
-  bool waze_stop2 = false;
 
   float accel_prob[2];
 
@@ -419,7 +411,7 @@ typedef struct UIScene {
 } UIScene;
 
 enum class HudPreview {
-  None, All, RoadLimit, Camera, Section, CameraWithoutLimit, Bump, Signals, Disconnected,
+  None, All, RoadLimit, Camera, Section, Bump, Signals, Disconnected,
   WheelEngaged, WheelStandby, Buttons, MapButtons, AutoHold, GearPark, GearReverse, GearNeutral,
   GearDrive, GearManual, GearBrake, GearUnknown,
 };
@@ -440,6 +432,7 @@ typedef struct UIState {
   bool has_prime = false;
   bool sidebar_view;
   bool is_OpenpilotViewEnabled = false;
+  bool inavi_split_active = false;
   HudPreview hud_preview = HudPreview::None;
   bool hud_preview_logs = false;
   bool hud_preview_buttons = true;

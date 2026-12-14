@@ -1,9 +1,13 @@
 #include "selfdrive/ui/qt/onroad.h"
 
+#include <QApplication>
 #include <QDebug>
 #include <QFileInfo>
-#include <QDateTime>
+#include <cmath>
 #include <QMouseEvent>
+#include <QProcess>
+#include <QSet>
+#include <QVBoxLayout>
 
 #include "selfdrive/common/timing.h"
 #include "selfdrive/ui/paint.h"
@@ -22,12 +26,19 @@ OnroadWindow::OnroadWindow(QWidget *parent) : QWidget(parent) {
   main_layout->addLayout(stacked_layout);
 
   nvg = new NvgWindow(VISION_STREAM_RGB_ROAD, this);
+  // Keep both halves of a camera tap or swipe in OnroadWindow.
+  nvg->setAttribute(Qt::WA_TransparentForMouseEvents, true);
 
   QWidget * split_wrapper = new QWidget;
   split = new QHBoxLayout(split_wrapper);
   split->setContentsMargins(0, 0, 0, 0);
   split->setSpacing(0);
-  split->addWidget(nvg);
+  split->addWidget(nvg, 1);
+  if (Hardware::EON()) {
+    inavi_split_spacer = new QWidget(split_wrapper);
+    split->addWidget(inavi_split_spacer);
+    inavi_split_spacer->hide();
+  }
 
   stacked_layout->addWidget(split_wrapper);
 
@@ -39,6 +50,16 @@ OnroadWindow::OnroadWindow(QWidget *parent) : QWidget(parent) {
   alerts->raise();
 
   if (Hardware::EON()) {
+    error_report_button = new QPushButton(tr("Error details"), this);
+    error_report_button->setFixedSize(500, 90);
+    error_report_button->setStyleSheet("font-size: 44px; color: white; background: #373737; border-radius: 14px;");
+    error_report_button->hide();
+    connect(error_report_button, &QPushButton::clicked, this, [this] {
+      const auto &s = QUIState::ui_state;
+      if (!s.scene.started || !C2ReportDialog::canOpenDiagnostics(s) || error_report_kind.isEmpty()) return;
+      C2ReportDialog dialog(error_report_kind, error_report_message, this);
+      dialog.exec();
+    });
     hud_preview_bar = new QWidget(this);
     hud_preview_bar->setObjectName("hudPreviewBar");
     hud_preview_bar->setStyleSheet(R"(
@@ -63,7 +84,6 @@ OnroadWindow::OnroadWindow(QWidget *parent) : QWidget(parent) {
     add(tr("Road speed limit"), HudPreview::RoadLimit);
     add(tr("Speed camera"), HudPreview::Camera);
     add(tr("Section camera"), HudPreview::Section);
-    add(tr("Camera without speed limit"), HudPreview::CameraWithoutLimit);
     add(tr("Speed bump"), HudPreview::Bump);
     add(tr("Traffic signals"), HudPreview::Signals);
     add(tr("Navigation disconnected"), HudPreview::Disconnected);
@@ -134,6 +154,7 @@ void OnroadWindow::closeHudPreview() {
   auto &state = QUIState::ui_state;
   if (state.hud_preview == HudPreview::None) return;
   state.hud_preview = HudPreview::None;
+  stopInaviSession();
   hud_preview_bar->hide();
   nvg->update();
   emit hudPreviewClosed();
@@ -142,39 +163,216 @@ void OnroadWindow::closeHudPreview() {
 void OnroadWindow::positionHudPreviewBar() {
   if (!hud_preview_bar) return;
   hud_preview_bar->adjustSize();
-  hud_preview_bar->move((width() - hud_preview_bar->width()) / 2,
-                        height() - hud_preview_bar->height() - 18);
+  const bool split_visible = inavi_split_spacer && !inavi_split_spacer->isHidden();
+  const int bar_center = split_visible ? width() / 4 : width() / 2;
+  hud_preview_bar->move(bar_center - hud_preview_bar->width() / 2,
+                        height() - hud_preview_bar->height() - (split_visible ? 170 : 18));
 }
 
 void OnroadWindow::resizeEvent(QResizeEvent *event) {
   QWidget::resizeEvent(event);
   positionHudPreviewBar();
+  if (error_report_button) error_report_button->move((width() - error_report_button->width()) / 2, 35);
+  if (inavi_split_spacer) inavi_split_spacer->setFixedWidth(qMax(0, (width() - 2 * bdr_s) / 2));
+}
+
+bool OnroadWindow::canShowInaviSplit(const UIState &s) const {
+  if (!inavi_split_spacer || s.scene.navi_select != 2 || isMapVisible()) return false;
+  return s.hud_preview != HudPreview::None ? s.canPreviewHud() : s.scene.started;
+}
+
+bool OnroadWindow::handleInaviSplitTap(QMouseEvent *event) {
+  auto &state = QUIState::ui_state;
+  if (!canShowInaviSplit(state) || geometry().x() > 0) return false;
+  if (!inavi_stop_requested && (inavi_split_spacer->isHidden() || event->x() < width() / 2)) {
+    inavi_split_requested = !inavi_split_requested;
+    if (!inavi_split_requested && state.hud_preview == HudPreview::None) emit inaviSidebarRequested();
+    updateInaviSplit();
+  }
+  event->accept();
+  return true;
+}
+
+void OnroadWindow::stopInaviSession() {
+  inavi_split_requested = false;
+  if (inavi_session_active) inavi_stop_requested = true;
+  updateInaviSplit();
+}
+
+void OnroadWindow::updateInaviViewport() {
+  if (!inavi_split_spacer) return;
+  const bool show = !inavi_stop_requested && (inavi_split_requested || inavi_split_open);
+  QUIState::ui_state.inavi_split_active = show;
+  nvg->setInaviSplitVisible(show);
+  if (inavi_split_spacer->isHidden() == show) {
+    inavi_split_spacer->setVisible(show);
+    positionHudPreviewBar();
+    nvg->update();
+  }
+}
+
+void OnroadWindow::updateInaviSplit() {
+  if (QUIState::ui_state.scene.navi_select != 2) {
+    inavi_split_requested = false;
+    if (inavi_session_active) inavi_stop_requested = true;
+  }
+  updateInaviViewport();
+  if (!inavi_split_spacer || inavi_split_process) return;
+
+  auto &state = QUIState::ui_state;
+  auto &scene = state.scene;
+  const bool stopping = inavi_stop_requested;
+  const bool opening = inavi_split_requested;
+  const bool parked = !scene.ignition;
+  QString action;
+  QString destination;
+  if (stopping) {
+    if (inavi_stop_retry.isValid() && inavi_stop_retry.elapsed() < 1000) return;
+    action = "stop";
+  } else if (opening && inavi_split_open) {
+    if (inavi_expanded_stack.isEmpty() && (!inavi_destination_poll.isValid() || inavi_destination_poll.elapsed() >= 1000)) {
+      inavi_destination_poll.start();
+      destination = QString::fromStdString(Params().get("ExternalNaviDestination"));
+      if (destination.isEmpty()) last_inavi_destination.clear();
+      if (!destination.isEmpty() && destination != last_inavi_destination) action = "destination";
+    }
+  } else if (opening || inavi_split_open) {
+    action = opening ? "open" : "close";
+  } else if (scene.started && !scene.navi_on_boot && scene.navi_select == 2 && isVisible() &&
+             state.hud_preview == HudPreview::None && state.sm->frame - scene.started_frame > 5 * UI_FREQ) {
+    Params params;
+    const bool preview = state.is_OpenpilotViewEnabled && parked;
+    if (!params.getBool("OpkrRunNaviOnBoot") ||
+        (!preview && (!params.getBool("ControlsReady") || params.get("CarParams").empty()))) return;
+    scene.navi_on_boot = true;
+    action = "background";
+  }
+  if (action.isEmpty()) {
+    if (!inavi_session_active || (inavi_android_window_poll.isValid() && inavi_android_window_poll.elapsed() < 1000)) return;
+    inavi_android_window_poll.start();
+    action = "restore";
+  }
+  if (action == "open" || action == "background") inavi_session_active = true;
+  auto *process = new QProcess(this);
+  inavi_split_process = process;
+  const auto finish = [this, process, action, destination](bool ok) {
+    auto &scene = QUIState::ui_state.scene;
+    if (action == "stop") {
+      if (ok) {
+        inavi_session_active = false;
+        inavi_stop_requested = false;
+        inavi_stop_retry.invalidate();
+        inavi_split_open = false;
+        inavi_expanded_stack.clear();
+        last_inavi_destination.clear();
+        inavi_destination_poll.invalidate();
+        scene.map_is_running = false;
+        scene.map_on_top = false;
+        scene.map_on_overlay = false;
+        scene.navi_on_boot = false;
+        Params().putBool("OpkrMapEnable", false);
+      } else {
+        inavi_stop_retry.start();
+      }
+    } else if (action == "destination") {
+      if (ok) last_inavi_destination = destination;
+    } else if (action == "restore") {
+      if (ok) inavi_expanded_stack = QString::fromLatin1(process->readAllStandardOutput()).trimmed();
+    } else if (ok) {
+      inavi_split_open = action == "open";
+      inavi_expanded_stack.clear();
+      scene.map_is_running = true;
+      scene.map_on_top = false;
+      scene.map_on_overlay = !inavi_split_open;
+      scene.navi_on_boot = true;
+      if (action == "background") Params().putBool("OpkrMapEnable", true);
+    } else if (action == "open") {
+      inavi_split_requested = false;
+    }
+    if (!ok && !(action == "destination" && process->exitCode() == 75)) {
+      qWarning().noquote() << "iNavi command failed:" << action << process->readAllStandardError();
+    }
+    inavi_split_process = nullptr;
+    process->deleteLater();
+    updateInaviViewport();
+    if (inavi_stop_requested || ((ok || action == "restore") && inavi_split_open != inavi_split_requested)) updateInaviSplit();
+  };
+  connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+          [finish](int code, QProcess::ExitStatus status) { finish(code == 0 && status == QProcess::NormalExit); });
+  connect(process, &QProcess::errorOccurred, this,
+          [finish](QProcess::ProcessError error) { if (error == QProcess::FailedToStart) finish(false); });
+
+  process->start("/system/bin/sh", {ANDROID_NAVIGATION_WINDOW_SCRIPT, action,
+                 "inavi", parked ? "1" : "0", destination, inavi_expanded_stack,
+                 inavi_split_open ? "split" : "background"});
 }
 
 void OnroadWindow::updateState(const UIState &s) {
+  if (inavi_split_requested && !canShowInaviSplit(s)) {
+    inavi_split_requested = false;
+  }
+  updateInaviSplit();
   if (s.hud_preview != HudPreview::None) {
     if (s.canPreviewHud()) return;
     closeHudPreview();
   }
   QColor bgColor = bg_colors[s.status];
   Alert alert = Alert::get(*(s.sm), s.scene.started_frame);
+  if (error_report_button) {
+    if (s.sm->frame % UI_FREQ == 0) tmux_error_available = QFileInfo::exists("/data/log/error.txt");
+    // Controls alerts use event/category. The event name is independent of UI language.
+    static const QSet<QString> reportable_events = {
+      "controlsUnresponsive", "processNotRunning", "commIssue", "commIssueAvgFreq",
+      "cameraMalfunction", "roadCameraError", "driverCameraError", "wideRoadCameraError",
+      "modeldLagging", "plannerError", "canError", "usbError", "radarFault", "lowMemory", "overheat",
+    };
+    const QString event = alert.type.section('/', 0, 0);
+    const bool reportable = reportable_events.contains(event) ||
+                            (event == "controlsWaiting" && s.sm->frame - s.scene.started_frame >= 15 * UI_FREQ);
+    const QString report_key = event == "processNotRunning" ? event + '/' + alert.text2 : event;
+    if (s.sm->updated("controlsState") && !reportable) active_report_event.clear();
+    if (s.scene.started && !s.is_OpenpilotViewEnabled && reportable && report_key != active_report_event && !report_capture &&
+        (!report_capture_interval.isValid() || report_capture_interval.elapsed() >= 5000)) {
+      active_report_event = report_key;
+      report_capture_interval.start();
+      report_capture = new QProcess(this);
+      const auto message = C2ReportDialog::alertDetails(alert, s).toUtf8();
+      connect(report_capture, &QProcess::started, this, [this, message] {
+        report_capture->write(message);
+        report_capture->closeWriteChannel();
+      });
+      const auto finish_capture = [this](bool saved) {
+        if (saved && report_capture_interval.isValid()) report_snapshot_available = true;
+        if (!saved) active_report_event.clear();
+        report_capture->deleteLater();
+        report_capture = nullptr;
+      };
+      connect(report_capture, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+              [finish_capture](int code, QProcess::ExitStatus exit_status) {
+        finish_capture(code == 0 && exit_status == QProcess::NormalExit);
+      });
+      connect(report_capture, &QProcess::errorOccurred, this, [finish_capture](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) finish_capture(false);
+      });
+      report_capture->start("python3", {"/data/openpilot/selfdrive/c2_error_report.py", "snapshot", "controls"});
+    }
+    const bool current_snapshot = report_snapshot_available && report_capture_interval.isValid() && !report_capture;
+    const bool available = s.scene.started && C2ReportDialog::canOpenDiagnostics(s) &&
+                           (reportable || current_snapshot || (tmux_error_available && s.scene.show_error));
+    const bool newly_available = available && error_report_button->isHidden();
+    error_report_button->setVisible(available);
+    if (available) {
+      error_report_kind = current_snapshot ? "snapshot" : (reportable ? "controls" : "process");
+      error_report_message = reportable ? C2ReportDialog::alertDetails(alert, s) : QString{};
+      if (newly_available) error_report_button->raise();
+    }
+  }
   if (s.sm->updated("controlsState") || !alert.equal({})) {
     if (alert.type == "controlsUnresponsive") {
       bgColor = bg_colors[STATUS_ALERT];
     }
     if (!QUIState::ui_state.is_OpenpilotViewEnabled) {
-      // opkr
-      if (QFileInfo::exists("/data/log/error.txt") && s.scene.show_error && !s.scene.tmux_error_check) {
-        QFileInfo fileInfo;
-        fileInfo.setFile("/data/log/error.txt");
-        QDateTime modifiedtime = fileInfo.lastModified();
-        QString modified_time = modifiedtime.toString("yyyy-MM-dd hh:mm:ss ");
-        const std::string txt = util::read_file("/data/log/error.txt");
-        if (RichTextDialog::alert(modified_time + QString::fromStdString(txt), this)) {
-          QUIState::ui_state.scene.tmux_error_check = true;
-        }
-      }
-	  alerts->updateAlert(alert, bgColor);
+      alerts->updateAlert(alert, bgColor);
     }
   }
   if (bg != bgColor) {
@@ -184,18 +382,40 @@ void OnroadWindow::updateState(const UIState &s) {
   }
 }
 
+bool OnroadWindow::canSwipeToSettings() const {
+  const auto &state = QUIState::ui_state;
+  return Hardware::EON() && state.scene.started && state.hud_preview == HudPreview::None &&
+         !state.scene.map_on_top && !state.scene.live_tune_panel_enable;
+}
+
 void OnroadWindow::mousePressEvent(QMouseEvent* e) {
+  const int swipe_start_width = width() / 2;
+  if (!replaying_settings_tap && e->button() == Qt::LeftButton && e->x() >= 0 &&
+      e->x() < swipe_start_width && canSwipeToSettings()) {
+    settings_swipe_origin = e->pos();
+    e->accept();
+    return;
+  }
+  if (inavi_split_spacer && !inavi_split_spacer->isHidden() && e->x() >= width() / 2) {
+    e->accept();
+    return;
+  }
   if (QUIState::ui_state.hud_preview != HudPreview::None) {
+    handleInaviSplitTap(e);
     e->accept();
     return;
   }
   // propagation event to parent(HomeWindow)
   QWidget::mousePressEvent(e);
 
-  if ((map_overlay_btn.ptInRect(e->x(), e->y()) || map_btn.ptInRect(e->x(), e->y()) || map_return_btn.ptInRect(e->x(), e->y()) || 
-    rec_btn.ptInRect(e->x(), e->y()) || laneless_btn.ptInRect(e->x(), e->y()) || monitoring_btn.ptInRect(e->x(), e->y()) || speedlimit_btn.ptInRect(e->x(), e->y()) ||
-    stockui_btn.ptInRect(e->x(), e->y()) || tuneui_btn.ptInRect(e->x(), e->y()) || mapbox_btn.ptInRect(e->x(), e->y()) || QUIState::ui_state.scene.map_on_top || 
-    QUIState::ui_state.scene.live_tune_panel_enable)) {return;}
+  const auto &scene = QUIState::ui_state.scene;
+  if (rec_btn.ptInRect(e->x(), e->y()) || laneless_btn.ptInRect(e->x(), e->y()) ||
+      monitoring_btn.ptInRect(e->x(), e->y()) || speedlimit_btn.ptInRect(e->x(), e->y()) ||
+      stockui_btn.ptInRect(e->x(), e->y()) || tuneui_btn.ptInRect(e->x(), e->y()) ||
+      mapbox_btn.ptInRect(e->x(), e->y()) || scene.map_on_top || scene.live_tune_panel_enable) {
+    return;
+  }
+  if (handleInaviSplitTap(e)) return;
   if (map != nullptr) {
     bool sidebarVisible = geometry().x() > 0;
     map->setVisible(!sidebarVisible && !map->isVisible());
@@ -207,7 +427,37 @@ void OnroadWindow::mousePressEvent(QMouseEvent* e) {
   }
 }
 
+void OnroadWindow::mouseReleaseEvent(QMouseEvent *e) {
+  if (!settings_swipe_origin || e->button() != Qt::LeftButton) {
+    QWidget::mouseReleaseEvent(e);
+    return;
+  }
+  const QPoint origin = *settings_swipe_origin;
+  settings_swipe_origin.reset();
+  const QPoint delta = e->pos() - origin;
+  e->accept();
+  if (!canSwipeToSettings()) return;
+  if (delta.x() >= qMax(160, width() / 8) && std::abs(delta.y()) <= delta.x() / 2) {
+    inavi_split_requested = false;
+    updateInaviSplit();
+    emit settingsSwipeRequested();
+  } else if (delta.manhattanLength() <= qMax(24, QApplication::startDragDistance())) {
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(origin), QPointF(mapToGlobal(origin)),
+                      Qt::LeftButton, Qt::LeftButton, e->modifiers());
+    replaying_settings_tap = true;
+    QApplication::sendEvent(this, &press);
+    replaying_settings_tap = false;
+  }
+}
+
 void OnroadWindow::offroadTransition(bool offroad) {
+  if (offroad) {
+    settings_swipe_origin.reset();
+    report_capture_interval.invalidate();
+    report_snapshot_available = false;
+    active_report_event.clear();
+    stopInaviSession();
+  }
 #ifdef ENABLE_MAPS
   if (!offroad) {
     QString token = QString::fromStdString(Params().get("dp_mapbox_token_sk"));
@@ -297,7 +547,10 @@ void OnroadAlerts::paintEvent(QPaintEvent *event) {
     configFont(p, "Open Sans", 88, "Bold");
     p.drawText(QRect(0, c.y() - 125, width(), 150), Qt::AlignHCenter | Qt::AlignTop, alert.text1);
     configFont(p, "Open Sans", 66, "Regular");
-    p.drawText(QRect(0, c.y() + 21, width(), 90), Qt::AlignHCenter, alert.text2);
+    const QString text2 = alert.type.startsWith("processNotRunning/")
+                          ? p.fontMetrics().elidedText(alert.text2, Qt::ElideRight, qMax(0, width() - 80))
+                          : alert.text2;
+    p.drawText(QRect(0, c.y() + 21, width(), 90), Qt::AlignHCenter, text2);
   } else if (alert.size == cereal::ControlsState::AlertSize::FULL) {
     bool l = alert.text1.length() > 15;
     configFont(p, "Open Sans", l ? 132 : 177, "Bold");
@@ -321,7 +574,7 @@ void NvgWindow::initializeGL() {
 
 void NvgWindow::paintGL() {
   CameraViewWidget::paintGL();
-  ui_draw(&QUIState::ui_state, width(), height());
+  ui_draw(&QUIState::ui_state, width(), height(), inavi_split_visible);
 
   double cur_draw_t = millis_since_boot();
   double dt = cur_draw_t - prev_draw_t;

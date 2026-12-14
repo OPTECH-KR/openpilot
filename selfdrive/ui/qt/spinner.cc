@@ -6,6 +6,7 @@
 
 #include <QApplication>
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QPainter>
 #include <QString>
 #include <QTransform>
@@ -64,12 +65,21 @@ Spinner::Spinner(QWidget *parent) : QWidget(parent) {
   text->setAlignment(Qt::AlignCenter);
   main_layout->addWidget(text, 1, 0, Qt::AlignHCenter);
 
+  progress_row = new QWidget();
+  auto *progress_layout = new QHBoxLayout(progress_row);
+  progress_layout->setContentsMargins(0, 0, 0, 0);
+  progress_layout->setSpacing(26);
   progress_bar = new QProgressBar();
   progress_bar->setRange(0, 100);
   progress_bar->setTextVisible(false);
-  progress_bar->setVisible(false);
   progress_bar->setFixedHeight(20);
-  main_layout->addWidget(progress_bar, 1, 0, Qt::AlignHCenter);
+  progress_layout->addWidget(progress_bar);
+  progress_label = new QLabel();
+  progress_label->setObjectName("buildPercentage");
+  progress_label->setFixedWidth(160);
+  progress_layout->addWidget(progress_label);
+  progress_row->hide();
+  main_layout->addWidget(progress_row, 1, 0, Qt::AlignHCenter);
 
   build_detail = new QLabel();
   build_detail->setObjectName("buildDetail");
@@ -96,7 +106,7 @@ Spinner::Spinner(QWidget *parent) : QWidget(parent) {
       font-size: 80px;
       background-color: transparent;
     }
-    QLabel#buildDetail, QLabel#buildIp, QLabel#buildElapsed {
+    QLabel#buildDetail, QLabel#buildIp, QLabel#buildElapsed, QLabel#buildPercentage {
       font-size: 60px;
     }
     QProgressBar {
@@ -114,15 +124,37 @@ Spinner::Spinner(QWidget *parent) : QWidget(parent) {
   notifier = new QSocketNotifier(fileno(stdin), QSocketNotifier::Read);
   QObject::connect(notifier, &QSocketNotifier::activated, this, &Spinner::update);
 
-  QTimer *status_timer = new QTimer(this);
-  QObject::connect(status_timer, &QTimer::timeout, this, &Spinner::update_status);
-  status_timer->start(1000);
+  QObject::connect(&status_timer, &QTimer::timeout, this, &Spinner::update_status);
+  status_timer.setTimerType(Qt::PreciseTimer);
+  status_timer.start(1000);
   update_status();
 }
 
 void Spinner::update_status() {
-  const auto seconds = btElapsed.elapsed() / 1000;
-  bt_label->setText(QString("%1:%2").arg(seconds / 60, 2, 10, QChar('0')).arg(seconds % 60, 2, 10, QChar('0')));
+  const auto format_time = [](qint64 seconds) {
+    return QString("%1:%2").arg(seconds / 60, 2, 10, QChar('0')).arg(seconds % 60, 2, 10, QChar('0'));
+  };
+  if (compile_elapsed.isValid()) {
+    const auto elapsed_ms = compile_elapsed.elapsed();
+    const auto elapsed = elapsed_ms / 1000;
+    const auto work_seconds = work_started_at >= 0 ? (elapsed_ms - work_started_at) / 1000 : 0;
+    const int progress = progress_bar->value();
+    const int estimate_progress = weighted_progress >= 0 ? weighted_progress : 10 * progress;
+    QString estimated = "--:--";
+    constexpr qint64 estimate_interval = 5;
+    if (progress_bar->maximum() == 100 && progress < 100 && estimate_progress > 0) {
+      if (work_seconds - estimate_updated_at >= estimate_interval) {
+        const auto remaining = (work_seconds * (1000 - estimate_progress) + estimate_progress - 1) / estimate_progress;
+        // Keep the total ahead of the elapsed time until the next estimate refresh.
+        estimated_total_seconds = elapsed + qMax(remaining, estimate_interval);
+        estimate_updated_at = work_seconds;
+      }
+      if (estimated_total_seconds > elapsed) estimated = "~" + format_time(estimated_total_seconds);
+    }
+    bt_label->setText(format_time(elapsed) + "/" + estimated);
+  } else {
+    bt_label->setText(format_time(btElapsed.elapsed() / 1000));
+  }
 
   QString wifi_ip, other_ip;
   for (const auto &interface : QNetworkInterface::allInterfaces()) {
@@ -147,6 +179,38 @@ void Spinner::update_status() {
 void Spinner::show_message(const QByteArray &line) {
   if (line.isEmpty()) return;
 
+  if (line == "build-time: 0") {
+    compile_elapsed.start();
+    work_started_at = -1;
+    weighted_progress = -1;
+    estimate_updated_at = 0;
+    estimated_total_seconds = 0;
+    status_timer.start();
+    text->hide();
+    progress_bar->setRange(0, 0);
+    progress_label->setText("--%");
+    progress_row->show();
+    build_detail->hide();
+    update_status();
+    return;
+  }
+  if (line == "build-work-start" && compile_elapsed.isValid()) {
+    work_started_at = compile_elapsed.elapsed();
+    return;
+  }
+  static const QByteArray weight_prefix = "build-weighted-progress: ";
+  if (line.startsWith(weight_prefix)) {
+    bool number = false;
+    const int weight = line.mid(weight_prefix.size()).toInt(&number);
+    if (number && weight >= 0 && weight < 1000) weighted_progress = weight;
+    return;
+  }
+  static const QByteArray file_prefix = "build-file: ";
+  if (line.startsWith(file_prefix)) {
+    show_build_file(line.mid(file_prefix.size()));
+    return;
+  }
+
   static const QByteArray prefix = "build-progress: ";
   const int separator = line.indexOf('\t');
   const bool detailed = line.startsWith(prefix) && separator >= prefix.size();
@@ -154,18 +218,21 @@ void Spinner::show_message(const QByteArray &line) {
   int progress = (detailed ? line.mid(prefix.size(), separator - prefix.size()) : line).toInt(&number);
 
   text->setVisible(!number);
-  progress_bar->setVisible(number);
+  progress_row->setVisible(number);
   if (number) {
-    progress_bar->setValue(progress);
+    progress_bar->setRange(0, 100);
+    progress_bar->setValue(qBound(0, progress, 100));
+    progress_label->setText(QString::number(progress_bar->value()) + "%");
+    if (detailed) show_build_file(line.mid(separator + 1));
   } else {
     text->setText(QString::fromUtf8(line));
+    build_detail->hide();
   }
+}
 
-  build_detail->setVisible(number && detailed);
-  if (number && detailed) {
-    const QString file = QString::fromUtf8(line.mid(separator + 1));
-    build_detail->setText(build_detail->fontMetrics().elidedText(file, Qt::ElideMiddle, build_detail->width()));
-  }
+void Spinner::show_build_file(const QByteArray &file) {
+  build_detail->setVisible(!file.isEmpty());
+  build_detail->setText(build_detail->fontMetrics().elidedText(QString::fromUtf8(file), Qt::ElideMiddle, build_detail->width()));
 }
 
 void Spinner::update(int n) {

@@ -4,15 +4,23 @@
 
 #include <QDialog>
 #include <QLabel>
+#include <QJsonObject>
 #include <QLineEdit>
 #include <QString>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QListWidget>
+#include <QVector>
 
 #include "selfdrive/ui/qt/widgets/keyboard.h"
 #include "selfdrive/common/params.h"
 
+struct Alert;
+struct UIState;
+class QPlainTextEdit;
+class QCheckBox;
+class QProgressBar;
+class QPushButton;
 
 class QDialogBase : public QDialog {
   Q_OBJECT
@@ -69,7 +77,8 @@ class RichTextDialog : public QDialogBase {
   Q_OBJECT
 
 public:
-  explicit RichTextDialog(const QString &prompt_text, const QString &btn_text, QWidget *parent);
+  explicit RichTextDialog(const QString &prompt_text, const QString &btn_text, QWidget *parent, int text_size = 40,
+                          const QString &cancel_text = {});
   static bool alert(const QString &prompt_text, QWidget *parent);
 };
 
@@ -82,17 +91,62 @@ public:
   QString selection;
 };
 
+class C2ReportDialog : public QDialogBase {
+  Q_OBJECT
+
+public:
+  explicit C2ReportDialog(const QString &kind, const QString &message, QWidget *parent);
+  static bool canOpenDiagnostics(const UIState &s);
+  static QString alertDetails(const Alert &alert, const UIState &s);
+
+private:
+  void run(const QStringList &arguments, const QByteArray &payload,
+           const std::function<void(const QJsonObject &)> &completed);
+  void transfer();
+  void importPreset(int slot);
+  void loadPreview(const QString &source, const QString &message = {});
+  void setRouteOptions();
+  void enableRouteRecording();
+  void updateRouteProgress();
+  QStringList errorGuidance() const;
+  void showPayload(const QJsonObject &data);
+  void result(const QJsonObject &data);
+
+  QString kind;
+  QJsonObject payload;
+  QPlainTextEdit *preview;
+  QLabel *status;
+  QLabel *error_summary = nullptr;
+  QPushButton *action;
+  QPushButton *preset_one = nullptr;
+  QPushButton *preset_two = nullptr;
+  QPushButton *record_action = nullptr;
+  QPushButton *collect_recent = nullptr;
+  QCheckBox *route_log = nullptr;
+  QCheckBox *route_video = nullptr;
+  QLabel *route_hint = nullptr;
+  QLabel *route_progress = nullptr;
+  QProgressBar *route_meter = nullptr;
+  QString route_receipt;
+  bool busy = false;
+};
+
 // UpdateInfoDialog
 class UpdateInfoDialog : public QDialogBase {
   Q_OBJECT
 
 public:
-  explicit UpdateInfoDialog(const QString &prompt_text, const QString &confirm_text,
-                            const QString &cancel_text, const QString &detail_text, QWidget* parent);
-  static bool confirm(const QString &prompt_text, QWidget *parent);
-};
+  struct Commit {
+    QString hash, date, subject, body;
+    QStringList files;
+  };
 
-class QProgressBar;
+  explicit UpdateInfoDialog(const QString &summary, const QVector<Commit> &commits, QWidget *parent);
+  static bool confirm(const QString &summary, const QVector<Commit> &commits, QWidget *parent);
+
+private:
+  void showCommits(const QVector<Commit> &commits);
+};
 
 class GitProgressDialog : public QDialogBase {
   Q_OBJECT
