@@ -10,6 +10,12 @@ export PATH=/usr/local/bin:/data/data/com.termux/files/usr/bin:/data/data/com.te
 export GIT_SSL_NO_VERIFY=true
 
 URL="$1"; BR="$2"
+# 도는 동안 기기가 저절로 꺼지지 않게 표시 (thermald.py optech_back_running, 20분 지나면 무시됨).
+# 실패로 끝나면 지움; 성공하면 다시 켜기 직전까지 남겨 둠 (지운 뒤 다시 켜기 사이에 꺼지지 않게)
+FLAG=/data/optech_back.running
+touch "$FLAG"
+KEEP_FLAG=0
+trap '[ "$KEEP_FLAG" = 1 ] || rm -f "$FLAG"' EXIT
 cd /data/openpilot || { echo "끝 폴더없음"; exit 1; }
 { [ -n "$URL" ] && [ -n "$BR" ]; } || { echo "끝 인자없음"; exit 2; }
 
@@ -46,5 +52,7 @@ echo "바꿈 $BR $(git rev-parse --short HEAD)"
 rm -f /data/openpilot/prebuilt /data/openpilot/.prebuilt_commit /data/openpilot/.overlay_init
 rm -rf /data/safe_staging/finalized
 echo "끝 다시켬"
+KEEP_FLAG=1
+touch "$FLAG"
 sync
 if [ -f /EON ]; then reboot; else sudo reboot; fi
