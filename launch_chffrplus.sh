@@ -180,6 +180,14 @@ function launch {
  python ./selfdrive/car/gm/values.py > /data/params/d/SupportedCars
 #  python ./selfdrive/car/hyundai/values.py >> /data/params/d/SupportedCars
 
+  # OPTECH 기록판 (2026-12-14): the branch tip carries the built files and the tracked mark .optech_prebuilt
+  # (OPTECH tools/prebuilt, as optech-spst): skip the long first build on the device. No mark in the commit: build.
+  if [ -f "$BASEDIR/.optech_prebuilt" ] && git -C "$BASEDIR" ls-files --error-unmatch .optech_prebuilt > /dev/null 2>&1; then
+    touch "$BASEDIR/prebuilt"
+  else
+    rm -f "$BASEDIR/prebuilt"
+  fi
+
   # start manager
   cd selfdrive/manager
   ./build.py && ./manager.py
