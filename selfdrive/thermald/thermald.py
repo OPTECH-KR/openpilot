@@ -233,6 +233,7 @@ def thermald_thread(end_event, hw_queue):
   thermal_config = HARDWARE.get_thermal_config()
 
   fan_controller = None
+  fan_mode_prev = None
 
   restart_triggered_ts = 0.
   panda_state_ts = 0.
@@ -352,6 +353,12 @@ def thermald_thread(end_event, hw_queue):
 
       if fan_controller is not None:
         msg.deviceState.fanSpeedPercentDesired = fan_controller.update(max_comp_temp, onroad_conditions["ignition"])
+        # optech 2026-12-14: tell the drive logs which fan this is (uno / eon / none, see fan_controller.mode),
+        # so a device without fan control is not read as 'fan off'
+        fan_mode = fan_controller.mode()
+        if fan_mode != fan_mode_prev:
+          fan_mode_prev = fan_mode
+          params.put("OptechFanMode", fan_mode)
 
       is_offroad_for_5_min = (started_ts is None) and ((not started_seen) or (off_ts is None) or (sec_since_boot() - off_ts > 60 * 5))
       if is_offroad_for_5_min and max_comp_temp > OFFROAD_DANGER_TEMP:
