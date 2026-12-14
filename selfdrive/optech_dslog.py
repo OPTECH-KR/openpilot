@@ -21,6 +21,7 @@ import os
 import time
 
 import cereal.messaging as messaging
+from common.realtime import sec_since_boot   # same clock as SubMaster.rcv_time
 
 LOG_DIR = "/data/optech_dslog"
 MAX_TOTAL = 300 * 1024 * 1024    # keep the newest files under this size
@@ -175,12 +176,12 @@ def main():
   last_flush = 0.
   last_alert = None
   header_done = False
-  next_row = time.monotonic()
+  next_row = sec_since_boot()
 
   while True:
     sm.update(0)
     cc.drain()
-    now = time.monotonic()
+    now = sec_since_boot()
 
     if sm.updated["carState"]:
       last_cs = now
@@ -213,7 +214,9 @@ def main():
         pass
       header_done = True
 
-    if gz is not None and now >= next_row and header_done:
+    # rows only while carState is fresh: after the car goes off the file stays open GAP_NEW_FILE s without
+    # copying the last values (desk test 12-14: 10 s of stale rows at every stop)
+    if gz is not None and now >= next_row and header_done and now - last_cs < 0.5:
       try:
         cs = sm["carState"]
         c = sm["carControl"]
@@ -257,7 +260,7 @@ def main():
       next_row += ROW_DT
       if next_row < now:
         next_row = now + ROW_DT
-      if gz is None or not header_done:
+      if gz is None or not header_done or now - last_cs >= 0.5:
         cc.reset()
     time.sleep(0.02 if gz is not None else 0.1)
 
