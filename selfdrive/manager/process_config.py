@@ -52,6 +52,9 @@ procs = [
   #PythonProcess("rtshield", "selfdrive.rtshield", enabled=EON),
   #PythonProcess("shutdownd", "selfdrive.hardware.eon.shutdownd", enabled=EON),
   PythonProcess("androidd", "selfdrive.hardware.eon.androidd", enabled=EON, persistent=True),
+  # OPTECH (2026-12-01): start-up CAN record + its download page on port 7000 (selfdrive/optech_canlog.py, optech_logweb.py)
+  PythonProcess("optech_canlog", "selfdrive.optech_canlog", persistent=True),
+  PythonProcess("optech_logweb", "selfdrive.optech_logweb", persistent=True),
   #PythonProcess("gpxd", "selfdrive.dragonpilot.gpxd"),
   #PythonProcess("otisserv", "selfdrive.dragonpilot.otisserv", persistent=True),
 

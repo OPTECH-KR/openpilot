@@ -185,7 +185,12 @@ class CarController():
     self.enable_steer_more = self.params.get_bool("AvoidLKASFaultBeyond")
     self.no_mdps_mods = self.params.get_bool("NoSmartMDPS")
 
-    self.user_specific_feature = int(self.params.get("UserSpecificFeature", encoding="utf8"))
+    # OPTECH 2026-12-02: a blank / not-a-number value left by an earlier install stopped controlsd at start on a
+    # tester's car (ValueError) -> treat it as 0 (OPKR's default)
+    try:
+      self.user_specific_feature = int(self.params.get("UserSpecificFeature", encoding="utf8"))
+    except (TypeError, ValueError):
+      self.user_specific_feature = 0
 
     self.gap_by_spd_on = self.params.get_bool("CruiseGapBySpdOn")
     self.gap_by_spd_spd = list(map(int, Params().get("CruiseGapBySpdSpd", encoding="utf8").split(',')))

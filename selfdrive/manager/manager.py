@@ -258,6 +258,13 @@ def manager_init() -> None:
     if params.get(k) is None:
       params.put(k, v)
 
+  # OPTECH 2026-12-02: UserSpecificFeature is read with int(); a value that only looks blank (a space, a line break...)
+  # left by an earlier install is not None, so the loop above keeps it and controlsd stopped at start (Niro tester).
+  # Put OPKR's default back so the settings screen shows 0 too.
+  usf = params.get("UserSpecificFeature", encoding="utf8")
+  if usf is not None and not usf.strip().lstrip("-").isdigit():
+    params.put("UserSpecificFeature", "0")
+
   # Clear the retired navigation selection saved by earlier C2 builds.
   if params.get("OPKRNaviSelect") == b"6":
     params.put("OPKRNaviSelect", "0")
