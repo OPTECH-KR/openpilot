@@ -51,6 +51,20 @@ FAN_JUMP_RPM = 800  # .246 (C2, uno): 31 % ~ 1820 rpm, so the panda's own 50 % f
 FAN_EVENT_S = 10.  # at most one fan event this often
 
 
+# optech 2026-12-14: the fan kinds thermald reports in OptechFanMode (fan_controller.mode)
+FAN_MODE_TEXT = {
+  "uno": "팬: C2 보드(uno) - 온도로 속도 조절, 회전수(rpm) 기록",
+  "eon": "팬: EON 케이스 팬 보드 - 온도로 4단계 조절, 회전수는 읽을 수 없음 (rpm 칸 -)",
+  "none": "팬: 제어할 팬 없음 (팬 보드 없음, 케이스 팬 직결 등) - 팬 %, rpm 칸 -, 온도만 기록",
+  "tici": "팬: tici",
+}
+
+
+def fan_unknown(mode):
+  """(fan % unknown, rpm unknown) for the fan kind: uno and not yet known -> both shown as before"""
+  return mode == "none", mode in ("eon", "none")
+
+
 def device_max_temp(ds):
   """the hottest of CPU / memory / GPU (°C): what thermald's fan controller follows (before its filter)"""
   temps = list(ds.cpuTempC) + list(ds.gpuTempC) + [ds.memoryTempC]
@@ -186,6 +200,7 @@ class DriveLog:
     self.out = out
     self.socks = {s: messaging.sub_sock(s, conflate=True) for s in SERVICES}
     self.last = {}
+    self.fan_mode = ""  # OptechFanMode from thermald (uno / eon / none), set in main()
     self.prev_engage = None
     self.prev_alert = ""
     self.dead = set()
@@ -480,8 +495,10 @@ class DriveLog:
     # where leadOne came from: R = a radar point (camera-matched or the low-speed rule), V = camera only (added 2026-11-24)
     parts.append(("R" if rs.leadOne.radar else "V") if rs is not None and rs.leadOne.status else "-")
     per = self.last.get("peripheralState")
-    parts.append((f"{ds.fanSpeedPercentDesired:3d}" if ds is not None else "  -") + " "
-                 + (f"{per.fanSpeedRpm:5d}" if per is not None else "    -") + " "
+    # optech 2026-12-14: what this device cannot know is '-', not 0 (EON fan board: no rpm, no fan board: neither)
+    no_pct, no_rpm = fan_unknown(self.fan_mode)
+    parts.append((f"{ds.fanSpeedPercentDesired:3d}" if ds is not None and not no_pct else "  -") + " "
+                 + (f"{per.fanSpeedRpm:5d}" if per is not None and not no_rpm else "    -") + " "
                  + (f"{device_max_temp(ds):4.0f}" if ds is not None else "   -"))
     self.out.write(" | ".join(parts) + "\n")
     self.cpu_top(now)
@@ -612,6 +629,8 @@ def main():
       log.event(f"gps source: {gps_active} (auto, last fix with {learned})")
     except Exception:  # noqa: BLE001
       gps_params = None
+    # optech 2026-12-14: the fan kind (OptechFanMode, written by thermald once the panda is seen: re-read every 5 s below)
+    fan_params = gps_params
     # optech 2026-11-29: the detail record of the same drive (blackbox.py, 10 rows a second), next to this file
     try:
       bb = blackbox.BlackBox(path[:-4] + blackbox.SUFFIX)
@@ -654,6 +673,17 @@ def main():
               gps_active = now_gps
           except Exception:  # noqa: BLE001
             gps_params = None
+        if fan_params is not None:
+          try:
+            now_fan = fan_params.get("OptechFanMode", encoding="utf8") or ""
+            if now_fan != log.fan_mode:
+              if now_fan:
+                log.event(FAN_MODE_TEXT.get(now_fan, f"팬: {now_fan}"))
+              log.fan_mode = now_fan
+              if bb is not None:
+                bb.fan_mode = now_fan
+          except Exception:  # noqa: BLE001
+            fan_params = None
       # 10 times a second, whatever the work above took (the detail record has one row per tick)
       next_tick = max(next_tick + 0.1, time.monotonic() - 0.05)
       time.sleep(max(0., next_tick - time.monotonic()))

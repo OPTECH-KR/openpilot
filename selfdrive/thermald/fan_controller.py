@@ -14,6 +14,12 @@ class BaseFanController(ABC):
   def update(self, max_cpu_temp: float, ignition: bool) -> int:
     pass
 
+  # optech 2026-12-14: which fan the device has, for the drive logs (thermald -> OptechFanMode):
+  # uno = C2 board, speed by temperature + rpm read back, eon = EON case fan board, 4 steps by temperature, no rpm,
+  # none = no fan board (a bare phone, a case fan wired straight to power): no control, no rpm
+  def mode(self) -> str:
+    return "uno"
+
 
 class EonFanController(BaseFanController):
   # Temp thresholds to control fan speed - high hysteresis
@@ -69,6 +75,9 @@ class EonFanController(BaseFanController):
       self.fan_missing = False
       self.fan_speed = speed
 
+  def mode(self) -> str:
+    return "none" if self.fan_missing else "eon"
+
   def fan_failed(self, e: OSError) -> None:
     self.fan_missing = True
     self.fan_retry_t = time.monotonic() + self.FAN_RETRY_S
@@ -117,6 +126,9 @@ class TiciFanController(BaseFanController):
 
     self.last_ignition = False
     self.controller = PIDController(k_p=0, k_i=2e-3, k_f=1, neg_limit=-80, pos_limit=0, rate=(1 / DT_TRML))
+
+  def mode(self) -> str:
+    return "tici"
 
   def update(self, max_cpu_temp: float, ignition: bool) -> int:
     self.controller.neg_limit = -(80 if ignition else 30)

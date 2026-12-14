@@ -232,6 +232,8 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "OptechGpsActive", CLEAR_ON_MANAGER_START },
     { "OptechGpsLearned", PERSISTENT },
     { "OptechGpsPandaDead", CLEAR_ON_MANAGER_START },
+    // 팬 방식 (2026-12-14, thermald fan_controller.mode): "uno" / "eon" (EON 케이스 팬 보드) / "none" (팬 제어 없음)
+    { "OptechFanMode", CLEAR_ON_MANAGER_START },
     { "EngageWithLong", PERSISTENT },
     { "AngleSteerMaxGain", PERSISTENT },
     { "CcOnlySpeedButtons", PERSISTENT },
