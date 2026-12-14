@@ -5,12 +5,15 @@ On the same wifi (e.g. the phone's hotspot the C2 is connected to) open http://<
 the list of /data/optech_dslog files (selfdrive/optech_dslog.py), each to download, '모두 받기' = one zip, and
 'OPTECH로 돌아가기' = selfdrive/optech_back.sh (back to the branch the device came from, saved in
 /data/optech_prev_commit by optech-spst's '저장소 · 브랜치' menu; only while the car is off).
+The device's own settings (Device tab, selfdrive/ui/qt/offroad/settings.cc) show this page as a QR code and start
+the way back too, through `python3 -m selfdrive.optech_logweb where|back` (a basic user cannot type the device IP).
 Only Python's own library (no Flask on this branch). Top level imports stay light.
 """
 import html
 import os
 import shutil
 import subprocess
+import sys
 import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -92,6 +95,20 @@ def back_running():
     return False
 
 
+def start_back():
+  """Start selfdrive/optech_back.sh in its own session -> ('시작' | '주행중' | '이미', branch)."""
+  if onroad():
+    return "주행중", ""
+  if back_running():
+    return "이미", back_target()[0]
+  br, url = back_target()
+  with open(BACK_LOG, "w") as log:
+    log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} 돌아가기 {br} {url}\n")
+  subprocess.Popen(["/usr/bin/bash", BACK_SH, url, br], stdout=open(BACK_LOG, "a"), stderr=subprocess.STDOUT,
+                   stdin=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+  return "시작", br
+
+
 STYLE = """body{font-family:sans-serif;margin:16px;background:#111;color:#eee}h1{font-size:22px}
 .row{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid #333}
 small{color:#999}.btn{background:#2a7;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;border:0;font-size:16px}
@@ -118,13 +135,13 @@ def page():
   br, url = back_target()
   where = f"{br} ({url.replace('https://github.com/', '').replace('.git', '')})"
   return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>OPTECH 볼트 기록</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>OPTECH 주행 기록</title>
 <style>{STYLE}</style></head>
-<body><h1>OPTECH 볼트 기록 (ds5ajd 시험판)</h1>
+<body><h1>OPTECH 주행 기록 (볼트 D 감속 시험판)</h1>
 <p class="note">시동을 걸 때마다 주행 기록이 자동으로 남아요 (속도, 감속, 페달, 회생, 앞차).
 받은 파일을 그대로 보내 주시면 돼요.<br>버전 {html.escape(version())} · 남은 저장 공간 {free}</p>
-<a class="btn all" href="/all.zip">모두 받기 (zip)</a>{body}
-<form method="post" action="/back" onsubmit="return confirm('시동을 끈 상태인가요?\\n{html.escape(where)} 으로 돌아가고 기기가 다시 켜집니다. 처음 켤 때 몇 분 걸려요.')">
+<a class="btn all" href="/all.zip">전체 기록 한 번에 받기 (zip)</a>{body}
+<form method="post" action="/back" onsubmit="return confirm('시동을 끈 상태인가요?\\n{html.escape(where)} 으로 돌아가고 기기가 다시 켜집니다. 몇 분 걸릴 수 있어요.')">
 <button class="btn back" type="submit">OPTECH로 돌아가기</button></form>
 <p class="note"><small>돌아갈 곳: {html.escape(where)}<br>기록을 먼저 받은 뒤 눌러 주세요. 돌아가도 기록 파일은 기기에 남아 있어요.</small></p>
 </body></html>"""
@@ -177,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
         with zipfile.ZipFile(ZIP_TMP, "w", zipfile.ZIP_STORED) as z:  # the files are gzip already
           for n in names:
             z.write(os.path.join(LOG_DIR, n), n)
-        self.send_file(ZIP_TMP, time.strftime("optech_dslog_%Y%m%d-%H%M.zip"), "application/zip")
+        self.send_file(ZIP_TMP, time.strftime("optech_drivelog_%Y%m%d-%H%M.zip"), "application/zip")
       else:
         self.send_text(404, "없는 페이지예요", "text/plain; charset=utf-8")
     except (BrokenPipeError, ConnectionResetError):
@@ -189,21 +206,16 @@ class Handler(BaseHTTPRequestHandler):
       if path != "/back":
         self.send_text(404, "없는 페이지예요", "text/plain; charset=utf-8")
         return
-      if onroad():
+      state, br = start_back()
+      if state == "주행중":
         self.send_text(200, message_page("지금은 못 돌아가요", "시동을 끈 상태에서 다시 눌러 주세요."))
-        return
-      if back_running():
+      elif state == "이미":
         self.send_text(200, message_page("돌아가는 중이에요", "이미 받는 중이에요. 끝나면 기기가 저절로 다시 켜져요."))
-        return
-      br, url = back_target()
-      with open(BACK_LOG, "w") as log:
-        log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} 돌아가기 {br} {url}\n")
-      subprocess.Popen(["/usr/bin/bash", BACK_SH, url, br], stdout=open(BACK_LOG, "a"), stderr=subprocess.STDOUT,
-                       stdin=subprocess.DEVNULL, start_new_session=True, close_fds=True)
-      self.send_text(200, message_page("돌아가는 중이에요",
-                                       f"{html.escape(br)} 를 받고 있어요. 다 받으면 기기가 다시 켜지고, 처음 켤 때 "
-                                       "빌드 때문에 몇 분 걸려요.<br>받기에 실패하면 그대로 이 시험판에 남아요 "
-                                       "(인터넷 연결을 확인하고 다시 눌러 주세요)."))
+      else:
+        self.send_text(200, message_page("돌아가는 중이에요",
+                                         f"{html.escape(br)} 를 받고 있어요. 받는 동안 기기가 꺼지지 않고, 다 받으면 "
+                                         "저절로 다시 켜져요 (몇 분 걸릴 수 있어요).<br>받기에 실패하면 그대로 이 시험판에 "
+                                         "남아요 (인터넷 연결을 확인하고 다시 눌러 주세요)."))
     except (BrokenPipeError, ConnectionResetError):
       pass
 
@@ -217,4 +229,9 @@ def main():
 
 
 if __name__ == "__main__":
-  main()
+  if sys.argv[1:] == ["where"]:     # the device settings button: where '돌아가기' goes
+    print(back_target()[0])
+  elif sys.argv[1:] == ["back"]:    # the device settings button: start it
+    print(" ".join(start_back()))
+  else:
+    main()

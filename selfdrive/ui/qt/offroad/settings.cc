@@ -28,6 +28,14 @@
 
 #include <QComboBox>
 #include <QAbstractItemView>
+
+// OPTECH (2026-12-14) record page QR + way back
+#include <QImage>
+#include <QNetworkInterface>
+#include <QPixmap>
+#include <QProcess>
+#include <QTimer>
+#include <QrCode.hpp>
 #include <QScroller>
 #include <QListView>
 #include <QListWidget>
@@ -110,8 +118,144 @@ TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
   }
 }
 
+// ---- OPTECH (2026-12-14): Bolt D record test branch ds5ajd-optech-log ----
+// Like OPTECH's '주행 기록 내려받기' menu: a QR code of the record page (selfdrive/optech_logweb.py, port 7000) for the
+// phone, and 'OPTECH로 돌아가기' on the device itself. A basic user cannot type the device IP into a browser.
+// (QR dialog and addresses from optech-spst selfdrive/ui/qt/offroad/optech_panel.cc OptechLogQrDialog)
+static QStringList optech_page_urls(int port) {
+  QStringList urls, others;
+  for (const QNetworkInterface &nif : QNetworkInterface::allInterfaces()) {
+    if (!(nif.flags() & QNetworkInterface::IsUp) || (nif.flags() & QNetworkInterface::IsLoopBack)) continue;
+    if (nif.name().startsWith("rmnet")) continue;  // mobile data: a phone can't reach it
+    for (const QNetworkAddressEntry &e : nif.addressEntries()) {
+      if (e.ip().protocol() != QAbstractSocket::IPv4Protocol) continue;
+      const QString url = QString("http://%1:%2").arg(e.ip().toString()).arg(port);
+      (e.ip().toString().startsWith("192.168.43.") ? urls : others) << url;  // the device's own hotspot first
+    }
+  }
+  return urls + others;
+}
+
+class OptechQrDialog : public QDialogBase {
+public:
+  OptechQrDialog(QWidget *parent, const QStringList &urls, const QString &how) : QDialogBase(parent) {
+    QHBoxLayout *main = new QHBoxLayout(this);
+    main->setContentsMargins(60, 50, 60, 50);
+    main->setSpacing(60);
+
+    QLabel *qr = new QLabel();
+    qrcodegen::QrCode code = qrcodegen::QrCode::encodeText(urls[0].toUtf8().data(), qrcodegen::QrCode::Ecc::MEDIUM);
+    const int sz = code.getSize();
+    QImage im(sz + 8, sz + 8, QImage::Format_RGB32);  // 4-module white border
+    im.fill(qRgb(255, 255, 255));
+    for (int y = 0; y < sz; y++) {
+      for (int x = 0; x < sz; x++) {
+        if (code.getModule(x, y)) im.setPixel(x + 4, y + 4, qRgb(0, 0, 0));
+      }
+    }
+    const int px = (720 / (sz + 8)) * (sz + 8);
+    qr->setPixmap(QPixmap::fromImage(im.scaled(px, px, Qt::KeepAspectRatio, Qt::FastTransformation)));
+    main->addWidget(qr, 0, Qt::AlignVCenter);
+
+    QVBoxLayout *right = new QVBoxLayout();
+    right->setSpacing(30);
+    QLabel *title = new QLabel("폰 카메라로 QR 코드를 찍으세요");
+    title->setStyleSheet("font-size: 60px; font-weight: 600;");
+    title->setWordWrap(true);
+    right->addWidget(title);
+    QLabel *desc = new QLabel(how + "\n\n주소: " + urls.join("  /  "));
+    desc->setStyleSheet("font-size: 40px; color: #CCCCCC;");
+    desc->setWordWrap(true);
+    right->addWidget(desc);
+    right->addStretch(1);
+    QPushButton *close = new QPushButton("닫기");
+    close->setFixedHeight(140);
+    close->setStyleSheet("font-size: 50px; border-radius: 20px; background-color: #393939;");
+    QObject::connect(close, &QPushButton::clicked, this, &QDialog::accept);
+    right->addWidget(close);
+    main->addLayout(right, 1);
+  }
+};
+
+// python3 -m selfdrive.optech_logweb where|back (one place for where to go back and how to start it)
+static QString optech_logweb(const QString &cmd) {
+  QProcess p;
+  p.setWorkingDirectory("/data/openpilot");
+  p.start("python3", {"-m", "selfdrive.optech_logweb", cmd});
+  if (!p.waitForFinished(10000)) {
+    p.kill();
+    p.waitForFinished(1000);
+    return "";
+  }
+  return QString::fromUtf8(p.readAllStandardOutput()).trimmed();
+}
+
+static void optech_alert(const QString &text, QWidget *parent) {
+  ConfirmationDialog(text, "확인", "", parent).exec();
+}
+
+static void optech_add_record_items(ListWidget *list, Params &params) {
+  ButtonControl *getBtn = new ButtonControl("주행 기록 내려받기", "QR 보기",
+    "볼트 D 감속 시험 기록을 폰으로 받아 카카오톡 등으로 보낼 수 있습니다. 누르면 QR 코드가 뜨고, 폰으로 찍으면 "
+    "기록 목록이 열립니다. 시동을 걸 때마다 기록이 하나씩 자동으로 남습니다. "
+    "폰이 이 기기와 같은 와이파이나 핫스팟에 연결돼 있어야 합니다.");
+  QObject::connect(getBtn, &ButtonControl::clicked, [=]() {
+    const QStringList urls = optech_page_urls(7000);
+    if (urls.isEmpty()) {
+      optech_alert("와이파이나 핫스팟에\n연결돼 있지 않아요.\n폰 핫스팟에 연결한 뒤\n다시 눌러 주세요.", getBtn);
+      return;
+    }
+    OptechQrDialog(getBtn, urls, "열린 화면에서 '전체 기록 한 번에 받기'를 누르고, 받은 파일을 카카오톡으로 보내 주세요.\n\n"
+                                 "폰이 이 기기와 같은 와이파이나 핫스팟에 연결돼 있어야 열립니다.").exec();
+  });
+  list->addItem(getBtn);
+
+  ButtonControl *backBtn = new ButtonControl("OPTECH로 돌아가기", "돌아가기",
+    "이 시험판을 끝내고 쓰시던 OPTECH 버전으로 돌아갑니다. 주행 기록을 먼저 받아 주세요. 시동을 끈 상태에서만 됩니다. "
+    "누른 뒤에는 다 받을 때까지 기기가 꺼지지 않고, 다 받으면 저절로 다시 켜집니다.");
+  QTimer *backTimer = new QTimer(backBtn);
+  QObject::connect(backTimer, &QTimer::timeout, [=]() {
+    const QString log = QString::fromStdString(util::read_file("/data/optech_back.log"));
+    const int i = log.lastIndexOf("끝 ");
+    if (i < 0) return;
+    backTimer->stop();
+    const QString res = log.mid(i + 2).section('\n', 0, 0).trimmed();
+    if (res == "다시켬") {
+      backBtn->setText("다시 켜는 중");
+      return;
+    }
+    backBtn->setEnabled(true);
+    backBtn->setText("돌아가기");
+    optech_alert("돌아가지 못했어요\n(" + res + ")\n인터넷 연결을 확인하고\n다시 눌러 주세요.", backBtn);
+  });
+  QObject::connect(backBtn, &ButtonControl::clicked, [=, &params]() {
+    if (params.getBool("IsOnroad")) {
+      optech_alert("시동을 끈 상태에서\n다시 눌러 주세요.", backBtn);
+      return;
+    }
+    const QString where = optech_logweb("where");
+    if (!ConfirmationDialog((where.isEmpty() ? QString("OPTECH") : where) + "\n(으)로 돌아갈까요?\n\n주행 기록을 먼저 받아 주세요.",
+                            "돌아가기", "취소", backBtn).exec()) {
+      return;
+    }
+    const QString r = optech_logweb("back");
+    if (r.startsWith("주행중")) {
+      optech_alert("시동을 끈 상태에서\n다시 눌러 주세요.", backBtn);
+    } else if (r.startsWith("시작") || r.startsWith("이미")) {
+      backBtn->setEnabled(false);
+      backBtn->setText("받는 중");
+      backTimer->start(1000);
+      optech_alert("받는 중이에요.\n기기를 끄지 마세요.\n다 받으면 저절로\n다시 켜집니다.", backBtn);
+    } else {
+      optech_alert("시작하지 못했어요.\n기기를 다시 켠 뒤\n다시 눌러 주세요.", backBtn);
+    }
+  });
+  list->addItem(backBtn);
+}
+
 DevicePanel::DevicePanel(SettingsWindow *parent) : ListWidget(parent) {
   setSpacing(50);
+  optech_add_record_items(this, params);
   addItem(new LabelControl("Dongle ID", getDongleId().value_or("N/A")));
   addItem(new LabelControl("Serial", params.get("HardwareSerial").c_str()));
 
