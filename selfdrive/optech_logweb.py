@@ -86,6 +86,15 @@ def back_target():
   return DEFAULT_BACK
 
 
+# same names as optech-spst's '브랜치 바꾸기' list
+BRANCH_LABELS = {"optech-spst": "spst 정식판", "optech-spst-dev": "spst 개발판", "optech-hkg": "hkg 정식판",
+                 "optech-hkg-dev": "hkg 개발판", "optech-hkg-fd": "hkg-fd 정식판", "optech-hkg-fd-dev": "hkg-fd 개발판"}
+
+
+def branch_label(br):
+  return f"{br} ({BRANCH_LABELS[br]})" if br in BRANCH_LABELS else br
+
+
 def back_running():
   try:
     with open(BACK_LOG) as f:
@@ -133,7 +142,7 @@ def page():
   except OSError:
     free = "-"
   br, url = back_target()
-  where = f"{br} ({url.replace('https://github.com/', '').replace('.git', '')})"
+  where = branch_label(br) if url == DEFAULT_BACK[1] else f"{br} ({url.replace('https://github.com/', '').replace('.git', '')})"
   return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>OPTECH 주행 기록</title>
 <style>{STYLE}</style></head>
@@ -230,7 +239,7 @@ def main():
 
 if __name__ == "__main__":
   if sys.argv[1:] == ["where"]:     # the device settings button: where '돌아가기' goes
-    print(back_target()[0])
+    print(branch_label(back_target()[0]))
   elif sys.argv[1:] == ["back"]:    # the device settings button: start it
     print(" ".join(start_back()))
   else:
