@@ -21,6 +21,19 @@ from selfdrive.hardware import EON, HARDWARE, PC, TICI
 from selfdrive.loggerd.config import get_available_percent
 from selfdrive.statsd import statlog
 from selfdrive.swaglog import cloudlog
+
+# OPTECH (2026-12-14): the record page's 'OPTECH로 돌아가기' job (selfdrive/optech_back.sh) fetches and checks out the
+# old branch, then reboots by itself. No power-off while it runs (a cut checkout leaves a half-changed tree that may not
+# start). The flag is ignored after 20 min (or with a jumped clock) so a stale one can never keep the device on.
+OPTECH_BACK_FLAG = "/data/optech_back.running"
+
+
+def optech_back_running() -> bool:
+  try:
+    age = time.time() - os.path.getmtime(OPTECH_BACK_FLAG)
+  except OSError:
+    return False
+  return -5 < age < 20 * 60   # a clock set back after the touch must not keep it "running" for good
 from selfdrive.thermald.power_monitoring import PowerMonitoring
 from selfdrive.thermald.fan_controller import EonFanController, UnoFanController, TiciFanController
 from selfdrive.version import terms_version, training_version
@@ -389,19 +402,21 @@ def thermald_thread(end_event, hw_queue):
     msg.deviceState.chargingDisabled = power_monitor.should_disable_charging(onroad_conditions["ignition"], in_car, off_ts)
 
     # Check if we need to shut down
-    if power_monitor.should_shutdown(peripheralState, onroad_conditions["ignition"], in_car, off_ts, started_seen):
+    back_running = optech_back_running()
+    if (not back_running) and power_monitor.should_shutdown(peripheralState, onroad_conditions["ignition"], in_car, off_ts, started_seen):
       cloudlog.warning(f"shutting device down, offroad since {off_ts}")
       params.put_bool("DoShutdown", True)
       
     # dp - auto shutdown
-    if off_ts is not None:
+    if off_ts is not None and not back_running:
       shutdown_sec = 300
       sec_now = sec_since_boot() - off_ts
       if (shutdown_sec - 5) < sec_now:
         msg.deviceState.chargingDisabled = True
       if shutdown_sec < sec_now:
         time.sleep(5)
-        HARDWARE.shutdown()
+        if not optech_back_running():
+          HARDWARE.shutdown()
 
     msg.deviceState.chargingError = current_filter.x > 0. and msg.deviceState.batteryPercent < 90  # if current is positive, then battery is being discharged
     msg.deviceState.started = started_ts is not None
