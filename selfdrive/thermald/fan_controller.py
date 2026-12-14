@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import os
+import time
 from smbus2 import SMBus
 from abc import ABC, abstractmethod
 from common.realtime import DT_TRML
@@ -22,11 +23,19 @@ class EonFanController(BaseFanController):
   # Fan speed options
   FAN_SPEEDS = [0, 16384, 32768, 65535]
 
+  # optech 2026-12-14: a bare phone (OnePlus 3T, LePro3 ...) with its own panda and its own fan has no EON fan
+  # board, so both fan chips below fail on i2c (Errno 107). That error used to end thermald, again and again, and
+  # the device never went onroad. Now the fan is reported as 0 and tried again once a minute.
+  FAN_RETRY_S = 60.
+
   def __init__(self) -> None:
     super().__init__()
     cloudlog.info("Setting up EON fan handler")
 
     self.fan_speed = -1
+    self.fan_missing = False
+    self.fan_retry_t = 0.
+    self.fan_fail_logged = False
     self.setup_eon_fan()
 
   def setup_eon_fan(self) -> None:
@@ -37,21 +46,45 @@ class EonFanController(BaseFanController):
       # FIXME: this is such an ugly hack to get the right index
       val = speed // 16384
 
-      bus = SMBus(7, force=True)
       try:
-        i = [0x1, 0x3 | 0, 0x3 | 0x08, 0x3 | 0x10][val]
-        bus.write_i2c_block_data(0x3d, 0, [i])
-      except OSError:
-        # tusb320
-        if val == 0:
-          bus.write_i2c_block_data(0x67, 0xa, [0])
-        else:
-          bus.write_i2c_block_data(0x67, 0xa, [0x20])
-          bus.write_i2c_block_data(0x67, 0x8, [(val - 1) << 6])
-      bus.close()
+        bus = SMBus(7, force=True)
+        try:
+          try:
+            i = [0x1, 0x3 | 0, 0x3 | 0x08, 0x3 | 0x10][val]
+            bus.write_i2c_block_data(0x3d, 0, [i])
+          except OSError:
+            # tusb320
+            if val == 0:
+              bus.write_i2c_block_data(0x67, 0xa, [0])
+            else:
+              bus.write_i2c_block_data(0x67, 0xa, [0x20])
+              bus.write_i2c_block_data(0x67, 0x8, [(val - 1) << 6])
+        finally:
+          bus.close()
+      except OSError as e:
+        self.fan_failed(e)
+        return
+      if self.fan_missing:
+        cloudlog.warning("EON fan answers again")
+      self.fan_missing = False
       self.fan_speed = speed
 
+  def fan_failed(self, e: OSError) -> None:
+    self.fan_missing = True
+    self.fan_retry_t = time.monotonic() + self.FAN_RETRY_S
+    if not self.fan_fail_logged:
+      self.fan_fail_logged = True
+      cloudlog.warning(f"EON fan not found, running without fan control: {e}")
+      try:
+        from selfdrive.carrot.tools.drivelog import diag_write
+        diag_write(f"팬 장치 없음 (EON 팬 보드 응답 없음: {e}), 팬 제어 없이 계속, 1분마다 다시 찾음")
+      except Exception:  # noqa: BLE001  (the note must never stop thermald)
+        pass
+
   def update(self, max_cpu_temp: float, ignition: bool) -> int:
+    if self.fan_missing and time.monotonic() < self.fan_retry_t:
+      return 0
+
     new_speed_h = next(speed for speed, temp_h in zip(self.FAN_SPEEDS, self.TEMP_THRS_H) if temp_h > max_cpu_temp)
     new_speed_l = next(speed for speed, temp_l in zip(self.FAN_SPEEDS, self.TEMP_THRS_L) if temp_l > max_cpu_temp)
 
@@ -60,7 +93,7 @@ class EonFanController(BaseFanController):
     elif new_speed_l < self.fan_speed:
       self.set_eon_fan(new_speed_l)
 
-    return self.fan_speed
+    return 0 if self.fan_missing else self.fan_speed
 
 
 class UnoFanController(BaseFanController):
