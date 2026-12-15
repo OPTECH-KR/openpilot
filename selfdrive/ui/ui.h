@@ -142,6 +142,7 @@ typedef struct UIScene {
 
   // lead
   QPointF lead_vertices[2];
+  bool lead_vertex_ok[2] = {false, false};  // optech 2026-12-15: lead_vertices[i]가 이번 앞차로 계산됐는지 (화면 밖이면 false)
   bool lead_radar[2] = {false, false};
   std::vector<lead_vertex_data> lead_vertices_oncoming, lead_vertices_ongoing, lead_vertices_stopped;
   // DMoji state
