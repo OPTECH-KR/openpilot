@@ -73,6 +73,14 @@ def parse_opt(text):
     return None
 
 
+# optech 2026-12-15 (optech-hkg 2026-12-14): the fan kinds thermald reports in OptechFanMode (fan_controller.mode)
+FAN_MODE_TEXT = {
+  "uno": "팬: C2 보드(uno) - 온도로 속도 조절, 회전수(rpm) 기록",
+  "eon": "팬: EON 케이스 팬 보드 - 온도로 4단계 조절, 회전수는 읽을 수 없음 (상세 기록 rpm 칸 비움)",
+  "none": "팬: 제어할 팬 없음 (팬 보드 없음, 케이스 팬 직결 등) - 상세 기록 팬 %, rpm 칸 비움, 온도만 기록",
+  "tici": "팬: tici",
+}
+
 DIAG_FILE = os.path.join(LOG_DIR, "diag.txt")
 DIAG_MAX_BYTES = 2_000_000
 
@@ -501,6 +509,9 @@ def main():
       log.event(f"gps source: {gps_active} (menu {choice}, last fix with {learned})")
     except Exception:  # noqa: BLE001
       gps_params = None
+    # optech 2026-12-15: the fan kind (OptechFanMode, written by thermald once the panda is seen: re-read every 5 s)
+    fan_params = gps_params
+    fan_mode = ""
     # the detail record of the same drive (blackbox.py, 10 rows a second), next to this file
     try:
       bb = blackbox.BlackBox(path[:-4] + blackbox.SUFFIX) if blackbox is not None else None
@@ -545,6 +556,17 @@ def main():
               gps_active = now_gps
           except Exception:  # noqa: BLE001
             gps_params = None
+        if fan_params is not None:
+          try:
+            now_fan = fan_params.get("OptechFanMode", encoding="utf8") or ""
+            if now_fan != fan_mode:
+              if now_fan:
+                log.event(FAN_MODE_TEXT.get(now_fan, f"팬: {now_fan}"))
+              fan_mode = now_fan
+              if bb is not None:
+                bb.fan_mode = now_fan
+          except Exception:  # noqa: BLE001
+            fan_params = None
       # 10 times a second, whatever the work above took (the detail record has one row per tick)
       next_tick = max(next_tick + 0.1, time.monotonic() - 0.05)
       time.sleep(max(0., next_tick - time.monotonic()))

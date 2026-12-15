@@ -130,6 +130,12 @@ def fan_percent(ds):
   return round(v * 100 / 65535) if v > 100 else v
 
 
+def fan_unknown(mode):
+  """(fan % unknown, rpm unknown) for the fan kind in OptechFanMode (optech-hkg 2026-12-14): EON fan board = no rpm,
+  no fan board = neither; uno and not yet known -> both shown as before"""
+  return mode == "none", mode in ("eon", "none")
+
+
 def device_max_temp(ds):
   """the hottest of CPU / memory / GPU (°C): what thermald's fan controller follows (before its filter)"""
   temps = list(ds.cpuTempC) + list(ds.gpuTempC) + [ds.memoryTempC]
@@ -141,6 +147,7 @@ class BlackBox:
     self.path = path
     self.socks = {s: messaging.sub_sock(s, conflate=True) for s in SERVICES}
     self.last = {}
+    self.fan_mode = ""  # OptechFanMode (uno / eon / none), set by drivelog.main
     self.t0 = time.monotonic()
     self.raw = gzip.GzipFile(path, "ab", compresslevel=5)
     self.next_flush = self.t0 + FLUSH_S
@@ -445,14 +452,16 @@ class BlackBox:
       out += blanks(5)
 
     ds = L.get("deviceState")
+    # optech 2026-12-15 (optech-hkg): what this device cannot know stays blank, not 0
+    no_pct, no_rpm = fan_unknown(self.fan_mode)
     if ds is not None:
       cpu = sum(ds.cpuUsagePercent) // len(ds.cpuUsagePercent) if len(ds.cpuUsagePercent) else 0
       out += [str(cpu), f(max(ds.cpuTempC), 0) if len(ds.cpuTempC) else ""]
-      out += [str(fan_percent(ds))]
+      out += [str(fan_percent(ds)) if not no_pct else ""]
     else:
       out += blanks(3)
     per = L.get("peripheralState")
-    out += [str(per.fanSpeedRpm)] if per is not None else blanks(1)
+    out += [str(per.fanSpeedRpm)] if per is not None and not no_rpm else blanks(1)
     out += [f(device_max_temp(ds), 0)] if ds is not None else blanks(1)
 
     ev = L.get("carEvents")
