@@ -85,6 +85,11 @@ class HyundaiFlags(IntFlag):
   CANFD_ANGLE_ADAS_CMD = 32768   # HDA1 angle car whose camera sends ADAS_CMD_35_10ms (0xCB): plain LFA + 0xCB
   NON_SCC = 65536                # no SCC, stock cruise control only (Kia Ray EV, Porter II EV)
   NON_SCC_NO_TCS = 131072        # ... and no TCS13 (brake from E_EMS11)
+  # '조향 버튼으로 조향 켜기' (optech-hkg 2026-12-13, here 12-15, menu 'OptechSteerButton'): carstate reads the LFA button
+  # - CAN FD: CRUISE_BUTTONS (0x1cf) bit 23 (LKAS_BTN in this dbc, LFA_BTN in comma's / carrot's) or CRUISE_BUTTONS_ALT
+  # (0x1aa) LFA_BTN - and controlsd turns steering only on / off with it (optech_steer_engage.py). Stock SCC only (the
+  # CAN FD panda allows control without SET / RES only there). Same number as optech-hkg
+  STEER_BUTTON = 33554432
 
 
 def canfd_bus(CP, bus):

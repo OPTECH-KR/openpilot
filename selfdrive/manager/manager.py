@@ -126,6 +126,8 @@ def manager_init() -> None:
     ("AutoTurnControlTurnEnd", "3"),
     ("AutoLaneChangeSpeed", "30"),
     ("OptechBlinkerSteerPause", "0"),
+    ("OptechSteerButton", "0"),  # '조향 버튼으로 조향 켜기' (optech-hkg 2026-12-13, here 12-15, optech_steer_engage.py)
+    ("OptechAutoSteer", "0"),    # '자동 인게이지' (optech-hkg 12-13 '자동 조향', 12-15 renamed + back in D after P / R / N)
     ("AutoNaviSpeedCtrl", "0"),  # 카메라 감속 off on a new install (2026-12-02, same as optech-hkg)
     ("AutoNaviSpeedCtrlMode", "0"),
     ("AutoNaviSpeedCtrlStart", "22"),

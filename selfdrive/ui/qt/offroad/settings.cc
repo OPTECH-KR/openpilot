@@ -1028,8 +1028,10 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   // (no 'GPS 확인' button on 고급 since 2026-11-26, user; boardd still powers the uBlox while GpsCheck is set)
   // '사용 방식' (EngageWithLong: 조향+가감속 / 조향만) was removed 2026-11-27 for carrot's cruise button rule (controlsd
   // engage_long_user, cruise_helper button_control / stock_scc_follow); this note at the top of 주행 says how the buttons work
-  QLabel *button_note = new QLabel("● 크루즈 버튼: 켜져 있을 때 누르면 조향과 가감속이 모두 꺼집니다. 켤 때 CAN 순정 SCC 차는 조향만 켜지고, CAN FD 차와 롱컨 차는 SET이나 RES로 켭니다. 단, SCC2 배선 개조 롱컨 차(CAN)는 크루즈 버튼으로 차 크루즈가 켜지면 조향과 가감속이 같이 켜집니다.\n"
-                                   "● SET(-) / RES(+): 가감속을 켭니다. SET은 지금 속도로 켜집니다. RES는 CANCEL이나 브레이크로 잠깐 꺼졌을 때는 그 전 설정 속도로, 처음 켤 때는 지금 속도로 켜집니다. 켜져 있을 때는 설정 속도를 바꿉니다: 짧게 누르면 1km/h씩, 0.4초 넘게 누르고 있으면 10km/h 단위로.\n"
+  // 2026-12-15 (as optech-hkg 12-13, optech_steer_engage.py): the cruise button = steering only (CAN FD: when the car's
+  // cruise main comes on, SCC_CONTROL MainMode_ACC), SET / RES = speed
+  QLabel *button_note = new QLabel("● 크루즈 버튼: 조향만 켭니다 (차 크루즈가 켜지는 순간). 켜져 있을 때 누르면 조향과 가감속이 모두 꺼집니다. 크루즈 한 번에 차가 SCC까지 켜는 차는 가감속도 같이 켜집니다 (조향만 쓰려면 아래 '조향 버튼으로 조향 켜기'). 롱컨 차는 아직 SET이나 RES로만 켜집니다.\n"
+                                   "● SET(-) / RES(+): 가감속을 켭니다. 조향이 꺼져 있었으면 같이 켜집니다. 순정 SCC 차는 크루즈를 먼저 켜야 합니다. SET은 지금 속도로 켜집니다. RES는 CANCEL이나 브레이크로 잠깐 꺼졌을 때는 그 전 설정 속도로, 처음 켤 때는 지금 속도로 켜집니다. 켜져 있을 때는 설정 속도를 바꿉니다: 짧게 누르면 1km/h씩, 0.4초 넘게 누르고 있으면 10km/h 단위로.\n"
                                    "● CANCEL: 짧게 누르면 가감속만 꺼지고 조향은 남습니다 (SET/RES로 다시 켜기). 0.4초 넘게 누르면 모두 꺼집니다.\n"
                                    "● 브레이크: 가감속만 꺼지고, 떼면 아래 '브레이크 후 다시 켜기'를 따릅니다.");
   button_note->setWordWrap(true);
@@ -1038,6 +1040,21 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   // ---- 주행: brake / cruise buttons ----
   cruiseToggles = new ListWidget(this);
   cruiseToggles->addItem(button_note);  // how the cruise buttons work (replaces the '사용 방식' choice)
+  // 2026-12-15 other ways to turn steering on (optech_steer_engage.py, as optech-hkg; read at the start of a drive)
+  cruiseToggles->addItem(carrot_section("조향 켜기"));
+  cruiseToggles->addItem(new ParamControl("OptechSteerButton", "조향 버튼으로 조향 켜기",
+    "켜 두면(초록색) 핸들의 LFA 버튼으로 크루즈와 상관없이 조향만 켭니다. "
+    "꺼져 있을 때 누르면 조향만 켜지고, 조향만 켜져 있을 때 누르면 꺼집니다. 가감속이 켜져 있을 때는 아무 일도 하지 않습니다. "
+    "조향만 켠 뒤 크루즈 버튼을 누르면 차 크루즈가 켜지고, SET이나 RES로 가감속을 켭니다. "
+    "롱컨 차에서는 아직 동작하지 않습니다. 시동을 다시 걸면 적용됩니다.",
+    ROAD_ICON, this));
+  cruiseToggles->addItem(new ParamControl("OptechAutoSteer", "자동 인게이지",
+    "켜 두면(초록색) 시동을 걸고 D에 넣은 뒤 2초가 지나면 조향만 저절로 켜집니다 (당근 방식). "
+    "P·R·N에 넣어 꺼졌다가 D로 돌아오면 0.5초 뒤 조향만 저절로 다시 켜집니다. 크루즈 버튼을 다시 누르지 않아도 됩니다. "
+    "조향만 켜진 채 R에 넣거나 멈춘 채 P·N에 넣으면 경고 소리 없이 조용히 쉽니다. "
+    "가감속은 SET이나 RES로 켭니다. CANCEL을 길게 누르거나 크루즈 메인을 끄면 꺼지고, 크루즈 버튼 등으로 다시 켤 때까지 저절로 켜지지 않습니다. "
+    "롱컨 차에서는 아직 동작하지 않습니다. 시동을 다시 걸면 적용됩니다.",
+    ROAD_ICON, this));
   cruiseToggles->addItem(carrot_section("브레이크"));
   // OptechBrakeResumeMode (cruise_helper): what speed control does after the driver brakes and lets go (조향+가감속)
   auto brake_resume_btn = new ButtonControl("", "선택",

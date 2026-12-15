@@ -25,7 +25,7 @@ from selfdrive.controls.lib.latcontrol_indi import LatControlINDI
 from selfdrive.controls.lib.latcontrol_lqr import LatControlLQR
 from selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
 from selfdrive.controls.lib.latcontrol_torque import LatControlTorque
-from selfdrive.controls.lib.events import Events, ET
+from selfdrive.controls.lib.events import Events, ET, EVENTS
 from selfdrive.controls.lib.alertmanager import AlertManager, set_offroad_alert
 from selfdrive.controls.lib.vehicle_model import VehicleModel
 from selfdrive.locationd.calibrationd import Calibration
@@ -34,6 +34,7 @@ from selfdrive.manager.process_config import managed_processes
 from selfdrive.controls.lib.cruise_helper import CruiseHelper, engage_long_user
 from selfdrive.controls.lib.optech_resume import StandstillResumeGate
 from selfdrive.controls.lib.blinker_steer_pause import BlinkerSteerPause
+from selfdrive.controls.lib.optech_steer_engage import SteerEngage, MAIN_OFF_OK, SRC_GEAR
 
 GearShifter = car.CarState.GearShifter
 
@@ -227,6 +228,18 @@ class Controls:
     self.cruiseButtonCounter = 0
     self.enableAutoEngage = int(Params().get("EnableAutoEngage")) if self.CP.openpilotLongitudinalControl else 0
     self.autoEngageCounter = 200
+    # 2026-12-15 how steering comes on, as optech-hkg 12-13 + 12-15 (optech_steer_engage.py): the car's cruise main
+    # (CAN FD: SCC_CONTROL MainMode_ACC) turning on = steering only, '조향 버튼으로 조향 켜기' (the LFA button),
+    # '자동 인게이지' (steering only 2 s after D, and back in D after P / R / N, carrot's way)
+    from selfdrive.car.hyundai.values import HyundaiFlags, CANFD_CAR
+    is_hkg = self.CP.carName == "hyundai"
+    self.steer_engage = SteerEngage(self.CP,
+                                    steer_button=is_hkg and bool(self.CP.flags & HyundaiFlags.STEER_BUTTON.value),
+                                    auto_steer=is_hkg and Params().get_bool("OptechAutoSteer"),
+                                    canfd_main=is_hkg and self.CP.carFingerprint in CANFD_CAR and
+                                    not self.CP.openpilotLongitudinalControl)
+    if self.steer_engage.auto_on:
+      self.enableAutoEngage = 0  # '자동 인게이지' replaces apilot's 오토인게이지 (steering only instead of both)
     self.right_lane_visible = False
     self.left_lane_visible = False
 
@@ -270,6 +283,8 @@ class Controls:
     """Compute carEvents from carState"""
 
     self.events.clear()
+    # how steering comes on (optech_steer_engage): the driver's buttons and the car's cruise main, every frame
+    self.steer_engage.update(CS, self.car_main_on(CS), self.enabled)
 
     # Add startup event
     if self.startup_event is not None:
@@ -308,6 +323,13 @@ class Controls:
     # Add car events, ignore if CAN isn't valid
     if CS.canValid:
       self.events.add_from_msg(CS.events)
+
+    # '조향 버튼으로 조향 켜기': the LFA button with steering only on turns it off (speed control on: nothing); CANCEL
+    # held 0.4 s turns steering from the LFA button / '자동 인게이지' off also with the car's cruise main off
+    steer_off = self.steer_engage.off_request(self.enabled, self.cruise_helper.longActiveUser)
+    if steer_off:
+      self.events.add(EventName.buttonCancel)
+      diag_write(f"cruise: {steer_off} with steering only on -> off ({CS.vEgo * 3.6:.0f} km/h)")
 
     # Create events for battery, temperature, disk space, and memory
     if EON and (self.sm['peripheralState'].pandaType != PandaType.uno) and \
@@ -592,6 +614,16 @@ class Controls:
 
     self.current_alert_types = [ET.PERMANENT]
 
+    # '자동 인게이지' (optech_steer_engage, 2026-12-15): only steering on and R - or P / N slower than 9 km/h - turns
+    # openpilot off quietly; any openpilot off by the gear alone comes back steering only in D (below and while disabled)
+    state_before = self.state
+    gear_only = self.gear_only_off()
+    if self.state != State.disabled:
+      steer_only = self.cruise_helper.longActiveUser <= 0 and (self.CP.openpilotLongitudinalControl or not CS.cruiseState.enabled)
+      if self.steer_engage.quiet_gear_off(True, steer_only, gear_only, self.events.names, CS.vEgo):
+        self.state = State.disabled
+        diag_write(f"cruise: 자동 인게이지 - {CS.gearShifter} with steering only on -> off quietly ({CS.vEgo * 3.6:.0f} km/h)")
+
     # ENABLED, SOFT DISABLING, PRE ENABLING, OVERRIDING
     if self.state != State.disabled:
       # user and immediate disable always have priority in a non-disabled state
@@ -653,7 +685,16 @@ class Controls:
         self.autoEngageCounter -= 1
       elif self.autoEngageCounter == 0 and self.enableAutoEngage>0:
         autoEngage = True
-      if self.events.any(ET.ENABLE) or autoEngage:
+      # how steering comes on (optech_steer_engage): the car's cruise main (CAN FD MainMode_ACC), the LFA button,
+      # '자동 인게이지' (also back in D after P / R / N) -> steering only. The LFA button / '자동 인게이지' may engage with
+      # the car's cruise main off.
+      steer_src = None
+      if not (self.events.any(ET.ENABLE) or autoEngage):
+        no_entry_main_off_ok = any(e != EventName.wrongCarMode and ET.NO_ENTRY in EVENTS.get(e, {}) for e in self.events.names)
+        steer_src = self.steer_engage.engage_request(CS, self.events.any(ET.NO_ENTRY), no_entry_main_off_ok)
+        if steer_src in MAIN_OFF_OK:
+          self.events.events = [e for e in self.events.events if e != EventName.wrongCarMode]
+      if self.events.any(ET.ENABLE) or autoEngage or steer_src:
         if self.events.any(ET.NO_ENTRY):
           self.current_alert_types.append(ET.NO_ENTRY)
 
@@ -666,21 +707,54 @@ class Controls:
           else:
             self.state = State.enabled
           self.current_alert_types.append(ET.ENABLE)
-          self.v_cruise_helper.initialize_v_cruise(CS)
+          # back in D after P / R / N ('자동 인게이지'): the set speed stays what it was (RES brings it back)
+          if not (steer_src == SRC_GEAR and self.v_cruise_helper.v_cruise_initialized):
+            self.v_cruise_helper.initialize_v_cruise(CS)
           # carrot's cruise button rule (2026-11-27, replaces the '사용 방식' choice EngageWithLong): the cruise button
           # turns steering on, SET/RES turn speed control on. Stock SCC: engaged by the cruise button -> steering only
           # until the car's SCC is on (the driver's SET/RES, cruise_helper.stock_scc_follow); engaged because the car's
           # SCC came on (SET/RES with the cruise standby on) -> both. openpilot long: engaged by SET/RES -> both.
           self.cruise_helper.longActiveUser = engage_long_user(self.CP, CS)
+          # the cruise main / LFA button / '자동 인게이지' -> steering only (2026-12-13 rule)
+          self.cruise_helper.longActiveUser, src = self.steer_engage.on_engaged(steer_src, self.car_main_on(CS),
+                                                                                self.events.names, self.cruise_helper.longActiveUser)
           diag_write(f"cruise: engaged, {'steering + speed control' if self.cruise_helper.longActiveUser > 0 else 'steering only'} "
                      f"({'openpilot long' if self.CP.openpilotLongitudinalControl else 'stock SCC'}, car SCC "
-                     f"{'on' if CS.cruiseState.enabled else 'off'}, {CS.vEgo * 3.6:.0f} km/h)")
+                     f"{'on' if CS.cruiseState.enabled else 'off'}, {CS.vEgo * 3.6:.0f} km/h{', by ' + src if src else ''})")
+
+    # '자동 인게이지': openpilot just turned off by the gear alone -> steering comes back in D
+    if state_before != State.disabled and self.state == State.disabled and \
+       self.steer_engage.gear_off(gear_only, self.car_main_on(CS)):
+      diag_write(f"cruise: 자동 인게이지 - off by the gear ({CS.gearShifter}), steering comes back in D")
+    why = self.steer_engage.take_gear_cancel()
+    if why:
+      diag_write(f"cruise: 자동 인게이지 - {why} while waiting for D -> steering does not come back by itself")
 
     # Check if openpilot is engaged and actuators are enabled
     self.enabled = self.state in ENABLED_STATES
     self.active = self.state in ACTIVE_STATES
     if self.active:
       self.current_alert_types.append(ET.WARNING)
+    # steering from the LFA button / '자동 인게이지' with the car's cruise main still off: the car interface skips the
+    # main-off disengage (wrongCarMode, pcmDisable) and the cruise main button's cancel (interfaces.py, hyundai interface.py)
+    self.CI.optech_steer_hold = self.steer_engage.hold(self.enabled)
+
+  def gear_only_off(self):
+    """'자동 인게이지': the gear (wrongGear / reverseGear) is there and nothing else turns openpilot off now (not the
+    driver's CANCEL, not a fault)"""
+    names = self.events.names
+    gear = (EventName.wrongGear, EventName.reverseGear)
+    if not any(e in gear for e in names):
+      return False
+    return not any(e not in gear and any(t in EVENTS.get(e, {}) for t in (ET.USER_DISABLE, ET.IMMEDIATE_DISABLE, ET.SOFT_DISABLE))
+                   for e in names)
+
+  def car_main_on(self, CS):
+    """The car's own cruise main for optech_steer_engage: CAN FD stock SCC - SCC_CONTROL MainMode_ACC (carstate
+    canfd_scc_main; cruiseState.available is always on there), else cruiseState.available."""
+    if self.steer_engage.canfd_main:
+      return bool(getattr(self.CI.CS, "canfd_scc_main", False))
+    return bool(CS.cruiseState.available)
 
   def state_control(self, CS):
     """Given the state, this function returns a CarControl packet"""

@@ -672,6 +672,12 @@ class CarInterface(CarInterfaceBase):
     if Params().get_bool("EnableAutoEngage"):
       ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_AUTO_ENGAGE
 
+    # '조향 버튼으로 조향 켜기' (OptechSteerButton, optech-hkg 2026-12-13, here 12-15): CAN FD cars whose panda lets steering
+    # run without SET / RES (stock SCC, panda_allows_steer_only). The button: the LFA button in the cruise button frame
+    from selfdrive.controls.lib.optech_steer_engage import panda_allows_steer_only
+    if Params().get_bool("OptechSteerButton") and candidate in CANFD_CAR and panda_allows_steer_only(ret):
+      ret.flags |= HyundaiFlags.STEER_BUTTON.value
+
     ret.centerToFront = ret.wheelbase * 0.4
 
     # TODO: start from empirically derived lateral slip stiffness for the civic and scale by
@@ -701,12 +707,18 @@ class CarInterface(CarInterfaceBase):
     ret = self.CS.update(self.cp, self.cp_cam)
 
     #if self.CS.CP.openpilotLongitudinalControl and self.CS.cruise_buttons[-1] != self.CS.prev_cruise_buttons:
+    buttonEvents = []
     if self.CS.cruise_buttons[-1] != self.CS.prev_cruise_buttons:
       buttonEvents = [create_button_event(self.CS.cruise_buttons[-1], self.CS.prev_cruise_buttons, BUTTONS_DICT)]
       # Handle CF_Clu_CruiseSwState changing buttons mid-press
       if self.CS.cruise_buttons[-1] != 0 and self.CS.prev_cruise_buttons != 0:
         buttonEvents.append(create_button_event(0, self.CS.prev_cruise_buttons, BUTTONS_DICT))
-
+    # '조향 버튼으로 조향 켜기' (2026-12-15, as optech-hkg): the LFA button press and release (carstate
+    # steer_btn_change) as altButton1 for controlsd (optech_steer_engage)
+    steer_btn = getattr(self.CS, "steer_btn_change", None)
+    if steer_btn is not None:
+      buttonEvents.append(car.CarState.ButtonEvent(pressed=steer_btn, type=ButtonType.altButton1))
+    if buttonEvents:
       ret.buttonEvents = buttonEvents
 
     # On some newer model years, the CANCEL button acts as a pause/resume button based on the PCM state
@@ -726,8 +738,10 @@ class CarInterface(CarInterfaceBase):
     # C2 port (one-button use): the cruise main button (CF_Clu_CruiseSwMain) pressed while openpilot is engaged
     # disengages steering and speed control together. Engaging is unchanged (the SCC turning on gives pcmEnable;
     # controlsd then starts speed control at once). The II/cancel button keeps its apilot behavior.
+    # 2026-12-15 (as optech-hkg 12-13): not while steering from the LFA button / '자동 인게이지' runs with the car's cruise
+    # main still off (controlsd optech_steer_hold): that press turns the car's cruise on
     main_btn = self.CS.main_buttons[-1]
-    if main_btn and not getattr(self, "main_btn_prev", 0) and c.enabled:
+    if main_btn and not getattr(self, "main_btn_prev", 0) and c.enabled and not getattr(self, "optech_steer_hold", False):
       events.add(car.CarEvent.EventName.buttonCancel)
     self.main_btn_prev = main_btn
 

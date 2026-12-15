@@ -261,7 +261,10 @@ class CarInterfaceBase(ABC):
       events.add(EventName.wrongGear)
     if not self.keepEngage and cs_out.gearShifter == GearShifter.reverse:
       events.add(EventName.reverseGear)
-    if not cs_out.cruiseState.available:
+    # optech 2026-12-13: steering turned on by the LFA button / '자동 조향' keeps running with the car's cruise main off
+    # until the main has been on (controlsd sets optech_steer_hold, optech_steer_engage.py)
+    steer_hold = getattr(self, "optech_steer_hold", False)
+    if not cs_out.cruiseState.available and not steer_hold:
       events.add(EventName.wrongCarMode)
     if cs_out.espDisabled:
       events.add(EventName.espDisabled)
@@ -318,7 +321,7 @@ class CarInterfaceBase(ABC):
     if pcm_enable:
       if cs_out.cruiseState.available and not self.CS.out.cruiseState.available and allow_enable:
         events.add(EventName.pcmEnable)
-      elif not cs_out.cruiseState.available:
+      elif not cs_out.cruiseState.available and not steer_hold:
         events.add(EventName.pcmDisable)
     elif  cs_out.cruiseState.pcmMode:
       if cs_out.cruiseState.enabled and not self.CS.out.cruiseState.enabled and allow_enable:
