@@ -1609,7 +1609,12 @@ static void drawOptechHud(const UIState* s) {
         // user 2026-11-25: alerts / AUTO HOLD sit in the lower middle now; the info box steps aside meanwhile
         const bool msg_box = optech_alert_up() || car_state.getBrakeHoldActive() ||
                              sm["carControl"].getCarControl().getHudControl().getSoftHold();
-        if (lead.getStatus()) {
+        // optech 2026-12-15 (사용자: 앞차 칸이 왜 구석에 붙어있지): 카메라 보정 전(시동 직후, 책상 위 기기)이나 앞차
+        // 위치를 화면에 못 옮긴 때는 위치 값이 처음 값(0,0)이나 예전 값이라 앞차 표시와 칸이 왼쪽 위에 겹쳐 그려졌음.
+        // 당근·써니·스타처럼 보정과 주행 모델을 이번 주행에 받았고 위치를 이번에 계산했을 때만 그림
+        const bool lead_pos_ok = s->worldObjectsVisible() && sm.rcv_frame("modelV2") > scene.started_frame &&
+                                 sm.rcv_frame("radarState") > scene.started_frame && scene.lead_vertex_ok[0];
+        if (lead.getStatus() && lead_pos_ok) {
             const QPointF& v = scene.lead_vertices[0];
             const float x = std::clamp((float)v.x(), 300.f, s->fb_w - 300.f);
             const float y = std::clamp((float)v.y(), 300.f, s->fb_h - 230.f);
