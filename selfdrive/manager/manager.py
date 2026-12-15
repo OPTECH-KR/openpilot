@@ -148,7 +148,7 @@ def manager_init() -> None:
     ("AutoLaneChangeSpeed", "30"),
     ("OptechBlinkerSteerPause", "0"),
     ("OptechSteerButton", "0"),  # '조향 버튼으로 조향 켜기' (2026-12-13, optech_steer_engage.py)
-    ("OptechAutoSteer", "0"),    # '자동 조향' (2026-12-13)
+    ("OptechAutoSteer", "0"),    # '자동 인게이지' (2026-12-13 '자동 조향', renamed 12-15)
     ("AutoNaviSpeedCtrl", "0"),
     ("AutoNaviSpeedCtrlMode", "0"),
     ("AutoNaviSpeedCtrlStart", "22"),

@@ -1006,9 +1006,13 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
     "쏘나타 DN8처럼 크루즈 한 번에 차가 SCC까지 켜는 차는 이때 가감속도 같이 켜집니다. "
     "레이더를 끈 롱컨 차에서는 아직 동작하지 않습니다. 시동을 다시 걸면 적용됩니다.",
     ROAD_ICON, this));
-  cruiseToggles->addItem(new ParamControl("OptechAutoSteer", "자동 조향",
-    "켜 두면(초록색) 시동을 걸고 D에 넣은 뒤 2초가 지나면 조향만 저절로 켜집니다. 시동을 걸 때마다 한 번입니다. "
-    "가감속은 SET이나 RES로 켭니다. '자동인게이지 사용'이나 레이 '오토인게이지 (당근)'을 같이 켜 두면 이 설정이 먼저입니다 (조향만 켜짐). "
+  // 2026-12-15 '자동 조향' -> '자동 인게이지' (carrot AutoEngage + AlwaysLateral): also back in D after P / R / N
+  cruiseToggles->addItem(new ParamControl("OptechAutoSteer", "자동 인게이지",
+    "켜 두면(초록색) 시동을 걸고 D에 넣은 뒤 2초가 지나면 조향만 저절로 켜집니다 (당근 방식). "
+    "P·R·N에 넣어 꺼졌다가 D로 돌아오면 0.5초 뒤 조향만 저절로 다시 켜집니다. 크루즈 버튼을 다시 누르지 않아도 됩니다. "
+    "조향만 켜진 채 R에 넣거나 멈춘 채 P·N에 넣으면 경고 소리 없이 조용히 쉽니다. "
+    "가감속은 SET이나 RES로 켭니다. CANCEL을 길게 누르거나 크루즈 메인을 끄면 꺼지고, 크루즈 버튼 등으로 다시 켤 때까지 저절로 켜지지 않습니다. "
+    "레이 '오토인게이지 (당근)'을 같이 켜 두면 이 설정이 먼저입니다 (조향만 켜짐). "
     "레이더를 끈 롱컨 차에서는 아직 동작하지 않습니다. 시동을 다시 걸면 적용됩니다.",
     ROAD_ICON, this));
   cruiseToggles->addItem(carrot_section("브레이크"));
