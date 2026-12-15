@@ -237,7 +237,7 @@ class RoadLimitSpeedServer:
     sends, else 0. 6 s like the other timeouts in this file. (3 was APM, no longer received.)
     4 (2026-12-06, testers: RusiWay showed CARROT): RusiWay in its carrot mode sends the same keys as 당근내비 on 7706
     plus "navitype": "tmap" in every packet (its UdpSenderService.kt); 당근내비 (CarrotNavi) never sends that key, so
-    a packet with it = RusiWay over 7706 (screen TMAP). Display and logs only, the values are used the same way."""
+    a packet with it = RusiWay over 7706 (screen RusiWay). Display and logs only, the values are used the same way."""
     now = sec_since_boot()
     json_carrot = self.json_carrot
     if json_carrot is not None and now - self.carrot_updated < 6.:
