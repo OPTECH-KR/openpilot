@@ -180,10 +180,12 @@ class CarInterface(CarInterfaceBase):
     # These cars have been put into dashcam only due to both a lack of users and test coverage.
     # These cars likely still work fine. Once a user confirms each car works and a test route is
     # added to selfdrive/car/tests/routes.py, we can remove it from this list.
-    # optech 2026-12-15: MALIBU out (carrot-wip drops the dashcam list; Korean Malibu 2017 users drive it with
-    # '대시캠 모드 해제' on anyway)
-    ret.dashcamOnly = candidate in {CAR.CADILLAC_ATS, CAR.HOLDEN_ASTRA, CAR.BUICK_REGAL, CAR.EQUINOX} or \
-                      (ret.networkLocation == NetworkLocation.gateway and ret.radarUnavailable)
+    # optech 2026-12-16: no GM car is dashcam only by this rule any more (carrot-wip comments it out too). The list cars
+    # were "lack of users"; gateway (ASCM) cars without the radar on the object bus drive with camera-only leads (Korean
+    # Malibu 2017 tester: no LRR header in the fingerprint), as everyone did with '대시캠 모드 해제' on. Cars that already
+    # drove (radar seen, camera harness, Bolt EV / EUV) are not changed. (12-15: MALIBU out of the list)
+    # ret.dashcamOnly = candidate in {CAR.CADILLAC_ATS, CAR.HOLDEN_ASTRA, CAR.BUICK_REGAL, CAR.EQUINOX} or \
+    #                   (ret.networkLocation == NetworkLocation.gateway and ret.radarUnavailable)
 
     ret.dashcamOnly = False if ret.dashcamOnly and Params().get_bool("dp_car_dashcam_mode_removal") else ret.dashcamOnly
 
