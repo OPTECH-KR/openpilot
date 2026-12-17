@@ -310,6 +310,10 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"OptechGitPullOnBoot", PERSISTENT},  // 소프트웨어 > 켤 때마다 자동 업데이트 (launch_chffrplus.sh, optech_git.sh bootpull)
     {"PathOffset", PERSISTENT},
     {"OptechBlinkerSteerPause", PERSISTENT},  // 조향 > 깜빡이 켜면 조향 잠시 멈춤 (optech-hkg 12-10, 2026-12-11)
+    {"LaneChangeNeedTorque", PERSISTENT},     // 조향 > 차선변경 방식 -1 끄기 / 0 즉시 / 1 넛지 (당근 키, 2026-12-17)
+    {"LaneChangeDelay", PERSISTENT},          // 조향 > 차선변경 지연 시간 x0.1 s (당근 키, 2026-12-17)
+    {"SoundVolumeAdjust", PERSISTENT},        // 화면 > 소리 > 전체 음량 % (당근 키, 2026-12-17)
+    {"SoundVolumeAdjustEngage", PERSISTENT},  // 화면 > 소리 > 켜짐·꺼짐 알림음 음량 % (당근 키, 2026-12-17)
     {"OptechSteerButton", PERSISTENT},  // HKG > 조향 버튼으로 조향 켜기 (optech-hkg 12-13, optech_steer_engage.py)
     {"OptechAutoSteer", PERSISTENT},    // HKG > 자동 조향 (optech-hkg 12-13)
     {"OptechLaneCentering", PERSISTENT},  // 조향 > 차선 가운데 맞추기 (StarPilot lane centering, 2026-12-05)

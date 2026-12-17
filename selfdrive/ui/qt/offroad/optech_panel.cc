@@ -796,14 +796,15 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
         "과속카메라 앞에서 속도를 줄이는 동안, 주행 화면 왼쪽 위 설정속도 상자의 아래 칸('감속목표'와 줄이는 속도)을 "
         "1초에 한 번씩 노란색으로 깜박여 알려 줍니다. 모든 차에 해당됩니다.\n"
         "꺼 두면 지금처럼 깜박이지 않고 노란 글자로만 보입니다. 처음 값: 꺼짐."));
-  // '과속 단속 알림' text as it really works (like optech-hkg 651c76673): controlsd sets both lane departs for 3 s, pauses
-  // 2 s, 3 s again; the Hyundai carcontroller sends that as the car's lane departure warning (value 1 or 2). 3: alert.
+  // '과속 단속 알림' text as it really works (like optech-hkg 651c76673): controlsd sets both lane departs for 1 s, pauses
+  // 0.5 s, 1 s again (was 3 s, 2 s, 3 s until 2026-12-17, optech-hkg 9e7ad940f); the Hyundai carcontroller sends that as
+  // the car's lane departure warning (value 1 or 2). 3: alert.
   // 2026-12-04: '차선 경고 1·2' are offered only for Hyundai / Kia / Genesis (and while the car is not known, as the HKG
   // tab); other cars choose between 사용 안 함 and 화면 알림 (a value saved before still shows and can be changed)
   cam_haptic_btn = choice(drive, "HapticFeedbackWhenSpeedCamera", "과속 단속 알림",
         "과속 단속 카메라 앞에서 감속을 시작할 때 알려 주는 방법입니다.\n"
         "사용 안 함(처음 값): 알리지 않고 속도만 줄입니다.\n"
-        "차선 경고 1·2: 현대·기아·제네시스만 - 차의 차선 이탈 경고를 3초씩 두 번 켭니다. 계기판에 경고가 뜨고 경고음이 나며, 핸들 진동이 있는 차는 핸들도 떨립니다. "
+        "차선 경고 1·2: 현대·기아·제네시스만 - 차의 차선 이탈 경고를 짧게 1초씩 두 번 켭니다. 계기판에 경고가 뜨고 경고음이 나며, 핸들 진동이 있는 차는 핸들도 떨립니다. "
         "1과 2는 차마다 경고 모양이 조금 다릅니다.\n"
         "화면 알림: 모든 차 - 주행 화면에 '앞에 과속 단속 카메라가 있어요' 알림을 띄웁니다.",
         CAM_HAPTIC_NAMES, [=]() {
@@ -1007,12 +1008,44 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
          "모델이 있는 차에서 NNFF를 켜면 NNFF가 우선합니다. 조향 방식이 토크인 차량에서만 동작합니다. 재부팅해야 적용됩니다.");
   // optech 2026-12-11: 끄기가 아니면 20 mph(32 km/h)부터 (desire_helper.lane_change_speed_mph; optech-hkg 는 30 km/h 부터)
   OptechValueControl *lc_speed = value(steer, "dp_lat_lane_change_assist_speed", "차선변경 최소 속도",
-        "방향지시등을 켜고 핸들을 살짝 밀면, 이 속도 이상에서 차선 변경을 도와줍니다. "
+        "방향지시등을 켜면 이 속도 이상에서 차선 변경을 도와줍니다 (어떻게 시작할지는 아래 '차선변경 방식'). "
         "이 속도보다 느리면 방향지시등을 켜도 차선 변경을 하지 않습니다. 교차로에서 도는 것을 차선 변경으로 잘못 알고 "
         "핸들을 같이 돌리지 않게 합니다. 가장 낮은 값은 32 km/h입니다. 끄기: 차선 변경 보조를 쓰지 않습니다.",
         0, 80, 5, [](int v) { return v == 0 ? QString("끄기") : QString("%1 km/h").arg((int)std::round(v * 1.609)); });
   lc_speed->skip_below = 20;                       // 끄기 다음은 바로 20 mph (32 km/h)
   lc_speed->setProperty("optechSkipBelow", 20);    // optech web: the same jump
+  // optech 2026-12-17 (optech-hkg b14e58313, carrot-wip keys): '차선변경 방식' LaneChangeNeedTorque -1 끄기 / 0 즉시 /
+  // 1 넛지 and '차선변경 지연 시간' LaneChangeDelay x0.1 s (desire_helper.py). spst keeps 넛지 as the first value (as
+  // before); optech-hkg starts with 즉시 because that was its old behaviour
+  auto lane_choice = [=](const QString &key, const QString &title, const QString &desc, const QStringList &names,
+                         const QList<int> &vals, int def) {
+    ButtonControl *btn = new ButtonControl("", "선택", desc);
+    auto index = [=]() {
+      const std::string v = params.get(key.toStdString());
+      const int i = v.empty() ? -1 : vals.indexOf(std::atoi(v.c_str()));
+      return i < 0 ? std::max(0, vals.indexOf(def)) : i;
+    };
+    btn->setTitle(title + ": " + names[index()]);
+    QObject::connect(btn, &ButtonControl::clicked, [=]() {
+      const QString sel = MultiOptionDialog::getSelection(title, names, names[index()], this);
+      if (sel.isEmpty()) return;
+      params.put(key.toStdString(), std::to_string(vals[names.indexOf(sel)]));
+      btn->setTitle(title + ": " + names[index()]);
+    });
+    optech_web_choice(btn, key, names, optech_int_values(vals));
+    steer->addItem(btn);
+  };
+  lane_choice("LaneChangeNeedTorque", "차선변경 방식",
+    "'차선변경 최소 속도'보다 빠를 때 방향지시등을 켜면 차선을 어떻게 바꿀지 고릅니다. 당근과 같은 설정입니다.\n"
+    "넛지(처음 값, 예전 그대로): 방향지시등을 켜고, 가고 싶은 쪽으로 핸들을 살짝 밀어야 시작합니다. 기다리는 동안 화면에 안내가 나옵니다.\n"
+    "즉시: 방향지시등만 켜면 바로 차선을 바꿉니다. 방향지시등을 켠 채로 한 번 바꾼 뒤 이어서 또 바꾸려면 핸들을 살짝 밀어야 합니다.\n"
+    "끄기: 방향지시등을 켜도 차선을 바꾸지 않고 지금 차선을 계속 따라갑니다.\n"
+    "옆 차로 뒤에 차가 있으면(후측방 감지가 있는 차) 어느 방식이든 바꾸지 않고 기다립니다.",
+    {"넛지 (핸들 밀기)", "즉시", "끄기"}, {1, 0, -1}, 1);
+  lane_choice("LaneChangeDelay", "차선변경 지연 시간",
+    "방향지시등을 켜고 이 시간이 지난 뒤에 차선 변경을 시작합니다. "
+    "넛지라면 이 시간이 지난 뒤에 핸들을 밀어야 시작합니다. 당근과 같은 설정입니다. 처음 값: 없음",
+    {"없음", "0.5초", "1초", "1.5초", "2초", "3초", "5초"}, {0, 5, 10, 15, 20, 30, 50}, 0);
   // optech 2026-12-11 (optech-hkg 12-10 cd472cf06): selfdrive/controls/lib/blinker_steer_pause.py, 기본 꺼짐
   toggle(steer, "OptechBlinkerSteerPause", "깜빡이 켜면 조향 잠시 멈춤",
          "켜 두면 '차선변경 최소 속도'보다 느릴 때 방향지시등을 켜는 동안 오픈파일럿 조향을 잠시 멈춥니다. "
@@ -1213,9 +1246,25 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
          "openpilot이 가감속을 맡는 차량에서만 보입니다.");
   toggle(disp, "dp_long_accel_btn", "가속 성향 버튼 (ACCEL)",
          "주행 화면 오른쪽 아래의 동그란 버튼 중 왼쪽, 아래에 'ACCEL'이라고 적힌 버튼입니다. "
-         "가운데에 O·OP(기본), E·ECO(부드럽게), N·NOR(보통), S·SPT(빠르게)가 보입니다. "
+         "가운데에 O·OP(기본), E·ECO(부드럽게), N·NOR(조금 힘차게), S·SPT(힘차게)가 보입니다. "
          "누를 때마다 바뀌고, 속도 탭의 '가속 성향'과 같은 설정입니다. 끄면 이 버튼이 주행 화면에서 사라집니다. "
          "openpilot이 가감속을 맡는 차량에서만 보입니다.");
+  // optech '소리' (2026-12-17, optech-hkg eaae9b709 + d1324adb0): selfdrive/ui/soundd/sound.cc loadVolumeParams /
+  // volumeFactor (read again every 2 s while driving), side volume keys in window.cc (stepVolume). carrot's keys
+  disp->addItem(optech_section("소리"));
+  value(disp, "SoundVolumeAdjust", "전체 음량",
+        "기기에서 나는 모든 소리의 크기입니다. 100이 지금까지의 크기이고, 30까지 낮출 수 있습니다.\n"
+        "소리는 원래대로 차 속도에 따라서도 커집니다 (시속 40km 아래에서 가장 작고, 72km 위에서 가장 큼).\n"
+        "'핸들을 잡으세요' 같은 경고음은 아무리 낮춰도 보통 크기의 절반 아래로 내려가지 않습니다.\n"
+        "기기 옆 볼륨 버튼으로도 바꿀 수 있습니다: 위 = 10 올림, 아래 = 10 내림, 1초 넘게 누르고 있으면 계속 바뀜 (화면 위에 음량이 잠깐 보임). "
+        "볼륨 위 버튼을 못 쓰는 기기는 아래 버튼을 1초 누르고 있으면 올라갑니다.\n"
+        "주행 중에 바꿔도 2초 안에 적용됩니다. 처음 값: 100",
+        30, 100, 10, [](int v) { return QString("%1%").arg(v); });
+  value(disp, "SoundVolumeAdjustEngage", "켜짐·꺼짐 알림음 음량",
+        "오픈파일럿이 켜지고 꺼질 때 나는 짧은 알림음의 크기입니다. 위 '전체 음량'에 한 번 더 곱해집니다.\n"
+        "너무 낮추면 오픈파일럿이 꺼진 것을 소리로 알아채기 어려우니 화면도 함께 보세요.\n"
+        "주행 중에 바꿔도 2초 안에 적용됩니다. 처음 값: 100",
+        10, 100, 10, [](int v) { return QString("%1%").arg(v); });
 
   // ======== 고급 ========
   adv->addItem(optech_section("기기"));

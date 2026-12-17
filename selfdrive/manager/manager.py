@@ -185,6 +185,10 @@ def manager_init() -> None:
     ("dp_long_personality_btn", "0"),
     ("dp_lat_lane_change_assist_speed", "20"),
     ("OptechBlinkerSteerPause", "0"),   # 조향 > 깜빡이 켜면 조향 잠시 멈춤 (optech-hkg 12-10), 기본 꺼짐
+    ("LaneChangeNeedTorque", "1"),      # 조향 > 차선변경 방식 (2026-12-17): 1 넛지 = spst 예전 그대로 (hkg 처음 값은 0 즉시)
+    ("LaneChangeDelay", "0"),           # 조향 > 차선변경 지연 시간 (x0.1 s), 없음
+    ("SoundVolumeAdjust", "100"),       # 화면 > 소리 > 전체 음량 % (2026-12-17, 100 = 예전 크기)
+    ("SoundVolumeAdjustEngage", "100"), # 화면 > 소리 > 켜짐·꺼짐 알림음 음량 % (100 = 예전 크기)
     ("OptechSteerButton", "0"),   # HKG > 조향 버튼으로 조향 켜기 (optech-hkg 12-13, optech_steer_engage.py), 기본 꺼짐
     ("OptechAutoSteer", "0"),     # HKG > 자동 조향 (optech-hkg 12-13), 기본 꺼짐
     # optech-hkg menu items (same keys and first values as optech-hkg)

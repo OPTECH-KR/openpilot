@@ -38,6 +38,7 @@ from openpilot.selfdrive.controls.lib.optech_brake_resume import OptechBrakeResu
 from openpilot.selfdrive.controls.lib.blinker_steer_pause import BlinkerSteerPause
 from openpilot.selfdrive.controls.lib.optech_resume import StandstillResumeGate
 from openpilot.selfdrive.controls.lib.optech_steer_engage import SteerEngage, MAIN_OFF_OK
+from openpilot.selfdrive.controls.lib.optech_speed_cam_haptic import SPEED_CAMERA_HAPTIC_FRAMES, speed_camera_haptic
 from openpilot.system.hardware import HARDWARE, TICI
 
 SOFT_DISABLE_TIME = 3  # seconds
@@ -512,7 +513,9 @@ class Controls:
       if (CS.leftBlindspot and direction == LaneChangeDirection.left) or \
          (CS.rightBlindspot and direction == LaneChangeDirection.right):
         self.events.add(EventName.laneChangeBlocked)
-      else:
+      elif self.sm['lateralPlan'].dProbDEPRECATED < 0.5:
+        # optech 2026-12-17 '차선변경 방식': only while a nudge is really awaited (desire_helper.nudge_prompt; 즉시 and
+        # the '차선변경 지연 시간' wait show no 'steer to start' prompt). 0 = the default = shown as before
         if direction == LaneChangeDirection.left:
           self.events.add(EventName.preLaneChangeLeft)
         else:
@@ -1416,15 +1419,16 @@ class Controls:
     if hudControl.rightLaneDepart or hudControl.leftLaneDepart:
       self.events.add(EventName.ldw)
 
-    # optech '과속 단속 알림' (HapticFeedbackWhenSpeedCamera, optech-hkg): for 8 s from the moment the camera slowdown
-    # starts (speedcamd 'active'). 1 / 2: Hyundai LKAS lane warning (steering wheel / cluster; carcontroller reads
-    # both lane departs as this), with a 2 s pause like optech-hkg. 3: an alert on the screen (every brand)
+    # optech '과속 단속 알림' (HapticFeedbackWhenSpeedCamera, optech-hkg): from the moment the camera slowdown starts
+    # (speedcamd 'active'). 1 / 2: Hyundai LKAS lane warning (steering wheel / cluster; carcontroller reads both lane
+    # departs as this) for 1 s, a 0.5 s pause, 1 s again (optech_speed_cam_haptic; was 3 s + 2 s + 3 s until
+    # 2026-12-17, like optech-hkg 9e7ad940f). 3: an alert on the screen (every brand)
     self.optech_sm.update(0)
     cam = self.optech_sm['optechSpeedCam']
     cam_age = (self.optech_sm.frame - self.optech_sm.rcv_frame['optechSpeedCam']) * DT_CTRL
     cam_active = self.optech_sm.rcv_frame['optechSpeedCam'] > 0 and cam_age < 1.0 and bool(cam.active)
     if cam_active and not self.cam_active_prev:
-      self.cam_alert_end = self.sm.frame + int(8.0 / DT_CTRL)
+      self.cam_alert_end = self.sm.frame + SPEED_CAMERA_HAPTIC_FRAMES
       if self.cam_haptic_mode == 3:
         self.events.add(EventName.geofenceDEPRECATED)  # '앞에 과속 단속 카메라가 있어요'
     self.cam_active_prev = cam_active
@@ -1433,8 +1437,7 @@ class Controls:
     if self.hud_hda_car:
       self.CI.CC.optech_hda = self.optech_hda_level(CS, cam_active, cam)
     if self.sm.frame < self.cam_alert_end and self.cam_haptic_mode in (1, 2):
-      pause = self.cam_alert_end - int(5.0 / DT_CTRL) < self.sm.frame < self.cam_alert_end - int(3.0 / DT_CTRL)
-      if not pause:
+      if speed_camera_haptic(self.cam_alert_end - self.sm.frame):
         hudControl.leftLaneDepart = True
         hudControl.rightLaneDepart = True
 
