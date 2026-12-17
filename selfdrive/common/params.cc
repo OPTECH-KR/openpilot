@@ -337,6 +337,9 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "AutoResumeFromBrakeCarSpeed", PERSISTENT },
     { "AutoResumeFromBrakeReleaseTrafficSign", PERSISTENT },
     { "LongControlActiveSound", PERSISTENT },
+    { "OptechCruiseSound", PERSISTENT },        // '크루즈 알림음' 0 끄기 / 1 작게 / 2 크게 (2026-12-17, replaces LongControlActiveSound)
+    { "SoundVolumeAdjust", PERSISTENT },        // 화면 > 소리 > 전체 음량 % (2026-12-17, carrot's key)
+    { "SoundVolumeAdjustEngage", PERSISTENT },  // 화면 > 소리 > 켜짐·꺼짐 알림음 음량 % (carrot's key)
     { "StopAccelApply", PERSISTENT },
     { "StartAccelApply", PERSISTENT },
     { "dp_long_use_krkeegen_tune", PERSISTENT },

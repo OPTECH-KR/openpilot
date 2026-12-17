@@ -195,6 +195,9 @@ def manager_init() -> None:
     ("AutoResumeFromBrakeCarSpeed", "40"),
     ("AutoResumeFromBrakeReleaseTrafficSign", "1"),
     ("LongControlActiveSound", "1"),
+    ("OptechCruiseSound", "0"),  # 주행 > 크루즈 알림음 (2026-12-17, moved from LongControlActiveSound below)
+    ("SoundVolumeAdjust", "100"),  # 화면 > 소리 > 전체 음량 % (2026-12-17, 100 = as before)
+    ("SoundVolumeAdjustEngage", "100"),  # 화면 > 소리 > 켜짐·꺼짐 알림음 음량 % (100 = as before)
     ("StartAccelApply", "0"),
     ("dp_long_use_krkeegen_tune", "0"),  # 속도 > 정체 구간 출발 보조 (2026-12-07, off = as before)
     ("OptechE2EStopPull", "0"),  # 고급 > E2E 정지선 앞 여유 (cm, 2026-12-07, 0 = as before)
@@ -274,6 +277,12 @@ def manager_init() -> None:
 
   if params.get_bool("RecordFrontLock"):
     params.put_bool("RecordFront", True)
+
+  # optech 2026-12-17 '크루즈 알림음' -> OptechCruiseSound (0 끄기 / 1 작게 / 2 크게). The old LongControlActiveSound
+  # sounded only at 2, so its 작게 (1, the default) was as silent as 끄기: once, keep what each user heard (2 -> 2,
+  # else 0), so nobody suddenly hears the new quiet 작게 chime after the update
+  if params.get("OptechCruiseSound") is None:
+    params.put("OptechCruiseSound", "2" if params.get("LongControlActiveSound") == b"2" else "0")
 
   # set unset params
   for k, v in default_params:
