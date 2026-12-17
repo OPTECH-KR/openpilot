@@ -1135,8 +1135,13 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
     "사용 안 함(처음 값) / 사용 / SCC와 함께 사용 (일부 차량은 전자식 주차 브레이크가 걸릴 수 있음)",
     {"사용 안 함", "사용", "SCC와 함께 사용"}));
   cruiseToggles->addItem(carrot_section("크루즈 버튼"));
-  cruiseToggles->addItem(choice("LongControlActiveSound", "크루즈 알림음", "크루즈가 켜지고 꺼질 때 나는 알림음 크기입니다. 처음 값: 작게",
-    {"끄기", "작게", "크게"}, 1));
+  // OptechCruiseSound (cruise_helper cruiseResume / cruisePaused, soundd volumeFactor; 2026-12-17): the old
+  // LongControlActiveSound sounded only at 2, so 작게 (the default) was silent - manager moved 0 / 1 to 0
+  cruiseToggles->addItem(choice("OptechCruiseSound", "크루즈 알림음",
+    "속도 조절(SET / RES로 켜는 오픈파일럿 가감속)이 켜지고 멈출 때 나는 짧은 알림음입니다.\n"
+    "끄기: 소리 없음 / 작게: 보통 크기의 40% / 크게: 보통 크기\n"
+    "크기는 화면 탭 '소리'의 전체 음량과 켜짐·꺼짐 알림음 음량도 따릅니다. 처음 값: 끄기",
+    {"끄기", "작게", "크게"}, 0));
   // CruiseSpeedUnit only feeds cruise_helper.v_cruise_speed_up: the short gas tap (check_gas_cruise_on) and navi app
   // commands. The steering wheel +/- never use it (CruiseButtonMode is pinned 0: 1 km/h short, 10 km/h held), so the old
   // title '버튼 한 번에 바뀌는 속도' was wrong (checked on .246 2026-12-06, tests/hkg_fake/cruise_note_check.py)
@@ -1569,6 +1574,20 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
     if (optech_dm_mode() == 0) Params().put("ShowDmInfo", on ? "1" : "0");
   });
   dispToggles->addItem(dmIcon);
+
+  // '소리' (soundd sound.cc loadVolumeParams / volumeFactor, read again every 2 s while driving; 2026-12-17, user: no
+  // volume menu): carrot's SoundVolumeAdjust / SoundVolumeAdjustEngage keys, defaults 100 = the volume as before
+  dispToggles->addItem(carrot_section("소리"));
+  dispToggles->addItem(new CValueControl("SoundVolumeAdjust", "전체 음량 (%)",
+    "기기에서 나는 모든 소리의 크기입니다. 100이 지금까지의 크기이고, 30까지 낮출 수 있습니다.\n"
+    "소리는 원래대로 차 속도에 따라서도 커집니다 (시속 40km 아래에서 가장 작고, 72km 위에서 가장 큼).\n"
+    "'핸들을 잡으세요' 같은 경고음은 아무리 낮춰도 보통 크기의 절반 아래로 내려가지 않습니다.\n"
+    "주행 중에 바꿔도 2초 안에 적용됩니다. 처음 값: 100", SHELL_ICON, 30, 100, 10));
+  dispToggles->addItem(new CValueControl("SoundVolumeAdjustEngage", "켜짐·꺼짐 알림음 음량 (%)",
+    "오픈파일럿이 켜지고 꺼질 때, 속도 조절이 켜지고 멈출 때(주행 탭 '크루즈 알림음') 나는 짧은 알림음의 크기입니다. "
+    "전체 음량에 한 번 더 곱해지고, 10까지 낮출 수 있습니다.\n"
+    "너무 낮추면 오픈파일럿이 꺼진 것을 소리로 알아채기 어려우니 화면도 함께 보세요.\n"
+    "주행 중에 바꿔도 2초 안에 적용됩니다. 처음 값: 100", SHELL_ICON, 10, 100, 10));
 
   // ---- 고급: experimental / developer ----
   advancedToggles = new ListWidget(this);
