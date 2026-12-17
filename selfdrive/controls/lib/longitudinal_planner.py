@@ -19,7 +19,7 @@ from openpilot.selfdrive.controls.lib.drive_helpers import V_CRUISE_MAX, CONTROL
 from openpilot.system.swaglog import cloudlog
 
 from openpilot.selfdrive.controls.lib.vision_turn_controller import VisionTurnController
-from openpilot.selfdrive.controls.lib.accel_controller import AccelController
+from openpilot.selfdrive.controls.lib.optech_accel_boost import OptechAccelBoost, parse_profile, PROFILE_STOCK
 from openpilot.selfdrive.controls.lib.dynamic_endtoend_controller import DynamicEndtoEndController
 
 LON_MPC_STEP = 0.2  # first step is 0.2s
@@ -56,7 +56,9 @@ class LongitudinalPlanner:
     # mapd
     self.cruise_source = 'cruise'
     self.vision_turn_controller = VisionTurnController(CP)
-    self.accel_controller = AccelController()
+    # optech 2026-12-17: 속도 탭 '가속 성향' (dp_long_accel_profile) on the new model, replaces dp's AccelController here
+    self.optech_accel = OptechAccelBoost(dt)
+    self.optech_accel_profile = PROFILE_STOCK
     self.dynamic_endtoend_controller = DynamicEndtoEndController()
 
     self.CP = CP
@@ -126,7 +128,7 @@ class LongitudinalPlanner:
       self.read_param()
 
     if self.param_read_counter % 100 == 0:
-      self.accel_controller.set_profile(self.params.get("dp_long_accel_profile", encoding='utf-8'))
+      self.optech_accel_profile = parse_profile(self.params.get("dp_long_accel_profile", encoding='utf-8'))
       self.vision_turn_controller.set_enabled(self.params.get_bool("dp_mapd_vision_turn_control"))
       self.dynamic_endtoend_controller.set_enabled(self.params.get_bool("dp_long_de2e"))
 
@@ -157,8 +159,27 @@ class LongitudinalPlanner:
       accel_limits = [ACCEL_MIN, ACCEL_MAX]
       accel_limits_turns = [ACCEL_MIN, ACCEL_MAX]
 
-    # dp - override accel using dp_long_accel_profile
-    accel_limits = self.accel_controller.get_accel_limits(v_ego, accel_limits)
+    # optech 2026-12-17: 속도 탭 '가속 성향' (optech_accel_boost.py). dp's override here replaced the limits AFTER the turn
+    # limits were taken, so it only clipped a_desired at engage and ECO / NOR / SPT did nothing while driving. Now ECO = the
+    # limit x 0.8, NOR / SPT = comma openpilot 1.0's standard / aggressive boost on a clear road (acc mode only). OP (the
+    # default) leaves both limits exactly as before. Only the upper (accel) limit changes, braking never does.
+    if self.optech_accel_profile == PROFILE_STOCK:
+      self.optech_accel.reset()
+    elif self.mpc.mode == 'acc':
+      cs = sm['carState']
+      in_turn = accel_limits_turns[1] < accel_limits[1] - 1e-3  # limit_accel_in_turns already cuts the limit
+      blocked = (reset_state or cs.standstill or cs.gasPressed or cs.brakePressed or force_slow_decel or
+                 self.fcw or self.mpc.crash_cnt > 0 or in_turn or self.cruise_source != 'cruise' or
+                 not (sm.alive['modelV2'] and sm.valid['modelV2']))
+      a_max = min(self.optech_accel.max_accel(self.optech_accel_profile, accel_limits[1], v_ego, sm['modelV2'], blocked),
+                  ACCEL_MAX)
+      accel_limits = [accel_limits[0], a_max]
+      accel_limits_turns = limit_accel_in_turns(v_ego, sm['carState'].steeringAngleDeg, accel_limits, self.CP)
+    else:
+      self.optech_accel.reset()
+      a_max = self.optech_accel.blended_max_accel(self.optech_accel_profile, accel_limits[1], get_max_accel(v_ego))
+      accel_limits = [accel_limits[0], a_max]
+      accel_limits_turns = [accel_limits_turns[0], min(accel_limits_turns[1], a_max)]
 
     if reset_state:
       self.v_desired_filter.x = v_ego

@@ -925,9 +925,14 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   speed->addItem(optech_section("속도별 가속 세기 (가속이 너무 세거나 약할 때)"));
   // the drive screen's 가속 성향 / 주행 성향 buttons change these too (re-read on showEvent)
   choice(speed, "dp_long_accel_profile", "가속 성향",
-         "속도에 따른 가속 세기를 고릅니다. 주행 화면의 가속 성향 버튼(OP·ECO·NOR·SPT)과 같은 설정입니다.\n"
-         "OP: 기본 값\nECO: 부드럽게(연비)\nNOR: 보통\nSPT: 빠르게(스포츠)",
-         {"OP (기본)", "ECO (부드럽게)", "NOR (보통)", "SPT (빠르게)"});
+         "openpilot이 가감속하는 차에서 가속 세기를 고릅니다. 주행 화면의 가속 성향 버튼(OP·ECO·NOR·SPT)과 같은 설정입니다.\n"
+         "OP: 기본 값 (그대로)\n"
+         "ECO: 부드럽게 - 가속을 0.8배로 줄입니다.\n"
+         "NOR: 조금 힘차게 - 앞길이 트였을 때만 가속을 조금 더합니다 (comma 1.0 '표준').\n"
+         "SPT: 힘차게 - 앞길이 트였을 때만 가속을 더 많이 더합니다 (comma 1.0 '공격적').\n"
+         "커브, 앞에서 속도를 줄일 때, 페달을 밟을 때는 더하지 않습니다. 감속(브레이크)은 바꾸지 않습니다.\n"
+         "'옛 주행 모델 사용'을 켜면 예전 방식 그대로입니다.",
+         {"OP (기본)", "ECO (부드럽게)", "NOR (조금 힘차게)", "SPT (힘차게)"});
   speed->addItem(optech_section("차간거리"));
   choice(speed, "LongitudinalPersonality", "주행 성향 (차간거리)",
          "보통을 추천합니다. 주행 화면의 주행 성향 버튼과 같은 설정입니다.\n"
