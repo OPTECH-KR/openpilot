@@ -73,6 +73,7 @@ OnroadWindow::OnroadWindow(QWidget *parent) : QWidget(parent) {
   recorder_layout->addWidget(recorder);
   recorder_layout->setAlignment(recorder, Qt::AlignLeft | Qt::AlignBottom);
   recorder->setVisible(false);
+  recorder_widget->setAttribute(Qt::WA_TransparentForMouseEvents, true);  // REC hidden: touches go to the drive screen (updateState)
   stacked_layout->addWidget(recorder_widget);
   recorder_widget->raise();
   record_timer = new QTimer(this);
@@ -120,6 +121,15 @@ void OnroadWindow::updateState(const UIState &s) {
   if (recorder && recorder->isVisible() != show_record_btn) {
     if (!show_record_btn) recorder->stop(false);
     recorder->setVisible(show_record_btn);
+  }
+  // 2026-12-17: the REC holder spans the whole drive screen (it only places REC in the lower left) and took every
+  // touch, so dragonpilot's ACCEL / PERSNLY buttons under it never got a click (a tap opened the sidebar instead).
+  // It now takes touches only on REC itself, none while REC is hidden; REC stays where it was.
+  if (recorder) {
+    QWidget *rw = recorder->parentWidget();
+    const bool rec_shown = !recorder->isHidden();
+    if (rw->testAttribute(Qt::WA_TransparentForMouseEvents) == rec_shown) rw->setAttribute(Qt::WA_TransparentForMouseEvents, !rec_shown);
+    if (rec_shown && rw->mask() != QRegion(recorder->geometry())) rw->setMask(recorder->geometry());
   }
 
   QColor bgColor = bg_colors[s.scene.lat_active && s.scene.alka_active && s.status == STATUS_DISENGAGED? STATUS_ALKA : s.status];
