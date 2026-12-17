@@ -1181,12 +1181,13 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   // 1. 과속 단속 알림  2. 내비 연동 방식  3. 내장 카메라 DB: with the note and the tuning values they are shown only
   // while '카메라 감속' is on; when it is off only '카메라 감속' is left in this section
   // carcontroller: while the camera slowdown starts (activeHda 2) the value goes into LKAS11 CF_Lkas_LdwsLH/RHWarning
-  // for 0-3 s and 5-8 s, i.e. the car's own lane departure warning (K7 HEV tester 2026-11-24: beeps + cluster warning
+  // for 0-1 s and 1.5-2.5 s (was 0-3 s and 5-8 s until the DN8 HEV tester 2026-12-17 found it too long and scary),
+  // i.e. the car's own lane departure warning (K7 HEV tester 2026-11-24: beeps + cluster warning
   // surprised him; the old text promised '1 핸들 진동, 2 계기판 표시, 3 HUD 표시', but every value 1-3 does the same)
   // the value goes into CF_Lkas_LdwsLH/RHWarning as it is: openpilot's own lane departure warning uses 1 on the
   // Genesis G80 / G90 and 2 on the other cars (carcontroller process_hud_alert)
   ButtonControl *cam_haptic = choice("HapticFeedbackWhenSpeedCamera", "과속 단속 알림",
-    "카메라 앞에서 속도를 줄이기 시작할 때 차의 차선 이탈 경고를 빌려 알려 줍니다 (3초씩 두 번).\n"
+    "카메라 앞에서 속도를 줄이기 시작할 때 차의 차선 이탈 경고를 빌려 짧게 알려 줍니다 (1초씩 두 번).\n"
     "사용 안 함(처음 값): 알리지 않고 속도만 줄입니다.\n"
     "차선 경고 1·2·3: 계기판에 차선 이탈 경고가 뜨고 경고음이 납니다. 핸들 진동이 있는 차는 핸들도 떨립니다. "
     "차마다 맞는 번호가 다릅니다: 제네시스 G80·G90은 1, 다른 현대·기아는 보통 2입니다 (openpilot이 차선 이탈 경고에 쓰는 값). "
