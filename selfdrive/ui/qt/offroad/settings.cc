@@ -1367,6 +1367,40 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   steerToggles->addItem(new ParamControl("NNFF", "NNFF 조향 보정", "켜 두면(초록색) 차종별로 미리 학습된 작은 신경망으로 커브에서 필요한 핸들 힘을 더 정확히 계산합니다(twilsonco NNFF, 당근 c3-wip에서 이식). 현대·기아·제네시스 31개 차종에만 모델이 있고, 모델이 없는 차(K7, 그랜저 IG 등)는 켜도 기존 방식 그대로입니다. 토크 조향 차량에서만 동작합니다. 바꾼 뒤 재부팅해야 적용됩니다.", ROAD_ICON, this));
   steerToggles->addItem(new ParamControl("NNFFLite", "NNFF 라이트", "NNFF 모델이 없는 차(K7, 그랜저 등)용입니다. 켜 두면(초록색) 주행 모델이 예상한 앞쪽 커브 변화를 미리 보고, 커브에 들어가거나 나올 때 핸들 마찰 보정을 미리 넣어 늦게 꺾이거나 늦게 풀리는 느낌을 줄입니다. 보정 크기는 기존 마찰 값 안으로 제한됩니다. 모델이 있는 차에서 NNFF를 켜면 NNFF가 우선합니다. 토크 조향 차량에서만 동작합니다. 바꾼 뒤 재부팅해야 적용됩니다.", ROAD_ICON, this));
   steerToggles->addItem(new CValueControl("AutoLaneChangeSpeed", "차선변경 최소 속도", "이 속도(km/h)보다 느리면 방향지시등을 켜도 차선 변경을 하지 않습니다. 교차로에서 도는 것을 차선 변경으로 잘못 알고 핸들을 같이 돌리지 않게 합니다. 내비 회전 안내는 그대로 작동합니다. 가장 낮은 값은 30입니다.", ROAD_ICON, 30, 60, 5));
+  // carrot-wip LaneChangeNeedTorque (-1 / 0 / 1) + LaneChangeDelay (x0.1 s), desire_helper, manual blinker only
+  // (2026-12-17 tester tory: OPKR had 넛지 / 즉시 and our 즉시-only lane change felt risky; user: 당근 방식으로)
+  auto value_choice = [=](const QString &key, const QString &title, const QString &desc, const QStringList &names,
+                          const QList<int> &values, int def) {
+    ButtonControl *btn = new ButtonControl("", "선택", desc);
+    auto index = [=]() {
+      const std::string v = Params().get(key.toStdString());
+      const int i = v.empty() ? -1 : values.indexOf(std::atoi(v.c_str()));
+      return i < 0 ? std::max(0, values.indexOf(def)) : i;
+    };
+    auto refresh = [=]() { btn->setTitle(title + ": " + names[index()]); };
+    QObject::connect(btn, &ButtonControl::clicked, [=]() {
+      const QString sel = MultiOptionDialog::getSelection(title, names, names[index()], this);
+      if (sel.isEmpty()) return;
+      Params().put(key.toStdString(), std::to_string(values[names.indexOf(sel)]));
+      refresh();
+    });
+    refresh();
+    choice_refresh.append(refresh);
+    optech_web_choice(btn, key, names, optech_int_values(values));
+    return btn;
+  };
+  steerToggles->addItem(value_choice("LaneChangeNeedTorque", "차선변경 방식",
+    "'차선변경 최소 속도'보다 빠를 때 방향지시등을 켜면 차선을 어떻게 바꿀지 고릅니다. 당근과 같은 설정입니다.\n"
+    "즉시(처음 값): 방향지시등만 켜면 바로 차선을 바꿉니다.\n"
+    "넛지: 방향지시등을 켜고, 가고 싶은 쪽으로 핸들을 살짝 밀어야 시작합니다. 기다리는 동안 화면에 안내가 나옵니다.\n"
+    "끄기: 방향지시등을 켜도 차선을 바꾸지 않고 지금 차선을 계속 따라갑니다.\n"
+    "옆 차로 뒤에 차가 있거나(후측방 감지) 도로 끝이면 어느 방식이든 바꾸지 않고 기다립니다. "
+    "내비 안내로 하는 차선변경과 회전은 이 설정과 상관없이 그대로입니다.",
+    {"즉시", "넛지 (핸들 밀기)", "끄기"}, {0, 1, -1}, 0));
+  steerToggles->addItem(value_choice("LaneChangeDelay", "차선변경 지연 시간",
+    "방향지시등을 켜고 이 시간이 지난 뒤에 차선 변경을 시작합니다. "
+    "넛지라면 이 시간이 지난 뒤에 핸들을 밀어야 시작합니다. 당근과 같은 설정입니다. 처음 값: 없음",
+    {"없음", "0.5초", "1초", "1.5초", "2초", "3초", "5초"}, {0, 5, 10, 15, 20, 30, 50}, 0));
   steerToggles->addItem(new ParamControl("OptechBlinkerSteerPause", "깜빡이 켜면 조향 잠시 멈춤", "켜 두면(초록색) '차선변경 최소 속도'보다 느릴 때 방향지시등을 켜는 동안 오픈파일럿 조향을 잠시 멈춥니다. 교차로에서 직접 돌 때 핸들을 같이 돌리거나 반대로 버티지 않습니다. 방향지시등이 꺼지거나, 켠 채로 '차선변경 최소 속도'보다 3km/h 넘게 빨라지면 0.5초 뒤 다시 조향합니다. 가속·감속은 그대로 합니다. 멈춘 동안 화면 오른쪽 위 핸들 그림이 회색이 됩니다. 커브길에서 방향지시등을 켜고 들어갈 때도 조향이 멈추니 주의하세요. 내비 자동 회전을 쓰신다면, 느린 속도에서 방향지시등을 켜면 자동 회전 조향도 같이 멈춥니다.", ROAD_ICON, this));
   steerToggles->addItem(carrot_section("커브"));
   // cruise_helper: 2 = carrot vision curve speed, any other value > 0 = apilot road-design table (3 did the same as 1)

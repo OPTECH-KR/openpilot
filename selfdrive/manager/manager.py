@@ -146,6 +146,8 @@ def manager_init() -> None:
     ("AutoTurnControlSpeedTurn", "20"),
     ("AutoTurnControlTurnEnd", "3"),
     ("AutoLaneChangeSpeed", "30"),
+    ("LaneChangeNeedTorque", "0"),
+    ("LaneChangeDelay", "0"),
     ("OptechBlinkerSteerPause", "0"),
     ("OptechSteerButton", "0"),  # '조향 버튼으로 조향 켜기' (2026-12-13, optech_steer_engage.py)
     ("OptechAutoSteer", "0"),    # '자동 인게이지' (2026-12-13 '자동 조향', renamed 12-15)

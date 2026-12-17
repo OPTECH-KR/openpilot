@@ -319,6 +319,8 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "AutoTurnControlSpeedTurn", PERSISTENT },
     { "AutoTurnControlTurnEnd", PERSISTENT },
     { "AutoLaneChangeSpeed", PERSISTENT },
+    { "LaneChangeNeedTorque", PERSISTENT },
+    { "LaneChangeDelay", PERSISTENT },
     { "OptechBlinkerSteerPause", PERSISTENT },
     { "OptechSteerButton", PERSISTENT },
     { "OptechAutoSteer", PERSISTENT },
