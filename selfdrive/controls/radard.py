@@ -80,13 +80,16 @@ def near_born_stationary(c, v_ego):
           and max(t.vision_frames for t in c.tracks) < SHIELD_VISION_FRAMES)
 
 
-def shielded_stationary(c, lead, crawl=False):
+def shielded_stationary(c, lead, crawl=False, path=None):
   """carrot-wip moving-lead shield: c is a stationary radar point clearly closer than lead = (dRel, vLead, yRel) of a
   moving lead in our lane, and the camera has not confirmed c for SHIELD_VISION_FRAMES frames. lead None: no shield.
-  crawl (ghost guard 2, Soul only): the lead only has to be crawling."""
+  crawl (ghost guard 2, Soul only): the lead only has to be crawling. path (turn shield, side guard cars): model path
+  (x, y) lists - the lead's side offset is measured from the path instead of straight ahead."""
   if lead is None:
     return False
   d, v, y = lead
+  if path is not None:
+    y = y + interp(d, path[0], path[1])  # radar y is left positive, model y right positive (as in get_sticky)
   min_v = CRAWL_LEAD_MIN_VLEAD if crawl else SHIELD_LEAD_MIN_VLEAD
   min_gap = CRAWL_LEAD_MIN_SPEED_GAP if crawl else SHIELD_LEAD_MIN_SPEED_GAP
   return (abs(c.vLead) <= SHIELD_STATIONARY_MAX_VLEAD
@@ -124,6 +127,30 @@ def side_stationary(c, lead_msg):
   return (abs(c.vLead) <= SHIELD_STATIONARY_MAX_VLEAD
           and abs(c.yRel + lead_msg.y[0]) > max(SIDE_GUARD_MAX_Y, SIDE_GUARD_Y_PER_M * max(c.dRel, cam_d))
           and max(t.vision_frames for t in c.tracks) < SHIELD_VISION_FRAMES)
+
+
+# optech speed guard + turn shield, side guard cars only (2026-12-17 Soul EV SK3 commute, dashcam): at the end of a left
+# turn the camera's lead - a car 3-4 m left of straight ahead, moving 7-9 m/s - was matched to a STATIONARY radar point
+# 1-3 m nearer and only ~0.5 m beside it (17:56 orange delineator poles, 18:53 roadside posts): the side guard (2 m from
+# the camera's lead) let it through and comma's vel_sane allows 10 m/s, so leadOne read 0 m/s at 10-20 m for 0.3-0.4 s:
+# aCmd -2.1 (-3.0 m/s^2, 21 -> 15 km/h) and -1.3, the driver pressed the gas both times. The moving-lead shield did not
+# help either: it wants the lead within 1 m of STRAIGHT AHEAD, and in a turn the lead is 3-4 m to the side.
+# carrot-wip (d5727364, 2026-12-17) radar_motion/primary.py:
+#  - _match_moving: a radar point is the camera lead's match only within velocity_tolerance = max(5 m/s, 30-50 % of the
+#    camera's speed) -> speed guard: a stationary point is not the match of a lead the camera sees moving that much faster
+#    (the camera's own lead is used instead, at its own speed: no lead lost)
+#  - _moving_lead_shield_d_rel: the shielding lead must be central measured from the MODEL PATH (project_to_model_path,
+#    MOVING_LEAD_SHIELD_MAX_DPATH_M 1 m) -> turn shield: the shield's 1 m is measured from the model path here too
+# sunnypilot / StarPilot: comma's matcher (10 m/s), no shield.
+SPEED_GUARD_MIN_MPS = 5.0   # carrot velocity_tolerance floor [m/s]
+SPEED_GUARD_FRAC = 0.3      # carrot velocity_tolerance 0.3 .. 0.5 x the camera's speed (0.3 at prob <= 0.8)
+
+
+def moving_camera_stationary(c, lead_msg):
+  """Speed guard: c is a stationary radar point while the camera sees its lead moving much faster."""
+  cam_v = lead_msg.v[0]
+  return (abs(c.vLead) <= SHIELD_STATIONARY_MAX_VLEAD
+          and abs(cam_v - c.vLead) >= max(SPEED_GUARD_MIN_MPS, SPEED_GUARD_FRAC * abs(cam_v)))
 
 
 # optech sticky lead, raw radar tracks only (Soul EV SK3 commute 2026-11-25, dashcam): driving into the low sun / a bright
@@ -287,19 +314,22 @@ def get_lead(v_ego, ready, clusters, lead_msg, model_v_ego, low_speed_override=T
   # a side point that would have been the match without it
   ghost_guard = ghost_guard and raw_tracks
   side_guard = side_guard and raw_tracks
+  # turn shield (side guard cars, leadOne: the model path comes with sticky_path)
+  shield_path = sticky_path if side_guard else None
   match_clusters = clusters
   if raw_tracks and ready and lead_msg.prob > .5:
     cam = (lead_msg.x[0] - RADAR_TO_CAMERA, lead_msg.v[0], -lead_msg.y[0])
-    match_clusters = [c for c in clusters if not shielded_stationary(c, cam, crawl=ghost_guard)]
+    match_clusters = [c for c in clusters if not shielded_stationary(c, cam, crawl=ghost_guard, path=shield_path)]
     if blocked is not None:
       blocked += [(c, cam) for c in clusters if c not in match_clusters]
     if side_guard:
-      sides = [c for c in match_clusters if side_stationary(c, lead_msg)]
+      # side guard (stationary point beside the camera's lead) + speed guard (camera sees its lead moving)
+      sides = [c for c in match_clusters if side_stationary(c, lead_msg) or moving_camera_stationary(c, lead_msg)]
       if sides:
         if side_log is not None:
           was = match_vision_to_cluster(v_ego, lead_msg, match_clusters)
           if was is not None and was in sides:
-            side_log.append((was, cam))
+            side_log.append((was, cam, "side" if side_stationary(was, lead_msg) else "speed"))
         match_clusters = [c for c in match_clusters if c not in sides]
 
   # Determine leads, this is where the essential logic happens
@@ -342,8 +372,8 @@ def get_lead(v_ego, ready, clusters, lead_msg, model_v_ego, low_speed_override=T
       shield = (lead_dict['dRel'], lead_dict['vLead'], lead_dict['yRel']) if lead_dict['status'] else None
       candidates = [c for c in low_speed_clusters if raw_seen_enough(c)]
       if blocked is not None and shield is not None:
-        blocked += [(c, shield) for c in candidates if shielded_stationary(c, shield, crawl=ghost_guard)]
-      low_speed_clusters = [c for c in candidates if not shielded_stationary(c, shield, crawl=ghost_guard)]
+        blocked += [(c, shield) for c in candidates if shielded_stationary(c, shield, crawl=ghost_guard, path=shield_path)]
+      low_speed_clusters = [c for c in candidates if not shielded_stationary(c, shield, crawl=ghost_guard, path=shield_path)]
       if ghost_guard:
         ghosts = [c for c in low_speed_clusters if near_born_stationary(c, v_ego)]
         if low_log is not None:
@@ -483,9 +513,13 @@ class RadarD():
       if side_log and self.current_time - self.last_side_log >= 1.0:
         # side guard: a stationary point beside the road that the camera's lead would have been matched to
         self.last_side_log = self.current_time
-        c, (d, v, y) = side_log[0]
-        diag_write(f"radar side guard: stationary point ignored d={c.dRel:.1f} y={c.yRel:.1f} v={c.vLead:.1f} "
-                   f"(camera lead d={d:.1f} y={y:.1f} v={v:.1f}, ego {self.v_ego:.1f} m/s)")
+        c, (d, v, y), why = side_log[0]
+        if why == "speed":
+          diag_write(f"radar speed guard: stationary point ignored, the camera sees its lead moving d={c.dRel:.1f} "
+                     f"y={c.yRel:.1f} v={c.vLead:.1f} (camera lead d={d:.1f} y={y:.1f} v={v:.1f}, ego {self.v_ego:.1f} m/s)")
+        else:
+          diag_write(f"radar side guard: stationary point ignored d={c.dRel:.1f} y={c.yRel:.1f} v={c.vLead:.1f} "
+                     f"(camera lead d={d:.1f} y={y:.1f} v={v:.1f}, ego {self.v_ego:.1f} m/s)")
       if low_log and self.current_time - self.last_low_log >= 1.0:
         # ghost guard 3): why the low-speed override took a radar point, or which one it ignored as a ghost
         self.last_low_log = self.current_time
@@ -505,14 +539,20 @@ class RadarD():
                    f"its radar match {match}, ego {self.v_ego:.1f} m/s)")
       radarState.leadTwo = get_lead(self.v_ego, self.ready, clusters, leads_v3[1], model_v_ego, low_speed_override=False, mixRadarInfo=self.mixRadarInfo,
                                     raw_tracks=self.raw_tracks, side_guard=self.side_guard)
-      blocked = [b for b in blocked if abs(b[0].yRel) < 1.5]  # log only points in our lane (not guard rails)
+      # log only points in our lane (not guard rails); in a turn (turn shield: the lead > 1 m off straight ahead) all
+      turn_shield = self.side_guard and path is not None
+      blocked = [b for b in blocked if abs(b[0].yRel) < 1.5 or (turn_shield and abs(b[1][2]) > SHIELD_LEAD_MAX_Y)]
       # a new point at once (1 s apart), the same one again only every SHIELD_LOG_SAME_S
       same = blocked and self.last_block_d is not None and abs(blocked[0][0].dRel - self.last_block_d) < SHIELD_LOG_SAME_D
       if blocked and self.current_time - self.last_block_log >= (SHIELD_LOG_SAME_S if same else 1.0):
         self.last_block_log = self.current_time
-        c, (d, v, _) = blocked[0]
+        c, (d, v, y) = blocked[0]
         self.last_block_d = c.dRel
-        diag_write(f"radar shield: stationary point ignored d={c.dRel:.1f} v={c.vLead:.1f} (lead d={d:.1f} v={v:.1f}, ego {self.v_ego:.1f} m/s)")
+        if abs(y) > SHIELD_LEAD_MAX_Y:
+          diag_write(f"radar shield (turn): stationary point ignored d={c.dRel:.1f} y={c.yRel:.1f} v={c.vLead:.1f} "
+                     f"(lead on the model path d={d:.1f} y={y:.1f} v={v:.1f}, ego {self.v_ego:.1f} m/s)")
+        else:
+          diag_write(f"radar shield: stationary point ignored d={c.dRel:.1f} v={c.vLead:.1f} (lead d={d:.1f} v={v:.1f}, ego {self.v_ego:.1f} m/s)")
 
       if self.ready and self.showRadarInfo: #self.extended_radar_enabled and self.ready:
         ll,lc,lr = get_path_adjacent_leads(self.v_ego, sm['modelV2'], sm['lateralPlan'].laneWidth, clusters)
@@ -626,7 +666,8 @@ def radard_thread(sm=None, pm=None, can_sock=None):
   if ghost_guard:
     diag_write(f"radar ghost guard on ({CP.carFingerprint}): near-born stationary points and crawling-lead shield")
   if side_guard:
-    diag_write(f"radar side guard on ({CP.carFingerprint}): stationary points > {SIDE_GUARD_MAX_Y:.0f} m beside the camera lead are not its match")
+    diag_write(f"radar side guard on ({CP.carFingerprint}): stationary points > {SIDE_GUARD_MAX_Y:.0f} m beside the camera lead "
+               f"or with the camera lead moving >= {SPEED_GUARD_MIN_MPS:.0f} m/s faster are not its match; shield measured from the model path")
   last_diag = None
   track_probe = TrackBusProbe(sec_since_boot()) if raw_tracks else None
 
