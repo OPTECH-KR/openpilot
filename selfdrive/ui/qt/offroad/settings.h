@@ -179,6 +179,14 @@ class CValueControl : public AbstractControl {
 
 public:
     CValueControl(const QString& params, const QString& title, const QString& desc, const QString& icon, int min, int max, int unit = 1);
+    // optech 2026-12-17: the value can also change elsewhere (web page, side volume key -> window.cc stepVolume)
+    void reload() { refresh(); }
+
+protected:
+    void showEvent(QShowEvent *event) override {
+        AbstractControl::showEvent(event);
+        refresh();
+    }
 
 signals:
     void valueChanged(int value);

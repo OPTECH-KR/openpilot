@@ -825,7 +825,7 @@ static void carrot_round_box(const UIState* s, float x, float y, float w, float 
 }
 
 // optech (user 2026-11-25): the navigation badge said APN / APM / NDA / HDA. Now it names the link by the port the data
-// came in on (roadLimitSpeed.naviSource): CARROT (1, 7706: 당근내비), TMAP (2, 843: RusiWay in NDA mode; 4, 7706:
+// came in on (roadLimitSpeed.naviSource): CARROT (1, 7706: 당근내비), RusiWay (2, 843: RusiWay in NDA mode; 4, 7706:
 // RusiWay in carrot mode, told apart by its "navitype" key since 2026-12-06); green while it delivers, grey while
 // linked with nothing to show yet. (APM / Mappy is not received any more; plain NAVI only if the source is unknown.)
 // HDA (purple): the car's own navigation (Navi_HU) - car_navi_cam while
@@ -834,10 +834,10 @@ static void carrot_round_box(const UIState* s, float x, float y, float w, float 
 static const char* optech_nav_badge(int active, int source, bool car_navi_cam, bool car_navi, NVGcolor* fill) {
     const NVGcolor app = nvgRGBA(0, 170, 0, 230), idle = nvgRGBA(110, 110, 110, 220), car = nvgRGBA(140, 80, 200, 220);
     // user 2026-11-25: the app names of the menu, short (NAVI CARROT / NAVI NDA were too long)
-    const char* name = source == 1 ? "CARROT" : (source == 2 || source == 4) ? "TMAP" : "NAVI";
+    const char* name = source == 1 ? "CARROT" : (source == 2 || source == 4) ? "RusiWay" : "NAVI";  // TMAP until 2026-12-15 (the app's developer asked for his app's name)
     if (active >= 200) { *fill = app; return name; }
     if (car_navi_cam) { *fill = car; return "HDA"; }
-    if (active > 0 && active < 100) { *fill = app; return source == 0 || source == 2 ? "TMAP" : name; }
+    if (active > 0 && active < 100) { *fill = app; return source == 0 || source == 2 ? "RusiWay" : name; }
     if (active >= 100 || source > 0) { *fill = idle; return name; }
     if (car_navi) { *fill = car; return "HDA"; }
     return nullptr;
@@ -1600,7 +1600,12 @@ static void drawOptechHud(const UIState* s) {
         // user 2026-11-25: alerts / AUTO HOLD sit in the lower middle now; the info box steps aside meanwhile
         const bool msg_box = optech_alert_up() || car_state.getBrakeHoldActive() ||
                              sm["carControl"].getCarControl().getHudControl().getSoftHold();
-        if (lead.getStatus()) {
+        // optech 2026-12-15 (사용자: 앞차 칸이 왜 구석에 붙어있지): 카메라 보정 전(시동 직후, 책상 위 기기)이나 앞차
+        // 위치를 화면에 못 옮긴 때는 위치 값이 처음 값(0,0)이나 예전 값이라 앞차 표시와 칸이 왼쪽 위에 겹쳐 그려졌음.
+        // 당근·써니·스타처럼 보정과 주행 모델을 이번 주행에 받았고 위치를 이번에 계산했을 때만 그림
+        const bool lead_pos_ok = s->worldObjectsVisible() && sm.rcv_frame("modelV2") > scene.started_frame &&
+                                 sm.rcv_frame("radarState") > scene.started_frame && scene.lead_vertex_ok[0];
+        if (lead.getStatus() && lead_pos_ok) {
             const QPointF& v = scene.lead_vertices[0];
             const float x = std::clamp((float)v.x(), 300.f, s->fb_w - 300.f);
             const float y = std::clamp((float)v.y(), 300.f, s->fb_h - 230.f);

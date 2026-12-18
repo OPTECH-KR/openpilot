@@ -77,6 +77,21 @@ def process_hud_alert(enabled, fingerprint, hud_control):
   return sys_warning, sys_state, left_lane_warning, right_lane_warning
 
 
+# '과속 단속 알림' (HapticFeedbackWhenSpeedCamera): when the camera slowdown starts (activeHda 2) the menu value goes
+# into LKAS11 CF_Lkas_LdwsLH/RHWarning, i.e. the car's own lane departure warning (cluster warning + chime, or the
+# wheel vibrates on cars set that way). Was on 0-3 s and 5-8 s; 2026-12-17 DN8 HEV tester: too long and scary ->
+# on 0-1 s and 1.5-2.5 s. carrot-wip (12-17) means five 0.5 s pulses in 8 s (vibrate_intervals) but clears the end
+# frame on the frame after its start edge, so it sends one frame; sunnypilot / StarPilot have no such alert
+SPEED_CAMERA_HAPTIC_ON = ((0.0, 1.0), (1.5, 2.5))  # seconds from the slowdown start
+SPEED_CAMERA_HAPTIC_FRAMES = int(round(SPEED_CAMERA_HAPTIC_ON[-1][1] / DT_CTRL))
+
+
+def speed_camera_haptic(frames_left):
+  """True while the 과속 단속 알림 pattern is on; frames_left = frames until the pattern ends (1 .. FRAMES)"""
+  t = (SPEED_CAMERA_HAPTIC_FRAMES - frames_left) * DT_CTRL + 1e-6
+  return any(start <= t < end for start, end in SPEED_CAMERA_HAPTIC_ON)
+
+
 def optech_driver_steer_limits(apply_torque, apply_torque_last, driver_torque, P, base, limit):
   """selfdrive.car.apply_driver_steer_torque_limits for a '최대 조향 힘' above the car's own (values.optech_steer_max).
   The driver override is the car's own: the same driver torque gives the same cap as with STEER_MAX = base. Only while
@@ -260,15 +275,14 @@ class CarController:
                                                                                       hud_control)
 
     if CC.activeHda == 2 and self.speedCameraHapticEndFrame < 0: # 과속카메라 감속시작
-      self.speedCameraHapticEndFrame = self.frame + (8.0 / DT_CTRL)  #6초간 켜줌..
+      self.speedCameraHapticEndFrame = self.frame + SPEED_CAMERA_HAPTIC_FRAMES  # 1 s + 0.5 s pause + 1 s
     elif CC.activeHda != 2:
       self.speedCameraHapticEndFrame = -1
 
-    if self.frame < self.speedCameraHapticEndFrame and self.hapticFeedbackWhenSpeedCamera>0:
-      haptic_stop = (self.speedCameraHapticEndFrame - (5.0/DT_CTRL)) < self.frame < (self.speedCameraHapticEndFrame - (3.0/DT_CTRL))
-      if not haptic_stop:
-         left_lane_warning = right_lane_warning = self.hapticFeedbackWhenSpeedCamera 
-     
+    if self.frame < self.speedCameraHapticEndFrame and self.hapticFeedbackWhenSpeedCamera > 0:
+      if speed_camera_haptic(self.speedCameraHapticEndFrame - self.frame):
+        left_lane_warning = right_lane_warning = self.hapticFeedbackWhenSpeedCamera
+
     if self.frame % self.blinking_frame == 0:
       self.blinking_signal = True
     elif self.frame % self.blinking_frame == self.blinking_frame / 2:
@@ -455,10 +469,13 @@ class CarController:
       #CC.debugTextCC = "230206"
 
       # K7 2020 also needs MDPS12 feedback toward the camera, or LKAS/FCA faults appear while openpilot steers (carrot-wip fix)
+      # K7 hybrids + K9 too (carrot-wip 0a99089dc, 2026-12-02: K7 Premier Hybrid 2021 camera saw ToiActive while openpilot
+      # steered -> fault + FCA warning; our K7 HEV 2018 testers saw '전방 충돌방지 보조 시스템을 점검하세요' come and go)
       # MDPS 저속개조 too (OPKR carcontroller "send mdps12 to LKAS to prevent LKAS error"): the MDPS now takes torque at low
       # speed, which the stock camera never sees; it gets this copy (CF_Mdps_ToiActive 0 / ToiUnavail 1) instead of the real
       # MDPS12 from bus 1 (panda hyundai_fwd_hook: bus 1 MDPS12 to the car only while openpilot sends its own)
-      if self.mdps_bus1 or self.CP.carFingerprint in (CAR.GENESIS_G90_2019, CAR.GENESIS_G90, CAR.K7, CAR.K7_PE):
+      if self.mdps_bus1 or self.CP.carFingerprint in (CAR.GENESIS_G90_2019, CAR.GENESIS_G90, CAR.K7, CAR.K7_PE,
+                                                     CAR.K7_HEV, CAR.K7_HEV_PE, CAR.KIA_K9):
         can_sends.append(hyundaican.create_mdps12(self.packer, self.frame, CS.mdps12))
 
       # comma pedal: openpilot long through the accelerator. Porter II EV: the car's own cruise control is cancelled

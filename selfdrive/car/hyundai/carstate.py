@@ -84,6 +84,15 @@ class CarState(CarStateBase):
     self.cam_fcw_diag = None
     self.engine_cruise_diag = None  # K5 JF only, see update
     self.k5jf_radar_main_frames = None  # K5 JF SCC2 long only: frames the radar's cruise main has been on, see update
+    self.scc2_radar_main = False  # SCC2 long mod: the radar's SCC11 MainMode_ACC (controlsd car_main_on, 2026-12-13)
+    # '조향 버튼으로 조향 켜기' (HyundaiFlags.STEER_BUTTON, 2026-12-13): the LFA button (913) or the lane button (CLU13)
+    self.steer_btn_on = bool(CP.flags & HyundaiFlags.STEER_BUTTON)
+    self.steer_btn_913 = bool(CP.flags & HyundaiFlags.STEER_BUTTON_913)
+    self.steer_btn_held = False
+    self.steer_btn_neutral = False  # seen released once: a button held (or a bit stuck on) since start is no press
+    self.steer_btn_change = None    # this frame: True pressed / False released (interface.py -> altButton1), else None
+    self.steer_btn_raw = None       # (LFA_Pressed, CF_Clu_LdwsLkasSW) last written to the drive diag
+    self.steer_btn_logs = 0
     self.esc_acc_diag = None  # Soul EV (SK3) openpilot long only: the ESC's view of openpilot's speed control, see update
 
     self.cruise_info = {}
@@ -191,6 +200,7 @@ class CarState(CarStateBase):
       ret.cruiseState.standstill = False
     elif self.CP.openpilotLongitudinalControl: # SCC2 배선개조된경우
       ret.cruiseState.available = cp_cruise.vl["SCC11"]["MainMode_ACC"] == 1
+      self.scc2_radar_main = bool(ret.cruiseState.available)
       if ret.cruiseState.available: # 크루즈버튼이 눌림.
         ret.cruiseState.enabled = cp_cruise.vl["SCC12"]["ACCMode"] != 0
         ret.cruiseState.standstill = False
@@ -376,6 +386,9 @@ class CarState(CarStateBase):
     self.prev_cruise_buttons = self.cruise_buttons[-1]
     self.cruise_buttons.extend(cp.vl_all["CLU11"]["CF_Clu_CruiseSwState"])
     self.main_buttons.extend(cp.vl_all["CLU11"]["CF_Clu_CruiseSwMain"])
+    self.steer_btn_change = None
+    if self.steer_btn_on:
+      self.update_steer_button(cp)
     self.mdps12 = copy.copy(cp_mdps.vl["MDPS12"])
     tpms_unit = cp.vl["TPMS11"]["UNIT"] * 0.725 if int(cp.vl["TPMS11"]["UNIT"]) > 0 else 1.
     ret.tpms.fl = tpms_unit * cp.vl["TPMS11"]["PRESSURE_FL"]
@@ -488,6 +501,28 @@ class CarState(CarStateBase):
       self.cam_0x2a4 = copy.copy(cp_cam.vl["CAM_0x2a4"])
 
     return ret
+
+  def update_steer_button(self, cp):
+    """'조향 버튼으로 조향 켜기' (2026-12-13): the LFA button - BCM_PO_11 (913) LFA_Pressed, or on cars without 913 the
+    lane button CLU13 CF_Clu_LdwsLkasSW (both are held-while-pressed bits in StarPilot, which reads the same two; the
+    Sonata DN8 uses 913 only there). Every sample since the last frame counts, so a short press is not missed. A press
+    counts only after the bit was seen released once (held since start / stuck on -> nothing). Both raw bits go to the
+    drive diag when they change (first 200), to check on real cars what the lane button does."""
+    from selfdrive.carrot.tools.drivelog import diag_write
+    msg, sig = ("BCM_PO_11", "LFA_Pressed") if self.steer_btn_913 else ("CLU13", "CF_Clu_LdwsLkasSW")
+    samples = cp.vl_all[msg][sig]
+    held = bool(any(samples)) if len(samples) else self.steer_btn_held
+    if not held:
+      self.steer_btn_neutral = True
+    if held != self.steer_btn_held and self.steer_btn_neutral:
+      self.steer_btn_change = held
+    self.steer_btn_held = held
+    raw = (int(cp.vl["BCM_PO_11"]["LFA_Pressed"]), int(cp.vl["CLU13"]["CF_Clu_LdwsLkasSW"]))
+    if raw != self.steer_btn_raw and self.steer_btn_logs < 200:
+      self.steer_btn_logs += 1
+      diag_write(f"steer button: BCM_PO_11 LFA_Pressed {raw[0]}, CLU13 lane button {raw[1]} "
+                 f"(using {'913' if self.steer_btn_913 else 'CLU13'})")
+    self.steer_btn_raw = raw
 
   @staticmethod
   def get_can_parser(CP):
@@ -681,6 +716,11 @@ class CarState(CarStateBase):
         ("SpeedLim_Nav_Cam","Navi_HU")
       ]
       checks.append(("Navi_HU", 5))
+
+    # '조향 버튼으로 조향 켜기' (2026-12-13): the LFA button and the lane button, without a timeout check (a car without
+    # BCM_PO_11 just keeps 0, no CAN error) - only when the menu is on (HyundaiFlags.STEER_BUTTON)
+    if CP.flags & HyundaiFlags.STEER_BUTTON:
+      signals += [("LFA_Pressed", "BCM_PO_11"), ("CF_Clu_LdwsLkasSW", "CLU13")]
 
     # MDPS 저속개조: these come in on bus 1 (get_adas_can_parser), not on bus 0
     on_bus1 = mdps_bus1_msgs(CP)

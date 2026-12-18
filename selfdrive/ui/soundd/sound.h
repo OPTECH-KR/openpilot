@@ -41,9 +41,18 @@ public:
 protected:
   void update();
   void setAlert(const Alert &alert);
+  // optech '소리' menus (화면 탭, 2026-12-17): SoundVolumeAdjust / SoundVolumeAdjustEngage / OptechCruiseSound
+  void loadVolumeParams();
+  float volumeFactor(AudibleAlert alert) const;
+  void applyVolume();
 
   Alert current_alert = {};
   QMap<AudibleAlert, QPair<QSoundEffect *, int>> sounds;
   SubMaster sm;
   uint64_t started_frame;
+  float speed_volume = Hardware::MIN_VOLUME;  // the speed-scaled volume (as before the menus)
+  float volume_all = 1.0f;     // 전체 음량
+  float volume_engage = 1.0f;  // 켜짐·꺼짐 알림음 음량
+  bool cruise_quiet = false;   // 크루즈 알림음 '작게'
+  bool volume_logged = false;
 };
