@@ -212,8 +212,16 @@ def gm_cruise_rule(CP) -> bool:
   openpilot stays on for steering while speed control is off, so the driver monitoring keeps running (dragonpilot's
   ALKA, '사용 방식: 메인만 켜도 조향', steers with openpilot off: no driver monitoring). The panda steers through its
   ALKA allowance (safety.h steer_torque_cmd_checks; controlsd sets it).
-  Every GM car but the Bolt EV with the comma pedal (openpilot is available there while the car's cruise main is OFF,
-  carstate): it keeps its way and '사용 방식'. gm/interface.py cruise_rule_events, controlsd optech_steer_engage."""
-  return CP.carName == "gm" and not CP.enableGasInterceptor
+  Every GM car. gm/interface.py cruise_rule_events, controlsd optech_steer_engage.
+  2026-12-18 the Bolt EV with the comma pedal too (tester 엘살, the ds5ajd 0814 way = the Kia Ray EV pedal's way): the
+  car's cruise main = steering only, SET / RES with the main OFF = openpilot's speed control (the pedal). With the main on
+  SET / RES start the car's own regular cruise, so openpilot's speed control stays off then (controlsd pedal_long_block)
+  and the car holds the speed. openpilot's own main is always on there (carstate car_main_on keeps the car's)."""
+  return CP.carName == "gm"
+
+
+def gm_bolt_pedal(CP) -> bool:
+  """Bolt EV 2017-21 without ACC with the comma pedal (the only GM car with enableGasInterceptor here)"""
+  return CP.carName == "gm" and bool(CP.enableGasInterceptor)
 
 STEER_THRESHOLD = 1.0

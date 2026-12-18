@@ -473,8 +473,11 @@ class CarInterface(CarInterfaceBase):
     # optech: comma pedal on an EV - no pedal is regen braking only in L / one pedal mode
     # (2026-12-11: D too with 'D 모드에서도 사용' = GMFlags.BOLT_PEDAL_DRIVE, ds5ajd 0814 / Boltpilot did not check the gear)
     pedal_drive_ok = bool(self.CP.flags & GMFlags.BOLT_PEDAL_DRIVE) and ret.gearShifter == GearShifter.drive
-    if self.CP.enableGasInterceptor and self.CP.transmissionType == TransmissionType.direct and not self.CS.single_pedal_mode \
-       and not pedal_drive_ok:
+    self.CS.pedal_gear_ok = not (self.CP.enableGasInterceptor and self.CP.transmissionType == TransmissionType.direct and
+                                 not self.CS.single_pedal_mode and not pedal_drive_ok)
+    # 2026-12-18 under the cruise rule (values.gm_cruise_rule, the pedal Bolt too) the gear only keeps openpilot's speed
+    # control off - steering only runs in any forward gear (controlsd pedal_long_block shows this alert on SET / RES)
+    if not self.CS.pedal_gear_ok and not self.cruise_rule:
       events.add(EventName.brakeUnavailableDEPRECATED)  # optech: own L-mode alert in events.py
 
     ret.events = events.to_msg()

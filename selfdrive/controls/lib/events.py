@@ -740,6 +740,17 @@ EVENTS: Dict[int, Dict[str, Union[Alert, AlertCallbackType]]] = {
     ET.NO_ENTRY: NoEntryAlert("페달 사용 중에는 기어를 L(원페달)로 두세요"),
   },
 
+  # optech 2026-12-18 Bolt EV comma pedal (gm/values.gm_cruise_rule, controlsd pedal_long_block; a free old event
+  # number): with the car's cruise main on, SET / RES start the car's own regular cruise, not openpilot's speed control
+  EventName.gasUnavailableDEPRECATED: {
+    ET.WARNING: Alert(
+      "차 크루즈가 속도를 맡고 있어요",
+      "앞차를 보고 줄이지 않아요 · 크루즈 버튼을 끄고 SET",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.none, .2),
+    ET.NO_ENTRY: NoEntryAlert("크루즈 버튼을 끄고 SET을 누르세요"),
+  },
+
   EventName.wrongCarMode: {
     ET.USER_DISABLE: EngagementAlert(AudibleAlert.disengage),
     ET.NO_ENTRY: wrong_car_mode_alert,

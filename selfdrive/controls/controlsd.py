@@ -17,7 +17,7 @@ from openpilot.system.version import is_release_branch, get_short_branch
 from openpilot.selfdrive.boardd.boardd import can_list_to_can_capnp
 from openpilot.selfdrive.car.car_helpers import get_car, get_startup_event, get_one_can
 from openpilot.selfdrive.car.hyundai.values import optech_cruise_rule, HyundaiFlags, CANFD_CAR
-from openpilot.selfdrive.car.gm.values import gm_cruise_rule
+from openpilot.selfdrive.car.gm.values import gm_cruise_rule, gm_bolt_pedal
 from openpilot.selfdrive.car.hyundai import pedal as hkg_pedal
 from openpilot.selfdrive.controls.lib.lateral_planner import CAMERA_OFFSET
 from openpilot.selfdrive.controls.lib.drive_helpers import VCruiseHelper, get_lag_adjusted_curvature, V_CRUISE_MAX, \
@@ -178,7 +178,7 @@ class Controls:
     # while speed control is off (short CANCEL, the brake, the car's SCC off). The panda then has no controls_allowed, so
     # steering goes through its ALKA allowance (as dragonpilot's ALKA). dragonpilot's own ALKA (dp_alka, '사용 방식')
     # is not used on these cars.
-    # 2026-12-13: the same rule on GM (gm/values.gm_cruise_rule: every GM car but the Bolt EV comma pedal)
+    # 2026-12-13: the same rule on GM (gm/values.gm_cruise_rule: every GM car; the Bolt EV comma pedal since 2026-12-18)
     self.cruise_rule = optech_cruise_rule(self.CP) or gm_cruise_rule(self.CP)
     self.long_paused = False  # openpilot long: steering on, speed control paused (SET / RES bring it back)
     if self.cruise_rule:
@@ -191,6 +191,10 @@ class Controls:
     self.ray_pedal = self.CP.carName == "hyundai" and hkg_pedal.is_ray_pedal(self.CP)
     self.ray_auto_engage = self.ray_pedal and self.params.get_bool(hkg_pedal.AUTO_ENGAGE_PARAM)
     self.ray_auto_engage_frames = 0
+    # Bolt EV comma pedal (2026-12-18, gm/values.gm_cruise_rule, the ds5ajd 0814 way like the Ray pedal above): the car's
+    # cruise main = steering only, SET / RES with the main off = speed control by the pedal; with the main on (the car's
+    # regular cruise would start) or outside L (D without '볼트 EV 설정 > D 모드에서도 사용') speed control stays off
+    self.bolt_pedal = gm_bolt_pedal(self.CP)
     self.ray_auto_engaged = False  # the last engage came from 오토인게이지 (steering only)
     # optech MDPS 저속개조 (2026-12-06, from optech-hkg 11c058c65, OPKR's way: the Niro tester steered 3.5-40 km/h with
     # the cruise main only, SET never pressed). The cruise button rule already turns steering on when the driver turns
@@ -464,6 +468,11 @@ class Controls:
     # Add car events, ignore if CAN isn't valid
     if CS.canValid:
       self.events.add_from_msg(CS.events)
+
+    # Bolt EV comma pedal: openpilot on and the car's own regular cruise holds the speed (SET with the cruise main on)
+    # -> '차 크루즈가 속도를 맡고 있어요' while it lasts (openpilot's speed control stays off: pedal_long_block)
+    if getattr(self, "bolt_pedal", False) and self.enabled and CS.cruiseState.enabled:
+      self.events.add(EventName.gasUnavailableDEPRECATED)
 
     # '조향 버튼으로 조향 켜기': the LFA button with steering only on turns it off (speed control on: nothing)
     speed_on = not self.long_paused if self.CP.openpilotLongitudinalControl else CS.cruiseState.enabled
@@ -849,6 +858,8 @@ class Controls:
     ECMEngineStatus.CruiseMainOn)."""
     if self.ray_pedal:
       return bool(getattr(self.CI.CS, "pedal_cruise_blocked", False))
+    if getattr(self, "bolt_pedal", False):
+      return bool(getattr(self.CI.CS, "car_main_on", False))  # carstate keeps cruiseState.available on (2026-12-18)
     if getattr(self, "scc2_main", False):
       return bool(getattr(self.CI.CS, "scc2_radar_main", False))
     return bool(CS.cruiseState.available)
@@ -868,6 +879,7 @@ class Controls:
     engage with the stock cruise control on start paused (steering only)."""
     gas_prev = self.ray_gas_prev
     self.ray_gas_prev = CS.gasPressed
+    bolt_pedal = getattr(self, "bolt_pedal", False)
     if not (self.cruise_rule and self.CP.openpilotLongitudinalControl) or not self.enabled or not was_enabled:
       self.long_paused = False
       if self.cruise_rule and self.CP.openpilotLongitudinalControl and self.enabled and not was_enabled and \
@@ -882,11 +894,12 @@ class Controls:
         self.long_paused = True
         cloudlog.info("optech cruise: engaged steering only (cruise main / steering button / auto steering)")
         return
-      if self.ray_pedal and self.enabled and not was_enabled:
-        why = "auto engage" if self.ray_auto_engaged else self.ray_long_block(CS)
+      if (self.ray_pedal or bolt_pedal) and self.enabled and not was_enabled:
+        why = "auto engage" if self.ray_auto_engaged else self.pedal_long_block(CS)
         if why:
           self.long_paused = True
-          cloudlog.info(f"optech cruise: Ray engaged steering only ({why})")
+          self.pedal_block_alert(why)
+          cloudlog.info(f"optech cruise: {'Ray' if self.ray_pedal else 'Bolt'} pedal engaged steering only ({why})")
       return
 
     if not self.long_paused:
@@ -894,20 +907,24 @@ class Controls:
       brake = (CS.brakePressed and (not self.CS_prev.brakePressed or not CS.standstill)) or \
               (CS.regenBraking and (not self.CS_prev.regenBraking or not CS.standstill))
       ray_why = ""
-      if self.ray_pedal:
-        ray_why = self.ray_long_block(CS)
-        if not ray_why and hkg_pedal.gas_release_cancels(gas_prev, CS.gasPressed, True, (CS.vEgoCluster or CS.vEgo) * 3.6):
+      if self.ray_pedal or bolt_pedal:
+        ray_why = self.pedal_long_block(CS)
+        if self.ray_pedal and not ray_why and \
+           hkg_pedal.gas_release_cancels(gas_prev, CS.gasPressed, True, (CS.vEgoCluster or CS.vEgo) * 3.6):
           ray_why = "accelerator let go below 30 km/h"
       if cancel or brake or ray_why:
         self.long_paused = True
+        if ray_why and not (cancel or brake):
+          self.pedal_block_alert(ray_why)
         cloudlog.info(f"optech cruise: speed control paused ({'CANCEL' if cancel else 'brake' if brake else ray_why}), "
                       "steering stays")
       return
 
     released = [be.type for be in CS.buttonEvents
                 if be.type in (ButtonType.accelCruise, ButtonType.decelCruise) and not be.pressed]
-    if released and self.ray_pedal and self.ray_long_block(CS):
-      cloudlog.info(f"optech cruise: Ray SET / RES ignored ({self.ray_long_block(CS)}), steering only")
+    if released and (self.ray_pedal or bolt_pedal) and self.pedal_long_block(CS):
+      self.pedal_block_alert(self.pedal_long_block(CS))
+      cloudlog.info(f"optech cruise: pedal SET / RES ignored ({self.pedal_long_block(CS)}), steering only")
       return
     if released and not CS.brakePressed:
       if self.events.contains(ET.NO_ENTRY):
@@ -1032,6 +1049,34 @@ class Controls:
   def auto_hold_waits(self, CS):
     """HKG > 오토홀드 때 오픈파일럿 유지 on and the car's auto hold holds: speed control waits (no accel, no override)"""
     return self.auto_hold_keep and CS.brakeHoldActive
+
+  def pedal_long_block(self, CS):
+    """comma pedal cars: why openpilot may not do the speed now ('' = it may). Kia Ray EV: ray_long_block.
+    Bolt EV (2026-12-18, the ds5ajd 0814 way): the car's cruise main on (SET / RES start the car's own regular cruise
+    there, carstate car_main_on) or the car's regular cruise on; not in L / one pedal mode (D only with '볼트 EV 설정 >
+    D 모드에서도 사용', interface pedal_gear_ok) - steering only runs in any forward gear."""
+    if self.ray_pedal:
+      return self.ray_long_block(CS)
+    if not getattr(self, "bolt_pedal", False):
+      return ""
+    if getattr(self.CI.CS, "car_main_on", False) or CS.cruiseState.enabled:
+      return "car cruise main on"
+    if not getattr(self.CI.CS, "pedal_gear_ok", True):
+      return "gear not L"
+    return ""
+
+  def pedal_block_alert(self, why):
+    """Bolt EV comma pedal: the driver wanted speed control and pedal_long_block keeps it off -> say why (one shot,
+    the no-entry alert of that event while openpilot keeps steering). Ray: nothing (as before)."""
+    if not getattr(self, "bolt_pedal", False):
+      return
+    if why == "car cruise main on":
+      self.events.add(EventName.gasUnavailableDEPRECATED)  # '크루즈 버튼을 끄고 SET을 누르세요'
+    elif why == "gear not L":
+      self.events.add(EventName.brakeUnavailableDEPRECATED)  # '페달 사용 중에는 기어를 L(원페달)로 두세요'
+    else:
+      return
+    self.current_alert_types.append(ET.NO_ENTRY)
 
   def ray_long_block(self, CS):
     """Kia Ray EV comma pedal (carrot, optech-hkg 2026-11-30): why openpilot may not do the speed now ('' = it may).
