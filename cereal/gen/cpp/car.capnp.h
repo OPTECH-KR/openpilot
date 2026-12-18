@@ -935,6 +935,8 @@ public:
 
   inline bool getCarFaultedNonCritical() const;
 
+  inline  ::uint8_t getOptechNaviLimit() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -1132,6 +1134,9 @@ public:
 
   inline bool getCarFaultedNonCritical();
   inline void setCarFaultedNonCritical(bool value);
+
+  inline  ::uint8_t getOptechNaviLimit();
+  inline void setOptechNaviLimit( ::uint8_t value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -4767,6 +4772,20 @@ inline bool CarState::Builder::getCarFaultedNonCritical() {
 inline void CarState::Builder::setCarFaultedNonCritical(bool value) {
   _builder.setDataField<bool>(
       ::capnp::bounded<362>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint8_t CarState::Reader::getOptechNaviLimit() const {
+  return _reader.getDataField< ::uint8_t>(
+      ::capnp::bounded<46>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint8_t CarState::Builder::getOptechNaviLimit() {
+  return _builder.getDataField< ::uint8_t>(
+      ::capnp::bounded<46>() * ::capnp::ELEMENTS);
+}
+inline void CarState::Builder::setOptechNaviLimit( ::uint8_t value) {
+  _builder.setDataField< ::uint8_t>(
+      ::capnp::bounded<46>() * ::capnp::ELEMENTS, value);
 }
 
 inline float CarState::WheelSpeeds::Reader::getFl() const {

@@ -27,6 +27,8 @@ class CarState(CarStateBase):
     self.cam_lka_steering_cmd_counter = 0
     self.buttons_counter = 0
     self.single_pedal_mode = False
+    self.car_main_on = False   # comma pedal: the car's own cruise main (ECMEngineStatus.CruiseMainOn)
+    self.pedal_gear_ok = True  # comma pedal: the gear lets openpilot do the speed (L / one pedal, D with its menu)
 
   def update(self, pt_cp, cam_cp, loopback_cp):
     ret = car.CarState.new_message()
@@ -132,8 +134,12 @@ class CarState(CarStateBase):
       ret.cruiseState.speed = pt_cp.vl["ECMCruiseControl"]["CruiseSetSpeed"] * CV.KPH_TO_MS
       ret.cruiseState.enabled = pt_cp.vl["ECMCruiseControl"]["CruiseActive"] != 0
       ret.cruiseState.standstill = False
-      if self.CP.enableGasInterceptor:  # the pedal does the speed: openpilot is available while the car's cruise main is off
-        ret.cruiseState.available = not ret.cruiseState.available
+      if self.CP.enableGasInterceptor:
+        # the pedal does the speed (2026-12-18, values.gm_cruise_rule): openpilot's own main is always on (as Hyundai
+        # openpilot long) and SET / RES with the car's main off engage it; the car's main = steering only (controlsd
+        # car_main_on). Before: available = NOT the car's main, which showed the car's cruise icon reversed.
+        self.car_main_on = ret.cruiseState.available
+        ret.cruiseState.available = True
 
     if self.CP.enableBsm:
       ret.leftBlindspot = pt_cp.vl["BCMBlindSpotMonitor"]["LeftBSM"] == 1

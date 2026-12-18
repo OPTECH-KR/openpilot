@@ -206,6 +206,7 @@ def thermald_thread(end_event, hw_queue) -> None:
   thermal_config = HARDWARE.get_thermal_config()
 
   fan_controller = None
+  fan_mode_prev = None
 
   dp_device_disable_temp_check = params.get_bool("dp_device_disable_temp_check")
 
@@ -285,6 +286,16 @@ def thermald_thread(end_event, hw_queue) -> None:
 
     if fan_controller is not None:
       msg.deviceState.fanSpeedPercentDesired = fan_controller.update(all_comp_temp, onroad_conditions["ignition"])
+      # optech 2026-12-15 (optech-hkg): tell the drive logs which fan this is (uno / eon / none, see
+      # fan_controller.mode), so a device without fan control is not read as 'fan off'
+      # (a note only: it must never stop thermald, e.g. a params build without the key)
+      fan_mode = fan_controller.mode()
+      if fan_mode != fan_mode_prev:
+        fan_mode_prev = fan_mode
+        try:
+          params.put("OptechFanMode", fan_mode)
+        except Exception:  # noqa: BLE001
+          cloudlog.exception("OptechFanMode")
 
     is_offroad_for_5_min = (started_ts is None) and ((not started_seen) or (off_ts is None) or (time.monotonic() - off_ts > 60 * 5))
     if is_offroad_for_5_min and offroad_comp_temp > OFFROAD_DANGER_TEMP:

@@ -73,6 +73,7 @@ OnroadWindow::OnroadWindow(QWidget *parent) : QWidget(parent) {
   recorder_layout->addWidget(recorder);
   recorder_layout->setAlignment(recorder, Qt::AlignLeft | Qt::AlignBottom);
   recorder->setVisible(false);
+  recorder_widget->setAttribute(Qt::WA_TransparentForMouseEvents, true);  // REC hidden: touches go to the drive screen (updateState)
   stacked_layout->addWidget(recorder_widget);
   recorder_widget->raise();
   record_timer = new QTimer(this);
@@ -120,6 +121,15 @@ void OnroadWindow::updateState(const UIState &s) {
   if (recorder && recorder->isVisible() != show_record_btn) {
     if (!show_record_btn) recorder->stop(false);
     recorder->setVisible(show_record_btn);
+  }
+  // 2026-12-17: the REC holder spans the whole drive screen (it only places REC in the lower left) and took every
+  // touch, so dragonpilot's ACCEL / PERSNLY buttons under it never got a click (a tap opened the sidebar instead).
+  // It now takes touches only on REC itself, none while REC is hidden; REC stays where it was.
+  if (recorder) {
+    QWidget *rw = recorder->parentWidget();
+    const bool rec_shown = !recorder->isHidden();
+    if (rw->testAttribute(Qt::WA_TransparentForMouseEvents) == rec_shown) rw->setAttribute(Qt::WA_TransparentForMouseEvents, !rec_shown);
+    if (rec_shown && rw->mask() != QRegion(recorder->geometry())) rw->setMask(recorder->geometry());
   }
 
   QColor bgColor = bg_colors[s.scene.lat_active && s.scene.alka_active && s.status == STATUS_DISENGAGED? STATUS_ALKA : s.status];
@@ -1331,7 +1341,7 @@ void AnnotatedCameraWidget::drawOptechBsd(QPainter &p, bool right, bool danger) 
 }
 
 // OPTECH 주행 화면, same layout as optech-hkg's (2026-11-25/27):
-//   left column: badge row (SCC2 / TMAP·CARROT / RADAR), battery + GPS row, a small set speed box at y 180 with ONE
+//   left column: badge row (SCC2 / RusiWay·CARROT / RADAR), battery + GPS row, a small set speed box at y 180 with ONE
 //   round sign right of it (camera ahead / speed bump / road limit) and the distance left under the sign
 //   top centre: traffic light at the top, big speed (240) with km/h beside it on the same baseline, turn signal
 //   arrows beside the number, turn guidance under it
@@ -1381,14 +1391,14 @@ void AnnotatedCameraWidget::drawOptechHud(QPainter &p) {
       }
       badge(lbl, lc);
     }
-    // navigation link by the port the data came in on (roadLimitSpeed.naviSource): CARROT (1, 7706: 당근내비), TMAP
+    // navigation link by the port the data came in on (roadLimitSpeed.naviSource): CARROT (1, 7706: 당근내비), RusiWay
     // (2, 843: RusiWay in NDA mode; 4, 7706: RusiWay in carrot mode, told apart by its "navitype" key since optech-hkg
     // 2026-12-06); green while it delivers, grey while linked with nothing yet
     {
       const QColor app(0, 170, 0, 230), idle(110, 110, 110, 220);
-      const QString name = optech_navi_source == 1 ? "CARROT" : (optech_navi_source == 2 || optech_navi_source == 4) ? "TMAP" : "NAVI";
+      const QString name = optech_navi_source == 1 ? "CARROT" : (optech_navi_source == 2 || optech_navi_source == 4) ? "RusiWay" : "NAVI";  // TMAP until 2026-12-15 (the app's developer asked for the app's own name, optech-hkg)
       if (optech_navi_active >= 200) badge(name, app);
-      else if (optech_navi_active > 0 && optech_navi_active < 100) badge(optech_navi_source == 1 ? name : QString("TMAP"), app);
+      else if (optech_navi_active > 0 && optech_navi_active < 100) badge(optech_navi_source == 1 ? name : QString("RusiWay"), app);
       else if (optech_navi_active >= 100 || optech_navi_source > 0) badge(name, idle);
     }
     if (optech_radar_tracks) badge("RADAR", QColor(230, 130, 20, 235));

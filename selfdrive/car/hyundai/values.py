@@ -54,6 +54,34 @@ class CarControllerParams:
       self.STEER_MAX = 384
 
 
+# HKG > '최대 조향 힘' (OptechSteerMax, 0 = the car's own STEER_MAX; optech-hkg 86f925e35, spst 2026-12-13). optech-hkg
+# 2026-12-06, Niro Hybrid 2019 tester: the car's 255 ran out in tight curves. This only raises the LIMIT: the torque
+# still counts in units of the car's own STEER_MAX (latcontrol steer_max = limit / base, carcontroller multiplies by
+# base), so whatever stayed under the old limit is exactly as before. The spst panda allows 384 (CAN) / 270 (ALT_LIMITS
+# cars, CAN FD) and is not changed (optech-hkg's panda allows 509), so the value is capped there; read once at start.
+OPTECH_STEER_MAX_PANDA = 384
+OPTECH_STEER_MAX_PANDA_ALT = 270
+
+
+def optech_steer_max(CP, base=None, value=None):
+  """(base, limit) torque units for '최대 조향 힘'. limit == base when the menu is 0, below the car's own, an
+  angle-steering car or unreadable, so everything stays as it was."""
+  if base is None:
+    base = CarControllerParams(CP).STEER_MAX
+  if CP.steerControlType == car.CarParams.SteerControlType.angle:
+    return base, base
+  if value is None:
+    try:
+      from openpilot.common.params import Params
+      value = int(Params().get("OptechSteerMax", encoding="utf8") or 0)
+    except Exception:  # noqa: BLE001
+      value = 0
+  alt = CP.carFingerprint in CANFD_CAR or bool(CP.flags & HyundaiFlags.ALT_LIMITS)
+  cap = OPTECH_STEER_MAX_PANDA_ALT if alt else OPTECH_STEER_MAX_PANDA
+  limit = min(int(value), cap)
+  return base, (limit if limit > base else base)
+
+
 class HyundaiFlags(IntFlag):
   CANFD_HDA2 = 1
   CANFD_ALT_BUTTONS = 2
@@ -87,6 +115,14 @@ class HyundaiFlags(IntFlag):
   # as 60 km/h while steering slower) there and MDPS12 to the camera
   MDPS_BUS1 = 262144
   SAS_BUS1 = 524288  # ... SAS11 (the steering angle) on that line too
+  # '조향 버튼으로 조향 켜기' (optech-hkg 2026-12-13, menu 'OptechSteerButton'; Sonata DN8 tester: steering only without
+  # the car's SCC): carstate reads the LFA button - BCM_PO_11 (913) LFA_Pressed, or on cars without 913 the lane button
+  # CLU13 CF_Clu_LdwsLkasSW - and controlsd turns steering only on / off with it (optech_steer_engage.py). CAN cars
+  # under the cruise button rule only (their panda steers without SET / RES)
+  STEER_BUTTON = 1048576
+  STEER_BUTTON_913 = 2097152  # ... the car has BCM_PO_11 (913) on bus 0: its LFA_Pressed is the button
+  MDPS12_CAM = 8388608  # K7 / K7 HEV / K9 / G90: openpilot's MDPS12 to the camera (FLAG_HYUNDAI_MDPS12_CAM)
+  STOCK_NAVI = 4194304  # '순정 내비 사용' on and the car sends Navi_HU (1348): carstate reads its camera limit
 
 
 class CAR(StrEnum):
@@ -185,6 +221,9 @@ class CAR(StrEnum):
   GENESIS_EQ900 = "GENESIS EQ900 2017"
   GENESIS_EQ900_L = "GENESIS EQ900 LIMOUSINE"
   GENESIS_G90_2019 = "GENESIS G90 2019"
+  # 2026-12-13 from optech-hkg (carrot specs): Tucson TL 2017 with SCC, Soul EV 2019 (SK3)
+  TUCSON_TL_SCC = "HYUNDAI TUCSON TL SCC 2017"
+  KIA_SOUL_EV_SK3 = "KIA SOUL EV (SK3)"
 
   # optech: cars without SCC from optech-hkg (StarPilot / carrot / sunnypilot specs): steering with the car's regular
   # cruise control; the Ray EV and the Porter II EV can do the speed with a comma pedal
@@ -204,7 +243,7 @@ class CAR(StrEnum):
 KOREA_CAR = {CAR.GRANDEUR_IG, CAR.GRANDEUR_IG_HEV, CAR.GRANDEUR_IG_FL, CAR.GRANDEUR_IG_FL_HEV, CAR.NEXO, CAR.CASPER,
              CAR.CASPER_EV, CAR.KONA_2022, CAR.K7, CAR.K7_HEV, CAR.K7_PE, CAR.K7_HEV_PE, CAR.KIA_MOHAVE, CAR.KIA_K5_JF,
              CAR.KIA_K5_HEV_JF, CAR.KIA_K5_HEV_2022, CAR.KIA_K9, CAR.GENESIS_EQ900, CAR.GENESIS_EQ900_L,
-             CAR.GENESIS_G90_2019}
+             CAR.GENESIS_G90_2019, CAR.TUCSON_TL_SCC, CAR.KIA_SOUL_EV_SK3}
 
 # optech: no SCC (only the regular cruise control). No fingerprints: chosen in 차종 선택, or switched to from the same
 # model with SCC when no SCC11 shows at the start (NON_SCC_VARIANT, optech-hkg)
@@ -402,6 +441,8 @@ CAR_INFO: Dict[str, Optional[Union[HyundaiCarInfo, List[HyundaiCarInfo]]]] = {
   CAR.GENESIS_EQ900: HyundaiCarInfo("Genesis EQ900 2016-18"),
   CAR.GENESIS_EQ900_L: HyundaiCarInfo("Genesis EQ900 Limousine 2016-18"),
   CAR.GENESIS_G90_2019: HyundaiCarInfo("Genesis G90 2019-21"),
+  CAR.TUCSON_TL_SCC: HyundaiCarInfo("Hyundai Tucson TL SCC 2017"),
+  CAR.KIA_SOUL_EV_SK3: HyundaiCarInfo("Kia Soul EV 2019"),
 
   # optech: no SCC (NON_SCC_CAR)
   CAR.KIA_RAY_EV: HyundaiCarInfo("Kia Ray EV 2024-25", "Cruise Control"),
@@ -587,7 +628,7 @@ CHECKSUM = {
            CAR.SONATA_HYBRID, CAR.SANTA_FE_2022, CAR.KIA_K5_2021, CAR.SANTA_FE_HEV_2022, CAR.SANTA_FE_PHEV_2022,
            CAR.KIA_K5_HEV_2020, CAR.CUSTIN_1ST_GEN, CAR.CASPER, CAR.CASPER_EV,
            CAR.KIA_RAY_EV, CAR.ELANTRA_2022_NON_SCC, CAR.ELANTRA_HEV_2022_NON_SCC, CAR.VENUE_2021_NON_SCC,
-           CAR.KIA_SELTOS_2023_NON_SCC, CAR.GENESIS_G70_2021_NON_SCC],
+           CAR.KIA_SELTOS_2023_NON_SCC, CAR.GENESIS_G70_2021_NON_SCC, CAR.KIA_SOUL_EV_SK3],
   "6B": [CAR.KIA_SORENTO, CAR.HYUNDAI_GENESIS],
 }
 
@@ -596,7 +637,7 @@ CAN_GEARS = {
   "use_cluster_gears": {CAR.ELANTRA, CAR.ELANTRA_GT_I30, CAR.KONA, CAR.GRANDEUR_IG, CAR.GRANDEUR_IG_FL, CAR.K7,
                         CAR.KONA_NON_SCC},
   "use_tcu_gears": {CAR.KIA_OPTIMA_G4, CAR.KIA_OPTIMA_G4_FL, CAR.SONATA_LF, CAR.VELOSTER, CAR.TUCSON, CAR.KIA_K5_JF,
-                    CAR.VENUE_2021_NON_SCC},
+                    CAR.VENUE_2021_NON_SCC, CAR.TUCSON_TL_SCC},
 }
 
 CANFD_CAR = {CAR.KIA_EV6, CAR.IONIQ_5, CAR.IONIQ_6, CAR.TUCSON_4TH_GEN, CAR.TUCSON_HYBRID_4TH_GEN, CAR.KIA_SPORTAGE_HYBRID_5TH_GEN,
@@ -652,7 +693,7 @@ HYBRID_CAR = {CAR.IONIQ_PHEV, CAR.ELANTRA_HEV_2021, CAR.KIA_NIRO_PHEV, CAR.KIA_N
 
 EV_CAR = {CAR.IONIQ_EV_2020, CAR.IONIQ_EV_LTD, CAR.KONA_EV, CAR.KIA_NIRO_EV, CAR.KIA_NIRO_EV_2ND_GEN, CAR.KONA_EV_2022,
           CAR.KIA_EV6, CAR.IONIQ_5, CAR.IONIQ_6, CAR.GENESIS_GV60_EV_1ST_GEN, CAR.KONA_EV_2ND_GEN, CAR.NEXO, CAR.CASPER_EV,
-          CAR.KIA_RAY_EV, CAR.PORTER_II_EV, CAR.KONA_EV_NON_SCC}
+          CAR.KIA_RAY_EV, CAR.PORTER_II_EV, CAR.KONA_EV_NON_SCC, CAR.KIA_SOUL_EV_SK3}
 
 # these cars require a special panda safety mode due to missing counters and checksums in the messages
 LEGACY_SAFETY_MODE_CAR = {CAR.HYUNDAI_GENESIS, CAR.IONIQ_EV_LTD, CAR.KIA_OPTIMA_G4,
@@ -765,6 +806,8 @@ DBC = {
   # optech: no SCC
   CAR.KIA_RAY_EV: dbc_dict('hyundai_kia_generic', None),
   CAR.PORTER_II_EV: dbc_dict('hyundai_kia_generic', None),
+  CAR.TUCSON_TL_SCC: dbc_dict('hyundai_kia_generic', None),
+  CAR.KIA_SOUL_EV_SK3: dbc_dict('hyundai_kia_generic', 'hyundai_kia_mando_front_radar_generated'),
   CAR.ELANTRA_2022_NON_SCC: dbc_dict('hyundai_kia_generic', None),
   CAR.ELANTRA_HEV_2022_NON_SCC: dbc_dict('hyundai_kia_generic', None),
   CAR.KONA_NON_SCC: dbc_dict('hyundai_kia_generic', None),

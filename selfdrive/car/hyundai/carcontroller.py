@@ -10,7 +10,8 @@ from openpilot.selfdrive.car import apply_driver_steer_torque_limits, common_fau
 from openpilot.selfdrive.car.hyundai import pedal as hkg_pedal
 from openpilot.selfdrive.car.hyundai import hyundaicanfd, hyundaican
 from openpilot.selfdrive.car.hyundai.hyundaicanfd import CanBus
-from openpilot.selfdrive.car.hyundai.values import HyundaiFlags, Buttons, CarControllerParams, CANFD_CAR, CAR
+from openpilot.selfdrive.car.hyundai.values import HyundaiFlags, Buttons, CarControllerParams, CANFD_CAR, CAR, \
+                                                   optech_steer_max
 from openpilot.selfdrive.controls.lib import optech_brake_resume
 
 VisualAlert = car.CarControl.HUDControl.VisualAlert
@@ -21,6 +22,14 @@ LongCtrlState = car.CarControl.Actuators.LongControlState
 MAX_ANGLE = 85
 MAX_ANGLE_FRAMES = 89
 MAX_ANGLE_CONSECUTIVE_FRAMES = 2
+
+# KIA SOUL EV (SK3), carrot e5cf102 via optech-hkg (2026-12-13, measured in that car): its MDPS starts taking our torque
+# (MDPS12 ToiActive 0 -> 1) only when the requested torque is near 0 at its check - every start seen was at |torque| <= 9,
+# a steady 30..409 was refused for good. So while it does not take our torque (ignored anyway), send 0 with the request
+# bit still on: it starts at its next check and our torque then ramps up from 0. Carrot also found: do NOT toggle the
+# request bit to coax it (faults the MDPS or turns short slips into full drops); keep the request steady.
+SK3_NOACT_ZERO_FRAMES = 10    # MDPS not taking torque this long (100 Hz, small debounce) -> send 0
+SK3_NOACT_WARN_FRAMES = 100   # ... and this long while moving -> cluster 'keep hands on wheel'
 
 # optech HKG > 브레이크 후 다시 켜기 (optech-hkg carcontroller): when RES / SET may turn the car's SCC back on (res_allowed)
 RES_MIN_KPH = 30.0       # no lead: from this speed
@@ -54,13 +63,41 @@ def process_hud_alert(enabled, fingerprint, hud_control):
   return sys_warning, sys_state, left_lane_warning, right_lane_warning
 
 
+
+def optech_driver_steer_limits(apply_torque, apply_torque_last, driver_torque, P, base, limit):
+  """selfdrive.car.apply_driver_steer_torque_limits for a '최대 조향 힘' above the car's own (values.optech_steer_max,
+  optech-hkg 86f925e35). The driver override is the car's own: the same driver torque gives the same cap as with
+  STEER_MAX = base. Only while the driver is not holding against openpilot (the cap would be the full base) may the
+  torque go on past base, up to limit. Same rate limits (STEER_DELTA_UP / DOWN). The panda (max 384, same rates)
+  allows all of it: its driver cap uses 384, which is never below this one."""
+  driver_max_torque = base + (P.STEER_DRIVER_ALLOWANCE + driver_torque * P.STEER_DRIVER_FACTOR) * P.STEER_DRIVER_MULTIPLIER
+  driver_min_torque = -base + (-P.STEER_DRIVER_ALLOWANCE + driver_torque * P.STEER_DRIVER_FACTOR) * P.STEER_DRIVER_MULTIPLIER
+  max_steer_allowed = limit if driver_max_torque >= base else max(driver_max_torque, 0)
+  min_steer_allowed = -limit if driver_min_torque <= -base else min(driver_min_torque, 0)
+  apply_torque = clip(apply_torque, min_steer_allowed, max_steer_allowed)
+
+  if apply_torque_last > 0:
+    apply_torque = clip(apply_torque, max(apply_torque_last - P.STEER_DELTA_DOWN, -P.STEER_DELTA_UP),
+                        apply_torque_last + P.STEER_DELTA_UP)
+  else:
+    apply_torque = clip(apply_torque, apply_torque_last - P.STEER_DELTA_UP,
+                        min(apply_torque_last + P.STEER_DELTA_DOWN, P.STEER_DELTA_UP))
+
+  return int(round(float(apply_torque)))
+
 class CarController:
   def __init__(self, dbc_name, CP, VM):
     self.CP = CP
     self.CAN = CanBus(CP)
     self.params = CarControllerParams(CP)
+    # HKG > '최대 조향 힘' (values.optech_steer_max): torque counted in units of the car's own STEER_MAX (steer_base),
+    # only the limit may be higher. steer_base == steer_limit (menu 0) = exactly the old code path
+    self.steer_base, self.steer_limit = optech_steer_max(CP, self.params.STEER_MAX)
     self.packer = CANPacker(dbc_name)
     self.angle_limit_counter = 0
+    self.sk3 = CP.carFingerprint == CAR.KIA_SOUL_EV_SK3
+    self.mdps_noact_frames = 0  # SK3: frames the MDPS has not taken our torque while steering is on
+    self.lkas_noact_frames = 0  # SK3: the same while moving (cluster warning)
     self.frame = 0
 
     self.accel_last = 0
@@ -89,6 +126,8 @@ class CarController:
     self.scc2_long = bool(CP.flags & HyundaiFlags.SCC2_LONG)
     # optech MDPS 저속개조 (2026-12-06, from optech-hkg): LKAS11 and CLU11 also to the MDPS on bus 1, MDPS12 to the camera
     self.mdps_bus1 = bool(CP.flags & HyundaiFlags.MDPS_BUS1)
+    # K7 / K7 HEV / K9 / G90 (2026-12-13, optech-hkg): only the MDPS12 copy for the camera (HyundaiFlags.MDPS12_CAM)
+    self.mdps12_cam = bool(CP.flags & HyundaiFlags.MDPS12_CAM)
     self.clu11_mdps_cnt = 0
     self.cruise_on_prev = False
     self.sync_target = 0  # set speed to reach, in the cluster unit; 0 = nothing to do
@@ -103,6 +142,10 @@ class CarController:
     self.auto_speed = not CP.openpilotLongitudinalControl and not self.non_scc and CP.carFingerprint not in CANFD_CAR \
                       and Params().get_bool("OptechStockSccSpeed")
     self.optech_auto_kph = 0.
+    # optech '운전자 모니터링' red alert on the car's own SCC (optech-hkg 597c59ab1, spst 2026-12-13): controlsd sets
+    # optech_dm_slow while it lasts and SET- brings the car's set speed down to the SCC's lowest (stock_scc_dm_slow)
+    self.dm_slow_ok = not CP.openpilotLongitudinalControl and not self.non_scc and CP.carFingerprint not in CANFD_CAR
+    self.optech_dm_slow = False
     self.auto_active = False  # the set speed is (being) moved for a camera / curve
     self.auto_driver = 0  # the driver's set speed to go back to, in the cluster unit
     self.auto_suppress = False  # the driver's own button during it: no more until the camera / curve is passed
@@ -154,15 +197,32 @@ class CarController:
     hud_control = CC.hudControl
 
     # steering torque
-    new_steer = int(round(actuators.steer * self.params.STEER_MAX))
-    apply_steer = apply_driver_steer_torque_limits(new_steer, self.apply_steer_last, CS.out.steeringTorque, self.params)
+    new_steer = int(round(actuators.steer * self.steer_base))
+    if self.steer_limit == self.steer_base:
+      apply_steer = apply_driver_steer_torque_limits(new_steer, self.apply_steer_last, CS.out.steeringTorque, self.params)
+    else:
+      apply_steer = optech_driver_steer_limits(new_steer, self.apply_steer_last, CS.out.steeringTorque, self.params,
+                                               self.steer_base, self.steer_limit)
 
     # >90 degree steering fault prevention
     self.angle_limit_counter, apply_steer_req = common_fault_avoidance(abs(CS.out.steeringAngleDeg) >= MAX_ANGLE, CC.latActive,
                                                                        self.angle_limit_counter, MAX_ANGLE_FRAMES,
                                                                        MAX_ANGLE_CONSECUTIVE_FRAMES)
 
+    if self.sk3:
+      # KIA SOUL EV (SK3), carrot e5cf102: no 2-frame request cut above 85 degrees. This MDPS drops steering at each
+      # cut and has to start again, so it let go over and over through every sharp turn; the >90 degree EPS fault the
+      # cut prevents was never seen on this car (it held steering at 89 degrees under high torque)
+      apply_steer_req = CC.latActive
+
     if not CC.latActive:
+      apply_steer = 0
+
+    # KIA SOUL EV (SK3): MDPS not taking our torque -> request 0 so it starts, then ramp up from 0 (see SK3_NOACT_*)
+    mdps_noact = self.sk3 and CC.latActive and int(round(getattr(CS, "steer_state", 1))) == 0
+    self.mdps_noact_frames = self.mdps_noact_frames + 1 if mdps_noact else 0
+    self.lkas_noact_frames = self.lkas_noact_frames + 1 if mdps_noact and CS.out.vEgoRaw >= 2.0 else 0
+    if self.mdps_noact_frames >= SK3_NOACT_ZERO_FRAMES:
       apply_steer = 0
 
     # Hold torque with induced temporary fault when cutting the actuation bit
@@ -263,6 +323,7 @@ class CarController:
                                         torque_fault, CS.lkas11, sys_warning, sys_state, CC.enabled,
                                         hud_control.leftLaneVisible, hud_control.rightLaneVisible,
                                         left_lane_warning, right_lane_warning, ldws_car=self.ldws_car,
+                                        noact_warning=self.lkas_noact_frames >= SK3_NOACT_WARN_FRAMES,
                                         stock_display=stock_display,
                                         lka_icon=(2 if CC.enabled else 1) if self.lfa_8byte else None)
       can_sends.append(lkas11)
@@ -273,6 +334,8 @@ class CarController:
         if self.frame % 2 == 0:
           can_sends.append(self.clu11_to_mdps(CS, CC.latActive))
         can_sends.append(hyundaican.create_mdps12(self.packer, self.frame, CS.mdps12))
+      elif self.mdps12_cam:
+        can_sends.append(hyundaican.create_mdps12(self.packer, self.frame, CS.mdps12))
 
       if not self.CP.openpilotLongitudinalControl:
         buttons = self.create_button_messages(CC, CS, use_clu11=True)
@@ -280,8 +343,11 @@ class CarController:
         auto = self.stock_scc_auto_speed(CC, CS) if self.auto_speed else []  # (never while sync has a target)
         up = self.stock_scc_raise(CC, CS) if self.speed_up else []  # (never while sync / auto are at work)
         res = self.stock_scc_resume(CC, CS) if self.brake_resume else []  # (only while the car's SCC is off)
+        dm = self.stock_scc_dm_slow(CC, CS) if self.dm_slow_ok else []
+        if self.optech_dm_slow:  # red driver alert: nothing raises the set speed while it lasts
+          sync = auto = up = res = []
         can_sends.extend(buttons if (buttons or CC.cruiseControl.cancel or CC.cruiseControl.resume) else
-                         (res or sync or auto or up))
+                         (dm or res or sync or auto or up))
 
       # optech: comma pedal (cars without SCC): openpilot's accel becomes the accelerator (StarPilot Ray EV pedal model,
       # 25 Hz). Porter II EV: the car's own cruise control is cancelled while openpilot is engaged. Kia Ray EV (carrot,
@@ -347,7 +413,7 @@ class CarController:
         can_sends.append(hyundaican.create_frt_radar_opt(self.packer))
 
     new_actuators = actuators.copy()
-    new_actuators.steer = apply_steer / self.params.STEER_MAX
+    new_actuators.steer = apply_steer / self.steer_base  # above 1.0 only with a higher '최대 조향 힘'
     new_actuators.steerOutputCan = apply_steer
     new_actuators.accel = accel
 
@@ -405,6 +471,26 @@ class CarController:
     self.sync_alive = randint(4, 8)
     self.sync_alive_frame = self.frame
     return False
+
+  def stock_scc_dm_slow(self, CC, CS):
+    """optech '운전자 모니터링' red alert (controlsd optech_dm_slow, optech-hkg 597c59ab1): while the car's own SCC drives,
+    SET- (same press timing as the other button helpers) until the car's set speed is the SCC's lowest, 30 km/h / 20 mph.
+    Stops a running sync / camera slow-down so they don't push it back up afterwards; the speed stays low after the
+    alert and the driver raises it again. No button while the driver presses one, the accelerator or the brake."""
+    if not (self.optech_dm_slow and CS.out.cruiseState.enabled and CC.enabled):
+      return []
+    self.sync_target = 0
+    self.auto_active = False
+    to_unit = CV.MS_TO_KPH if CS.is_metric else CV.MS_TO_MPH
+    min_set = 30 if CS.is_metric else 20
+    car_set = int(round(CS.out.cruiseState.speed * to_unit))
+    driver_button = CS.cruise_buttons[-1] != Buttons.NONE
+    if car_set <= min_set or driver_button or CS.out.gasPressed or CS.out.brakePressed:
+      return []
+    if self.press_now():
+      return [hyundaican.create_clu11(self.packer, self.frame, CS.clu11, Buttons.SET_DECEL, self.CP.carFingerprint,
+                                      CS.camera_scc, next_counter=True)]
+    return []
 
   def stock_scc_auto_speed(self, CC, CS):
     """optech HKG > 순정 SCC 자동 감속 (OptechStockSccSpeed, as optech-hkg's stock SCC button speed control): while the

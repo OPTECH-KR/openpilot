@@ -201,5 +201,27 @@ ALT_ACC_CAR = {CAR.SUBURBAN}
 class GMFlags(IntFlag):
   NO_ACCELERATOR_POS_MSG = 1  # optech: no ECMAcceleratorPos (0xBE); brake position from EBCMBrakePedalPosition
   BOLT_2017 = 2  # optech: Bolt EV 2017 without ACC (볼트 EV 설정): StarPilot's 2017 steering tune and limits
+  BOLT_PEDAL_DRIVE = 4  # optech 2026-12-11: comma pedal also in D ('D 모드에서도 사용'), D-mode pedal map (bolt_pedal.py)
+
+
+def gm_cruise_rule(CP) -> bool:
+  """optech 2026-12-13, the owner's rule for every car (shared spec D:/Workspace Claude/조향켜짐_공통기준.md, as the
+  Hyundai cruise button rule, hyundai/values.optech_cruise_rule): the cruise main button turns steering only on, SET /
+  RES speed control (the car's ACC / regular cruise, or openpilot long). A short CANCEL or the brake: speed control off,
+  steering stays. CANCEL held 0.4 s, the main pressed while on or the main off: all off.
+  openpilot stays on for steering while speed control is off, so the driver monitoring keeps running (dragonpilot's
+  ALKA, '사용 방식: 메인만 켜도 조향', steers with openpilot off: no driver monitoring). The panda steers through its
+  ALKA allowance (safety.h steer_torque_cmd_checks; controlsd sets it).
+  Every GM car. gm/interface.py cruise_rule_events, controlsd optech_steer_engage.
+  2026-12-18 the Bolt EV with the comma pedal too (tester 엘살, the ds5ajd 0814 way = the Kia Ray EV pedal's way): the
+  car's cruise main = steering only, SET / RES with the main OFF = openpilot's speed control (the pedal). With the main on
+  SET / RES start the car's own regular cruise, so openpilot's speed control stays off then (controlsd pedal_long_block)
+  and the car holds the speed. openpilot's own main is always on there (carstate car_main_on keeps the car's)."""
+  return CP.carName == "gm"
+
+
+def gm_bolt_pedal(CP) -> bool:
+  """Bolt EV 2017-21 without ACC with the comma pedal (the only GM car with enableGasInterceptor here)"""
+  return CP.carName == "gm" and bool(CP.enableGasInterceptor)
 
 STEER_THRESHOLD = 1.0

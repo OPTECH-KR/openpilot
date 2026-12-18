@@ -6,9 +6,11 @@ from panda import Panda
 from openpilot.common.conversions import Conversions as CV
 from openpilot.selfdrive.car import create_button_events, get_safety_config
 from openpilot.selfdrive.car.gm.radar_interface import RADAR_HEADER_MSG
-from openpilot.selfdrive.car.gm.values import CAR, CruiseButtons, CarControllerParams, EV_CAR, CAMERA_ACC_CAR, CanBus, CC_ONLY_CAR, GMFlags, ALT_ACC_CAR
+from openpilot.selfdrive.car.gm.values import CAR, CruiseButtons, CarControllerParams, EV_CAR, CAMERA_ACC_CAR, CanBus, CC_ONLY_CAR, GMFlags, ALT_ACC_CAR, \
+                                              gm_cruise_rule
 from openpilot.selfdrive.car.interfaces import CarInterfaceBase, TorqueFromLateralAccelCallbackType, FRICTION_THRESHOLD
 from openpilot.selfdrive.controls.lib.drive_helpers import get_friction
+from openpilot.common.realtime import DT_CTRL
 
 from openpilot.common.params import Params
 from openpilot.selfdrive.car.gm import bolt_pedal
@@ -22,6 +24,7 @@ NetworkLocation = car.CarParams.NetworkLocation
 ACCELERATOR_POS_MSG = 0xBE  # ECMAcceleratorPos
 BUTTONS_DICT = {CruiseButtons.RES_ACCEL: ButtonType.accelCruise, CruiseButtons.DECEL_SET: ButtonType.decelCruise,
                 CruiseButtons.MAIN: ButtonType.altButton3, CruiseButtons.CANCEL: ButtonType.cancel}
+CANCEL_ALL_OFF_TIME = 0.4  # optech 2026-12-13 (values.gm_cruise_rule): CANCEL held this long turns everything off
 
 
 NON_LINEAR_TORQUE_PARAMS = {
@@ -32,6 +35,15 @@ NON_LINEAR_TORQUE_PARAMS = {
 
 
 class CarInterface(CarInterfaceBase):
+  def __init__(self, CP, CarController, CarState):
+    super().__init__(CP, CarController, CarState)
+    self.cruise_rule = gm_cruise_rule(CP)  # optech 2026-12-13: cruise main = steering only (values.gm_cruise_rule)
+    self.cancel_frames = 0           # frames the CANCEL button has been held
+    self.main_pressed_prev = False
+    self.main_press_edge = False     # the cruise main button went down this frame (controlsd optech_steer_engage)
+    self.main_held = False           # ... is down now
+    self.optech_steer_hold = False   # set by controlsd (optech_steer_engage.hold)
+
   @staticmethod
   def get_pid_accel_limits(CP, current_speed, cruise_speed):
     if CP.carFingerprint == CAR.BOLT_CC and CP.enableGasInterceptor:
@@ -87,6 +99,8 @@ class CarInterface(CarInterfaceBase):
     # optech: Bolt EV 2017-21 without ACC - comma pedal only with its toggle on the 볼트 EV 설정 page and the pedal on the bus
     if candidate == CAR.BOLT_CC:
       ret.enableGasInterceptor = 0x201 in fingerprint[CanBus.POWERTRAIN] and Params().get_bool(bolt_pedal.PEDAL_PARAM)
+      if ret.enableGasInterceptor and Params().get_bool(bolt_pedal.DRIVE_PARAM):
+        ret.flags |= GMFlags.BOLT_PEDAL_DRIVE.value
       if Params().get_bool(bolt_pedal.YEAR_2017_PARAM):
         ret.flags |= GMFlags.BOLT_2017.value
         ret.safetyConfigs[0].safetyParam |= Panda.FLAG_GM_BOLT_2017
@@ -166,8 +180,12 @@ class CarInterface(CarInterfaceBase):
     # These cars have been put into dashcam only due to both a lack of users and test coverage.
     # These cars likely still work fine. Once a user confirms each car works and a test route is
     # added to selfdrive/car/tests/routes.py, we can remove it from this list.
-    ret.dashcamOnly = candidate in {CAR.CADILLAC_ATS, CAR.HOLDEN_ASTRA, CAR.MALIBU, CAR.BUICK_REGAL, CAR.EQUINOX} or \
-                      (ret.networkLocation == NetworkLocation.gateway and ret.radarUnavailable)
+    # optech 2026-12-16: no GM car is dashcam only by this rule any more (carrot-wip comments it out too). The list cars
+    # were "lack of users"; gateway (ASCM) cars without the radar on the object bus drive with camera-only leads (Korean
+    # Malibu 2017 tester: no LRR header in the fingerprint), as everyone did with '대시캠 모드 해제' on. Cars that already
+    # drove (radar seen, camera harness, Bolt EV / EUV) are not changed. (12-15: MALIBU out of the list)
+    # ret.dashcamOnly = candidate in {CAR.CADILLAC_ATS, CAR.HOLDEN_ASTRA, CAR.BUICK_REGAL, CAR.EQUINOX} or \
+    #                   (ret.networkLocation == NetworkLocation.gateway and ret.radarUnavailable)
 
     ret.dashcamOnly = False if ret.dashcamOnly and Params().get_bool("dp_car_dashcam_mode_removal") else ret.dashcamOnly
 
@@ -201,6 +219,10 @@ class CarInterface(CarInterfaceBase):
       ret.wheelbase = 2.83
       ret.steerRatio = 15.8
       ret.centerToFront = ret.wheelbase * 0.4  # wild guess
+      # optech 2026-12-15 (carrot-wip): torque instead of the weak GM baseline PID, so live torque learning and
+      # '토크 사용자 설정' work; torque values = VOLT PREMIER 2017 via torque_data/substitute.toml
+      ret.steerActuatorDelay = 0.2
+      CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
 
     elif candidate == CAR.HOLDEN_ASTRA:
       ret.mass = 1363.
@@ -426,12 +448,17 @@ class CarInterface(CarInterfaceBase):
                                               unpressed_btn=CruiseButtons.UNPRESS)
 
     # The ECM allows enabling on falling edge of set, but only rising edge of resume
+    # (optech 2026-12-13 cruise rule: the car's cruise going off neither turns openpilot off nor does a short CANCEL,
+    # cruise_rule_events below)
     events = self.create_common_events(ret, extra_gears=[GearShifter.sport, GearShifter.low,
                                                          GearShifter.eco, GearShifter.manumatic],
-                                       pcm_enable=self.CP.pcmCruise, enable_buttons=(ButtonType.decelCruise,))
+                                       pcm_enable=self.CP.pcmCruise and not self.cruise_rule,
+                                       enable_buttons=(ButtonType.decelCruise,), cancel_disables=not self.cruise_rule)
     if not self.CP.pcmCruise:
       if any(b.type == ButtonType.accelCruise and b.pressed for b in ret.buttonEvents):
         events.add(EventName.buttonEnable)
+    if self.cruise_rule:
+      self.cruise_rule_events(ret, c, events)
 
     # Enabling at a standstill with brake is allowed
     # TODO: verify 17 Volt can enable for the first time at a stop and allow for all GMs
@@ -444,12 +471,47 @@ class CarInterface(CarInterfaceBase):
     if ret.vEgo < self.CP.minSteerSpeed:
       events.add(EventName.belowSteerSpeed)
     # optech: comma pedal on an EV - no pedal is regen braking only in L / one pedal mode
-    if self.CP.enableGasInterceptor and self.CP.transmissionType == TransmissionType.direct and not self.CS.single_pedal_mode:
+    # (2026-12-11: D too with 'D 모드에서도 사용' = GMFlags.BOLT_PEDAL_DRIVE, ds5ajd 0814 / Boltpilot did not check the gear)
+    pedal_drive_ok = bool(self.CP.flags & GMFlags.BOLT_PEDAL_DRIVE) and ret.gearShifter == GearShifter.drive
+    self.CS.pedal_gear_ok = not (self.CP.enableGasInterceptor and self.CP.transmissionType == TransmissionType.direct and
+                                 not self.CS.single_pedal_mode and not pedal_drive_ok)
+    # 2026-12-18 under the cruise rule (values.gm_cruise_rule, the pedal Bolt too) the gear only keeps openpilot's speed
+    # control off - steering only runs in any forward gear (controlsd pedal_long_block shows this alert on SET / RES)
+    if not self.CS.pedal_gear_ok and not self.cruise_rule:
       events.add(EventName.brakeUnavailableDEPRECATED)  # optech: own L-mode alert in events.py
 
     ret.events = events.to_msg()
 
     return ret
+
+  def cruise_rule_events(self, ret, c, events):
+    """optech 2026-12-13 (values.gm_cruise_rule, as the Hyundai interface cruise_rule_events): the on / off events
+    from the buttons. Steering only from the cruise main turning on is controlsd's optech_steer_engage (main_press_edge /
+    main_held here, cruiseState.available = ECMEngineStatus.CruiseMainOn); speed control pausing on a short CANCEL or
+    the brake with openpilot long is controlsd's update_long_pause; with the car's ACC / regular cruise the car does that
+    and openpilot keeps steering (no pcmDisable)."""
+    # CANCEL held 0.4 s -> all off (every frame while it stays held, so it also keeps openpilot from coming on)
+    self.cancel_frames = self.cancel_frames + 1 if self.CS.cruise_buttons == CruiseButtons.CANCEL else 0
+    if self.cancel_frames >= int(CANCEL_ALL_OFF_TIME / DT_CTRL):
+      events.add(EventName.buttonCancel)
+
+    # the cruise main button pressed while openpilot is on -> all off (the car's cruise main goes off as well)
+    main_pressed = self.CS.cruise_buttons == CruiseButtons.MAIN
+    self.main_press_edge = main_pressed and not self.main_pressed_prev
+    self.main_held = main_pressed
+    if self.main_press_edge and c.enabled and not self.optech_steer_hold:
+      events.add(EventName.buttonCancel)
+    self.main_pressed_prev = main_pressed
+
+    if self.CP.pcmCruise and ret.cruiseState.enabled and not self.CS.out.cruiseState.enabled:
+      # the driver's SET / RES turned the car's ACC / regular cruise on -> openpilot on as well (steering + the car's
+      # speed control); already on (steering only): stays on
+      events.add(EventName.pcmEnable)
+
+    # the car's cruise mode (adaptive or regular, ASCMActiveCruiseControlStatus.ACCCruiseState) only decides how the
+    # car holds the speed: steering does not wait for it (2026-12-13 Trailblazer tester: regular cruise gave no steering)
+    if EventName.wrongCruiseMode in events.events:
+      events.events = [e for e in events.events if e != EventName.wrongCruiseMode]
 
   def apply(self, c, now_nanos):
     return self.CC.update(c, self.CS, now_nanos)

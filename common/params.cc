@@ -244,6 +244,7 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"OptechCamSafetyFactor", PERSISTENT},
     {"BoltPedal", PERSISTENT},
     {"BoltPedalMax", PERSISTENT},
+    {"BoltPedalDrive", PERSISTENT},
     {"BoltYear2017", PERSISTENT},
     {"OptechHkgCameraScc", PERSISTENT},
     {"SccConnectedBus2", PERSISTENT},
@@ -269,6 +270,8 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"OptechDriveDim", PERSISTENT},
     {"OpkrHotspotOnBoot", PERSISTENT},
     {"OptechLatMethod", PERSISTENT},
+    {"OptechStockNavi", PERSISTENT},  // HKG > 순정 내비 사용 (hyundai interface STOCK_NAVI, optech-hkg naviCluster)
+    {"OptechSteerMax", PERSISTENT},  // HKG > 최대 조향 힘 (hyundai values.optech_steer_max, optech-hkg 86f925e35)
     {"OptechPidKp", PERSISTENT},
     {"OptechPidKi", PERSISTENT},
     {"OptechPidKf", PERSISTENT},
@@ -307,6 +310,12 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"OptechGitPullOnBoot", PERSISTENT},  // 소프트웨어 > 켤 때마다 자동 업데이트 (launch_chffrplus.sh, optech_git.sh bootpull)
     {"PathOffset", PERSISTENT},
     {"OptechBlinkerSteerPause", PERSISTENT},  // 조향 > 깜빡이 켜면 조향 잠시 멈춤 (optech-hkg 12-10, 2026-12-11)
+    {"LaneChangeNeedTorque", PERSISTENT},     // 조향 > 차선변경 방식 -1 끄기 / 0 즉시 / 1 넛지 (당근 키, 2026-12-17)
+    {"LaneChangeDelay", PERSISTENT},          // 조향 > 차선변경 지연 시간 x0.1 s (당근 키, 2026-12-17)
+    {"SoundVolumeAdjust", PERSISTENT},        // 화면 > 소리 > 전체 음량 % (당근 키, 2026-12-17)
+    {"SoundVolumeAdjustEngage", PERSISTENT},  // 화면 > 소리 > 켜짐·꺼짐 알림음 음량 % (당근 키, 2026-12-17)
+    {"OptechSteerButton", PERSISTENT},  // HKG > 조향 버튼으로 조향 켜기 (optech-hkg 12-13, optech_steer_engage.py)
+    {"OptechAutoSteer", PERSISTENT},    // HKG > 자동 조향 (optech-hkg 12-13)
     {"OptechLaneCentering", PERSISTENT},  // 조향 > 차선 가운데 맞추기 (StarPilot lane centering, 2026-12-05)
     {"OptechLaneCenteringStrength", PERSISTENT},  // 조향 > 차선 가운데 맞추기 세기 (0.1 단위, 15 = 1.5)
     {"OptechMdpsProbeOff", PERSISTENT},  // 2026-12-06 MDPS 저속개조: another brand here -> the panda never looks (boardd)
@@ -317,6 +326,8 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"OptechGpsActive", CLEAR_ON_MANAGER_START},
     {"OptechGpsLearned", PERSISTENT},
     {"OptechGpsPandaDead", CLEAR_ON_MANAGER_START},
+    // 팬 방식 (2026-12-15, optech-hkg, thermald fan_controller.mode): "uno" / "eon" (EON 케이스 팬 보드) / "none" (팬 제어 없음)
+    {"OptechFanMode", CLEAR_ON_MANAGER_START},
     {"OptechGpsPandaHw", CLEAR_ON_MANAGER_START},
     {"NNFF", PERSISTENT},
     {"NNFFLite", PERSISTENT},

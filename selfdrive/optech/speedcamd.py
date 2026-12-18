@@ -9,6 +9,8 @@ OptechCamDecelEnd seconds before it, and holds the limit inside an average-speed
 The planner only uses targetSpeed when OptechSpeedCamDecel is on and openpilot controls the speed.
 With a navigation app linked (OptechNaviLinkMode 1 RusiWay / 2 당근내비, selfdrive/optech/road_speed_limiter.py -> roadLimitSpeed) its
 camera is used first, the built-in DB (OptechSpeedCam) only while the app gives none, as on optech-hkg.
+Last comes the car's own navigation (HKG '순정 내비 사용', carState.optechNaviLimit from Navi_HU): it gives only the
+limit, so the distance is a guess (StockNaviCam, as optech-hkg).
 """
 import time
 from collections import namedtuple
@@ -36,6 +38,22 @@ def navi_camera(road):
   if road.xSpdLimit > 0 and road.xSpdDist > 0:
     return NaviCam(road.xSpdLimit, road.xSpdDist, road.xSignType == 165 or road.camType == 4)
   return None
+
+
+class StockNaviCam:
+  """optech-hkg carstate speedLimitDistance: the car navigation (Navi_HU) shows a camera's limit but not how far it
+  is, so it counts as limit x 6 m ahead when it appears (the navigation warns about then), then counts down with the
+  distance driven and stays at 1 m (= hold the limit) until the navigation drops it. The gas pedal cancels it; once
+  the pedal is released and the limit is still shown it starts again from limit x 6 m, as on optech-hkg."""
+  def __init__(self):
+    self.dist = 0.
+
+  def update(self, limit, v_ego, gas, dt):
+    if limit <= 0 or gas:
+      self.dist = 0.
+      return None
+    self.dist = limit * 6. if self.dist <= 0. else max(self.dist - v_ego * dt, 1.)
+    return NaviCam(limit, self.dist, False)
 
 
 class SlowdownProfile:
@@ -75,6 +93,7 @@ def main():
   params = Params()
   finder = SpeedCamFinder()
   profile = SlowdownProfile()
+  stock_navi = StockNaviCam()
   sm = messaging.SubMaster(['gpsLocationExternal', 'carState', 'roadLimitSpeed'])
   pm = messaging.PubMaster(['optechSpeedCam'])
   rk = Ratekeeper(5, print_delay_threshold=None)
@@ -112,6 +131,10 @@ def main():
         finder.reset()
     else:
       finder.reset()
+    cs = sm['carState']
+    navi = stock_navi.update(int(cs.optechNaviLimit), cs.vEgo, cs.gasPressed, 1. / 5.)
+    if cam is None:
+      cam = navi
 
     msg = messaging.new_message('optechSpeedCam')
     out = msg.optechSpeedCam

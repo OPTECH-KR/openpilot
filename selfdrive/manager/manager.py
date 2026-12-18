@@ -167,6 +167,7 @@ def manager_init() -> None:
     ("OptechCamSafetyFactor", "105"),
     ("BoltPedal", "0"),
     ("BoltPedalMax", "100"),
+    ("BoltPedalDrive", "0"),       # 2026-12-11 'D 모드에서도 사용' (Bolt EV pedal), off = L only as before
     ("BoltYear2017", "0"),
     ("ShowDmInfo", "0"),
     ("dp_long_use_df_tune", "0"),
@@ -184,12 +185,20 @@ def manager_init() -> None:
     ("dp_long_personality_btn", "0"),
     ("dp_lat_lane_change_assist_speed", "20"),
     ("OptechBlinkerSteerPause", "0"),   # 조향 > 깜빡이 켜면 조향 잠시 멈춤 (optech-hkg 12-10), 기본 꺼짐
+    ("LaneChangeNeedTorque", "1"),      # 조향 > 차선변경 방식 (2026-12-17): 1 넛지 = spst 예전 그대로 (hkg 처음 값은 0 즉시)
+    ("LaneChangeDelay", "0"),           # 조향 > 차선변경 지연 시간 (x0.1 s), 없음
+    ("SoundVolumeAdjust", "100"),       # 화면 > 소리 > 전체 음량 % (2026-12-17, 100 = 예전 크기)
+    ("SoundVolumeAdjustEngage", "100"), # 화면 > 소리 > 켜짐·꺼짐 알림음 음량 % (100 = 예전 크기)
+    ("OptechSteerButton", "0"),   # HKG > 조향 버튼으로 조향 켜기 (optech-hkg 12-13, optech_steer_engage.py), 기본 꺼짐
+    ("OptechAutoSteer", "0"),     # HKG > 자동 조향 (optech-hkg 12-13), 기본 꺼짐
     # optech-hkg menu items (same keys and first values as optech-hkg)
     ("OptechLdwsCar", "0"),             # 토글 > LDWS 차량 (LKAS11 CF_Lkas_LdwsOpt_USM = 3)
     ("OptechSettingsTimeout", "180"),   # 화면 > 화면 유지 시간 (seconds, -1 항상)
     ("OptechDriveDim", "0"),            # 화면 > 주행 중 밝기 (%, 0 off)
     ("OpkrHotspotOnBoot", "0"),         # 고급 > 부팅 시 핫스팟 켜기
     ("OptechLatMethod", "0"),           # 조향 > 조향 방식 (0 기본, 1 PID, 2 INDI, 3 LQR) and their values
+    ("OptechStockNavi", "0"),           # HKG > 순정 내비 사용 (the car navigation's camera limit, as optech-hkg)
+    ("OptechSteerMax", "0"),            # HKG > 최대 조향 힘: 0 = the car's own STEER_MAX (same values as optech-hkg)
     ("OptechPidKp", "25"),
     ("OptechPidKi", "40"),
     ("OptechPidKf", "7"),

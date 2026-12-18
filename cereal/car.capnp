@@ -190,6 +190,7 @@ struct CarState {
   espDisabled @32 :Bool;
   accFaulted @42 :Bool;
   carFaultedNonCritical @47 :Bool;  # some ECU is faulted, but car remains controllable
+  optechNaviLimit @48 :UInt8;  # optech HKG '순정 내비 사용': the car navigation's camera limit (Navi_HU, km/h, 0 none)
 
   # cruise state
   cruiseState @10 :CruiseState;

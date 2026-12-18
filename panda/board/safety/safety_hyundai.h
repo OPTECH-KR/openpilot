@@ -396,7 +396,8 @@ static bool hyundai_tx_hook(const CANPacket_t *to_send) {
   int bus = GET_BUS(to_send);
 
   // optech 2026-12-06: bus 1 (LKAS11 / CLU11 to the MDPS) and MDPS12 to the camera only on a car with the MDPS 저속개조
-  if (((bus == 1) || (addr == 0x251)) && !hyundai_mdps_bus1) {
+  // (2026-12-13: MDPS12 to the camera also on K7 / K7 HEV / K9 / G90, HYUNDAI_PARAM_MDPS12_CAM)
+  if (((bus == 1) || (addr == 0x251)) && !hyundai_mdps_bus1 && !((addr == 0x251) && hyundai_mdps12_cam)) {
     tx = false;
   }
 
@@ -568,6 +569,13 @@ static int hyundai_fwd_hook(int bus_num, int addr) {
     if ((microsecond_timer_get() - last_ts_lfahda_from_op) >= 200000U) {
       bus_fwd = 0;
     }
+  }
+
+  // optech 2026-12-13 K7 / K7 HEV / K9 / G90 (HYUNDAI_PARAM_MDPS12_CAM, optech-hkg hyundai_fwd_hook): the car's MDPS12
+  // is held back from the camera for 0.2 s after openpilot's own; if openpilot stops sending, the car's goes through again
+  if (hyundai_mdps12_cam && (bus_num == 0) && (addr == 0x251) &&
+      ((microsecond_timer_get() - last_ts_mdps12_from_op) < 200000U)) {
+    bus_fwd = -1;
   }
 
   // optech 2026-12-06 MDPS 저속개조 (optech-hkg, car-tested 12-05): the MDPS (bus 1) is cut from the car, so what the

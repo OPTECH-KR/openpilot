@@ -31,10 +31,18 @@ protected:
   void update();
   void setAlert(const Alert &alert);
   bool shouldPlaySound(const Alert &alert);
+  // optech '소리' menus (화면 탭, 2026-12-17): SoundVolumeAdjust / SoundVolumeAdjustEngage
+  void loadVolumeParams();
+  float volumeFactor(AudibleAlert alert) const;
+  void applyVolume();
 
   SubMaster sm;
   Alert current_alert = {};
   QMap<AudibleAlert, QPair<QSoundEffect *, int>> sounds;
   int current_volume = -1;
   int dp_device_audible_alert_mode = 0;
+  float speed_volume = 1.0f;   // the speed-scaled volume; 1.0 = QSoundEffect's own until the first carState (as before)
+  float volume_all = 1.0f;     // 전체 음량
+  float volume_engage = 1.0f;  // 켜짐·꺼짐 알림음 음량
+  bool volume_logged = false;
 };

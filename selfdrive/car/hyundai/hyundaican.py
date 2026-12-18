@@ -6,7 +6,8 @@ hyundai_checksum = crcmod.mkCrcFun(0x11D, initCrc=0xFD, rev=False, xorOut=0xdf)
 def create_lkas11(packer, frame, car_fingerprint, apply_steer, steer_req,
                   torque_fault, lkas11, sys_warning, sys_state, enabled,
                   left_lane, right_lane,
-                  left_lane_depart, right_lane_depart, ldws_car=False, stock_display=False, lka_icon=None):
+                  left_lane_depart, right_lane_depart, ldws_car=False, stock_display=False, lka_icon=None,
+                  noact_warning=False):
   # stock_display (optech-hkg 2026-11-26, K7 HEV tester): openpilot off and no warning -> keep the stock camera's
   # display fields (lane state, car icon, lane lines), so the cluster / HUD looks like the car without openpilot.
   # Before, a faint white car + lanes (SysState 1, FcwOpt_USM 1) showed on the HUD before SCC was set.
@@ -47,7 +48,8 @@ def create_lkas11(packer, frame, car_fingerprint, apply_steer, steer_req,
                          CAR.SANTA_FE_2022, CAR.KIA_K5_2021, CAR.IONIQ_HEV_2022, CAR.SANTA_FE_HEV_2022,
                          CAR.SANTA_FE_PHEV_2022, CAR.KIA_STINGER_2022, CAR.KIA_K5_HEV_2020, CAR.KIA_CEED,
                          CAR.AZERA_6TH_GEN, CAR.AZERA_HEV_6TH_GEN, CAR.CUSTIN_1ST_GEN,
-                         CAR.GRANDEUR_IG_FL, CAR.GRANDEUR_IG_FL_HEV, CAR.NEXO)  # optech: as optech-hkg send_lfa_mfa
+                         CAR.GRANDEUR_IG_FL, CAR.GRANDEUR_IG_FL_HEV, CAR.NEXO,
+                         CAR.TUCSON_TL_SCC, CAR.KIA_SOUL_EV_SK3)  # optech: as optech-hkg send_lfa_mfa
   if lfa_mfa_car and stock_display:
     pass  # the stock camera's lane / car icon fields stay as they are
   elif lfa_mfa_car:
@@ -92,6 +94,11 @@ def create_lkas11(packer, frame, car_fingerprint, apply_steer, steer_req,
   # optech 토글 'LDWS 차량' (OPKR LdwsCarFix, optech-hkg): a car with lane departure warning only, no LKAS
   if ldws_car and not stock_display:
     values["CF_Lkas_LdwsOpt_USM"] = 3
+
+  # KIA SOUL EV (SK3), carrot e5cf102 via optech-hkg: steering is on but the MDPS has not taken our torque for 1 s while
+  # moving -> the car's own 'keep hands on wheel' cluster warning (display only; carcontroller SK3_NOACT_WARN_FRAMES)
+  if noact_warning:
+    values["CF_Lkas_SysWarning"] = 4
 
   # Kia Ray EV (HyundaiFlags.SEND_LFA_8BYTE, optech-hkg 2026-11-29): the cluster's LKA icon as carrot sets it (1 ready,
   # 2 openpilot on), not the camera's value (4 = orange car + lanes while someone else steers)

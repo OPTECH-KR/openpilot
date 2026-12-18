@@ -184,6 +184,9 @@ class LateralPlanner:
     lateralPlan.useLaneLines = self._dp_lat_lane_priority_mode and self._dp_lat_lane_priority_mode_active
     lateralPlan.laneChangeState = self.DH.lane_change_state
     lateralPlan.laneChangeDirection = self.DH.lane_change_direction
+    # optech 2026-12-17 '차선변경 방식': the unused dProbDEPRECATED says whether the nudge prompt is due
+    # (0 = show it as before, 1 = waiting without a nudge: 즉시 / 지연 시간), controlsd reads it
+    lateralPlan.dProbDEPRECATED = 0.0 if self.DH.nudge_prompt else 1.0
 
     pm.send('lateralPlan', plan_send)
 

@@ -15,6 +15,16 @@ class LatControl(ABC):
 
     # we define the steer torque scale as [-1.0...1.0]
     self.steer_max = 1.0
+    # optech HKG > '최대 조향 힘' (hyundai values.optech_steer_max, optech-hkg 86f925e35): 1.0 is still the car's own
+    # STEER_MAX, the output may only go further, up to the chosen limit (e.g. 384 / 255 = 1.51). Menu 0 -> exactly 1.0
+    if CP.carName == "hyundai":
+      try:
+        from openpilot.selfdrive.car.hyundai.values import optech_steer_max
+        base, limit = optech_steer_max(CP)
+        self.steer_max = limit / base
+      except Exception as e:  # noqa: BLE001
+        print("optech steer max:", e)
+        self.steer_max = 1.0
 
   @abstractmethod
   def update(self, active, CS, VM, params, last_actuators, steer_limited, desired_curvature, desired_curvature_rate, llk):

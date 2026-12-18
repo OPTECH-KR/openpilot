@@ -20,6 +20,12 @@ STANDSTILL_THRESHOLD = 12 * 0.03125 * CV.KPH_TO_MS
 
 # optech (optech-hkg, Neokii / PolorBear): the Nexo sends its gear as one 16 bit value (ELECT_GEAR Elect_Gear_Shifter_NEXO)
 GearShifter = car.CarState.GearShifter
+
+# KIA SOUL EV (SK3), carrot e5cf102 via optech-hkg (2026-12-13): TCS13 ACCEnable (0 = ACC allowed, 1-3 = not) blips
+# non-zero for 1-2 frames with no real fault, and openpilot turned off at once (accFaulted = immediate disable; with
+# openpilot long cruiseState.available comes from the same signal). On this car it counts only after this many frames
+# in a row (100 Hz, ~70 ms); a real lasting fault still turns openpilot off within ~70 ms
+ACC_FAULT_DEBOUNCE_FRAMES = 7
 NEXO_GEARS = {1546: GearShifter.drive, 2314: GearShifter.neutral, 2566: GearShifter.reverse, 2569: GearShifter.park}
 
 
@@ -56,8 +62,19 @@ class CarState(CarStateBase):
     self.scc2_not_modded = False  # '롱컨' on, but the radar is on the car side (no harness mod): openpilot stops sending
     self.scc11 = self.scc12 = self.scc13 = self.scc14 = None
     self.radar_aeb = False  # the radar's SCC12 asks for emergency braking: its own SCC12 goes to the car (panda)
+    self.scc2_radar_main = False  # '롱컨': the radar's SCC11 MainMode_ACC (controlsd car_main_on, 2026-12-13)
+    # '조향 버튼으로 조향 켜기' (HyundaiFlags.STEER_BUTTON, optech-hkg 2026-12-13): the LFA button (913) or the lane button
+    self.steer_btn_on = bool(CP.flags & HyundaiFlags.STEER_BUTTON)
+    self.steer_btn_913 = bool(CP.flags & HyundaiFlags.STEER_BUTTON_913)
+    self.steer_btn_held = False
+    self.steer_btn_neutral = False  # seen released once: a button held (or a bit stuck on) since start is no press
+    self.steer_btn_change = None    # this frame: True pressed / False released (interface.py -> altButton1), else None
+    self.steer_btn_raw = None       # (LFA_Pressed, CF_Clu_LdwsLkasSW) last written to the drive diag
+    self.steer_btn_logs = 0
     self.nexo_gear = GearShifter.unknown
     self.tpms = [0., 0., 0., 0.]  # optech 주행 화면 (psi; controlsd puts it in controlsStateExt)
+    self.acc_fault_frames = 0  # KIA SOUL EV (SK3): TCS13 ACCEnable != 0 frames in a row (ACC_FAULT_DEBOUNCE_FRAMES)
+    self.stock_navi = bool(CP.flags & HyundaiFlags.STOCK_NAVI)  # '순정 내비 사용' (Navi_HU -> carState.optechNaviLimit)
     can_define = CANDefine(DBC[CP.carFingerprint]["pt"])
 
     self.cruise_buttons = deque([Buttons.NONE] * PREV_BUTTON_SAMPLES, maxlen=PREV_BUTTON_SAMPLES)
@@ -124,6 +141,14 @@ class CarState(CarStateBase):
       self.scc_bus_changed = True
       put_bool_nonblocking(CAMERA_SCC_PARAM, not self.camera_scc)
 
+  def acc_disabled(self, cp):
+    """TCS13 ACCEnable says ACC is not allowed (1-3). Soul EV (SK3): only after ACC_FAULT_DEBOUNCE_FRAMES in a row."""
+    raw = cp.vl["TCS13"]["ACCEnable"] != 0
+    if self.CP.carFingerprint != CAR.KIA_SOUL_EV_SK3:
+      return raw
+    self.acc_fault_frames = min(self.acc_fault_frames + 1, ACC_FAULT_DEBOUNCE_FRAMES) if raw else 0
+    return self.acc_fault_frames >= ACC_FAULT_DEBOUNCE_FRAMES
+
   def update(self, cp, cp_cam):
     if self.CP.carFingerprint in CANFD_CAR:
       return self.update_canfd(cp, cp_cam)
@@ -177,6 +202,7 @@ class CarState(CarStateBase):
     ret.steerFaultTemporary = cp_mdps.vl["MDPS12"]["CF_Mdps_ToiUnavail"] != 0 or cp_mdps.vl["MDPS12"]["CF_Mdps_ToiFlt"] != 0
 
     # cruise state
+    acc_disabled = self.acc_disabled(cp)  # once per frame: it counts frames on the Soul EV (SK3)
     if self.CP.flags & HyundaiFlags.NON_SCC:
       # optech: no SCC: the car's regular cruise control (StarPilot get_non_scc_cruise_signals). With a comma pedal
       # openpilot cancels it while engaged and keeps its own state from the buttons
@@ -194,7 +220,7 @@ class CarState(CarStateBase):
         ret.cruiseState.available = True
     elif self.CP.openpilotLongitudinalControl:
       # These are not used for engage/disengage since openpilot keeps track of state using the buttons
-      ret.cruiseState.available = cp.vl["TCS13"]["ACCEnable"] == 0
+      ret.cruiseState.available = not acc_disabled
       ret.cruiseState.enabled = cp.vl["TCS13"]["ACC_REQ"] == 1
       ret.cruiseState.standstill = False
       ret.cruiseState.nonAdaptive = False
@@ -210,7 +236,7 @@ class CarState(CarStateBase):
     ret.brakePressed = cp.vl["TCS13"]["DriverOverride"] == 2  # 2 includes regen braking by user on HEV/EV
     ret.brakeHoldActive = cp.vl["TCS15"]["AVH_LAMP"] == 2  # 0 OFF, 1 ERROR, 2 ACTIVE, 3 READY
     ret.parkingBrake = cp.vl["TCS13"]["PBRAKE_ACT"] == 1
-    ret.accFaulted = cp.vl["TCS13"]["ACCEnable"] != 0  # 0 ACC CONTROL ENABLED, 1-3 ACC CONTROL DISABLED
+    ret.accFaulted = acc_disabled  # 0 ACC CONTROL ENABLED, 1-3 ACC CONTROL DISABLED (Soul EV SK3: debounced)
     if self.CP.flags & HyundaiFlags.NON_SCC:
       ret.accFaulted = False  # ACCEnable means nothing without SCC
     if self.CP.flags & HyundaiFlags.NON_SCC_NO_TCS:
@@ -290,6 +316,7 @@ class CarState(CarStateBase):
       self.scc14 = copy.copy(cp_cam.vl["SCC14"]) if cp_cam.ts_nanos["SCC14"]["ACCMode"] > 0 else None
       self.radar_aeb = self.scc12["CR_VSM_DecCmd"] != 0 or self.scc12["AEB_CmdAct"] != 0 or \
                        self.scc12["CF_VSM_DecCmdAct"] != 0
+      self.scc2_radar_main = self.scc11["MainMode_ACC"] == 1  # the radar follows the car's cruise main button
 
     # save the entire LKAS11 and CLU11
     self.lkas11 = copy.copy(cp_cam.vl["LKAS11"])
@@ -299,8 +326,39 @@ class CarState(CarStateBase):
     self.prev_cruise_buttons = self.cruise_buttons[-1]
     self.cruise_buttons.extend(cp.vl_all["CLU11"]["CF_Clu_CruiseSwState"])
     self.main_buttons.extend(cp.vl_all["CLU11"]["CF_Clu_CruiseSwMain"])
+    self.steer_btn_change = None
+    if self.steer_btn_on:
+      self.update_steer_button(cp)
+
+    # '순정 내비 사용' (optech-hkg carstate naviCluster): the limit counts only while the navigation marks it as a camera
+    # (SpeedLim_Nav_Cam); 255 / 0 = none. speedcamd guesses the distance (limit x 6 m, as optech-hkg)
+    if self.stock_navi:
+      lim = int(cp.vl["Navi_HU"]["SpeedLim_Nav_Clu"])
+      ret.optechNaviLimit = lim if 0 < lim < 255 and int(cp.vl["Navi_HU"]["SpeedLim_Nav_Cam"]) == 1 else 0
 
     return ret
+
+  def update_steer_button(self, cp):
+    """'조향 버튼으로 조향 켜기' (optech-hkg 2026-12-13): the LFA button - BCM_PO_11 (913) LFA_Pressed, or on cars without
+    913 the lane button CLU13 CF_Clu_LdwsLkasSW (both are held-while-pressed bits in StarPilot, which reads the same two;
+    the Sonata DN8 uses 913 only there). Every sample since the last frame counts, so a short press is not missed. A
+    press counts only after the bit was seen released once (held since start / stuck on -> nothing). Both raw bits go to
+    the drive diag when they change (first 200), to check on real cars what the lane button does."""
+    msg, sig = ("BCM_PO_11", "LFA_Pressed") if self.steer_btn_913 else ("CLU13", "CF_Clu_LdwsLkasSW")
+    samples = cp.vl_all[msg][sig]
+    held = bool(any(samples)) if len(samples) else self.steer_btn_held
+    if not held:
+      self.steer_btn_neutral = True
+    if held != self.steer_btn_held and self.steer_btn_neutral:
+      self.steer_btn_change = held
+    self.steer_btn_held = held
+    raw = (int(cp.vl["BCM_PO_11"]["LFA_Pressed"]), int(cp.vl["CLU13"]["CF_Clu_LdwsLkasSW"]))
+    if raw != self.steer_btn_raw and self.steer_btn_logs < 200:
+      self.steer_btn_logs += 1
+      from openpilot.selfdrive.optech.drivelog import diag_write
+      diag_write(f"조향 버튼: BCM_PO_11 LFA_Pressed {raw[0]}, CLU13 차로 버튼 {raw[1]} "
+                 f"({'913' if self.steer_btn_913 else 'CLU13'} 사용)")
+    self.steer_btn_raw = raw
 
   def update_canfd(self, cp, cp_cam):
     ret = car.CarState.new_message()
@@ -445,6 +503,14 @@ class CarState(CarStateBase):
       for m in (avail_msg, on_msg, speed_msg):
         if m not in [x[0] for x in messages]:
           messages.append((m, 10))
+
+    # '조향 버튼으로 조향 켜기' (optech-hkg 2026-12-13): the LFA button and the lane button, not checked (a car without
+    # BCM_PO_11 just keeps 0, no CAN error) - only when the menu is on (HyundaiFlags.STEER_BUTTON)
+    if CP.flags & HyundaiFlags.STEER_BUTTON:
+      messages += [("BCM_PO_11", 0), ("CLU13", 0)]
+    # '순정 내비 사용' (HyundaiFlags.STOCK_NAVI): not checked either (the navigation may go quiet when it is off)
+    if CP.flags & HyundaiFlags.STOCK_NAVI:
+      messages.append(("Navi_HU", 0))
 
     # optech MDPS 저속개조: these come in on bus 1 (get_adas_can_parser), not on bus 0
     on_bus1 = mdps_bus1_msgs(CP)
