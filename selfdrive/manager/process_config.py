@@ -84,7 +84,10 @@ procs = [
   #PythonProcess("otisserv", "selfdrive.navd.otisserv", persistent=True),
 
   # EON only
-  PythonProcess("rtshield", "selfdrive.rtshield", enabled=EON),
+  # rtshield (comma: core 3 kept busy at the lowest RT priority so kernel threads stay off controlsd's core) OFF since
+  # 2026-12-18 (user, CPU): core 3 always showed 100 % (desk .238: screen CPU 46 -> 22 % without it, about 2 points
+  # while driving). OPKR C2 has it as a menu, default off. Watch the drive log 'lag ms' column on car logs.
+  PythonProcess("rtshield", "selfdrive.rtshield", enabled=False),
   PythonProcess("shutdownd", "selfdrive.hardware.eon.shutdownd", enabled=EON),
   PythonProcess("androidd", "selfdrive.hardware.eon.androidd", enabled=EON, persistent=True),
 
