@@ -1671,6 +1671,11 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   }
   advancedToggles->addItem(new ParamControl("OpkrHotspotOnBoot", "부팅 시 핫스팟 켜기", "켜 두면 기기가 켜질 때 핫스팟(테더링)이 자동으로 켜집니다.", SHELL_ICON, this));
   advancedToggles->addItem(carrot_section("주행 기록"));
+  // optech 2026-12-18 (Soul EV tester, for CPU: where is the switch?): drivelog.py reads it when a drive starts
+  advancedToggles->addItem(new ParamControl("OptechDriveLog", "주행 기록 남기기",
+    "켜 두면 주행할 때마다 주행 기록과 상세 기록이 남습니다. 끄면 다음 주행부터 기록이 남지 않고, 그만큼 CPU 사용이 "
+    "조금 줄어듭니다(화면의 CPU 숫자로 2 정도). 대신 문제가 생겨도 원인을 찾을 기록이 없으니, 문제를 알려 주실 때는 "
+    "켜 두세요. 이미 남은 기록은 지워지지 않습니다.", SHELL_ICON, this));
   auto drivelog_btn = new ButtonControl("주행 기록 보기", "보기", "주행할 때마다 자동으로 남는 기록입니다. 고른 주행에서 켜짐·꺼짐, 경고, 오류, 프로그램 멈춤을 시간순으로 보여 줍니다. (최근 30번 보관)");
   QObject::connect(drivelog_btn, &ButtonControl::clicked, [=]() {
     const QString dir_path = "/data/drivelog";
