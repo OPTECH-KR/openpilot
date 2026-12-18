@@ -42,6 +42,7 @@ class DesireHelper:
     self.keep_pulse_timer = 0.0
     self.prev_one_blinker = False
     self.desire = log.LateralPlan.Desire.none
+    self.lane_change_delay = 0.0  # 당근 LaneChangeDelay: 깜빡이 켜고 남은 기다림 (초)
 
     self.paramsCount = 100
     self.update_params()
@@ -142,7 +143,21 @@ class DesireHelper:
       self.autoTurnControlSpeedTurn = int(Params().get("AutoTurnControlSpeedTurn", encoding="utf8"))
       # optech 2026-12-10: 차선변경 최소 속도는 30 km/h 부터 (메뉴 30~60, 예전에 더 낮게 넣은 값도 30 으로 봄)
       self.autoLaneChangeSpeed = max(30, int(Params().get("AutoLaneChangeSpeed", encoding="utf8")))
+      # optech 2026-12-17 (tester tory: OPKR had 넛지, 즉시 only felt risky; user '당근방식으로 해줘'): carrot-wip keys,
+      # same meaning. LaneChangeNeedTorque -1 = 손 깜빡이로는 차선변경 안 함 / 0 = 즉시 (처음 값, 예전 그대로) /
+      # 1 = 넛지 (그쪽으로 핸들을 살짝 밀어야 시작). LaneChangeDelay = 깜빡이 켜고 기다리는 시간 x0.1 s (0~100).
+      # Only the manual blinker (nav lane change / turn unchanged).
+      self.laneChangeNeedTorque = self._param_int("LaneChangeNeedTorque", 0, -1, 1)
+      self.laneChangeDelay = self._param_int("LaneChangeDelay", 0, 0, 100) * 0.1
       self.paramsCount = 0
+
+  @staticmethod
+  def _param_int(key, default, lo, hi):
+    try:
+      v = int(Params().get(key, encoding="utf8") or default)
+    except ValueError:
+      v = default
+    return min(max(v, lo), hi)
 
   def detect_road_edge(self, md):
     left_edge_prob = np.clip(1.0 - md.roadEdgeStds[0], 0.0, 1.0)
@@ -252,6 +267,7 @@ class DesireHelper:
 
   def update(self, carstate, lateral_active, lane_change_prob, md, turn_prob, roadLimitSpeed, lane_width):
     self.update_params()
+    self.lane_change_delay = max(0.0, self.lane_change_delay - DT_MDL)
     v_ego = carstate.vEgo
     v_ego_kph = v_ego * CV.MS_TO_KPH
 
@@ -322,6 +338,8 @@ class DesireHelper:
     ## 교차로에서 깜박이 켜고 돌리는 핸들 힘을 차로변경 확인으로 받아 최대 힘으로 같이 돌던 문제 (K7 2020 AEB 경고등).
     ## comma/sunny 32 km/h, carrot-wip/OPKR 30 km/h 아래 차로변경 없음과 같은 규칙. 내비 회전/차로 안내는 그대로.
     manual_below_speed = nav_direction == LaneChangeDirection.none and not nav_turn and v_ego_kph < self.autoLaneChangeSpeed
+    ## 당근 LaneChangeNeedTorque -1: 손 깜빡이로는 차선변경을 하지 않음 (지금 차선을 계속 따라감)
+    manual_off = nav_direction == LaneChangeDirection.none and not nav_turn and self.laneChangeNeedTorque < 0
 
     self.desire = log.LateralPlan.Desire.none
     self.desireEvent = 0
@@ -330,9 +348,11 @@ class DesireHelper:
       self.lane_change_state = LaneChangeState.off
       self.lane_change_direction = LaneChangeDirection.none
     else:
-      if self.lane_change_state == LaneChangeState.off and one_blinker and not self.prev_one_blinker and not manual_below_speed:
+      if self.lane_change_state == LaneChangeState.off and one_blinker and not self.prev_one_blinker and not manual_below_speed \
+         and not manual_off:
         self.lane_change_state = LaneChangeState.preLaneChange
         self.lane_change_ll_prob = 1.0
+        self.lane_change_delay = self.laneChangeDelay  # 당근과 같음: 깜빡이를 켠 때부터 셈
 
       if self.lane_change_state == LaneChangeState.preLaneChange:
         self.lane_change_direction = LaneChangeDirection.left if leftBlinker else LaneChangeDirection.right
@@ -347,15 +367,19 @@ class DesireHelper:
             self.turnState = 1
           else:
             if nav_direction == LaneChangeDirection.none: # 수동깜박이
-              if manual_below_speed: # 기다리는 중 최소 속도 아래로 느려지면 취소 (comma 와 같음)
+              if manual_below_speed or manual_off: # 기다리는 중 최소 속도 아래로 느려지면 취소 (comma 와 같음)
                 self.lane_change_state = LaneChangeState.off
                 self.lane_change_direction = LaneChangeDirection.none
               elif blindspot_detected:
                 self.desireEvent = EventName.laneChangeBlocked
               elif roadedge_detected:
                 self.desireEvent = EventName.laneChangeRoadEdge
+              elif self.lane_change_delay > 0: # 당근 LaneChangeDelay: 깜빡이 켜고 정한 시간까지 기다림
+                pass
               else:
                 self.lane_change_state = LaneChangeState.laneChangeStarting
+                if self.laneChangeNeedTorque > 0: # 당근 LaneChangeNeedTorque 1 = 넛지: 아래 핸들토크검사가 기다리고 안내를 띄움
+                  need_torque = 1
             else: # 네비..
               if steering_pressed:
                 self.lane_change_state = LaneChangeState.off

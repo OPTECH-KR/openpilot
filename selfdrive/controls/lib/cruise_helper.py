@@ -173,7 +173,9 @@ class CruiseHelper:
     self.autoResumeFromBrakeReleaseLeadCar = Params().get_bool("AutoResumeFromBrakeReleaseLeadCar")
     self.autoResumeFromBrakeCarSpeed = float(int(Params().get("AutoResumeFromBrakeCarSpeed", encoding="utf8")))
     self.autoResumeFromBrakeReleaseTrafficSign  = Params().get_bool("AutoResumeFromBrakeReleaseTrafficSign")
-    self.longControlActiveSound = int(Params().get("LongControlActiveSound"))
+    # '크루즈 알림음' OptechCruiseSound 0 끄기 / 1 작게 / 2 크게 (2026-12-17): the old LongControlActiveSound only sounded at 2,
+    # so 작게 (1, the default) was silent; manager moved 0 / 1 to 0. soundd plays 작게 at 40 % (sound.cc volumeFactor)
+    self.longControlActiveSound = int(Params().get("OptechCruiseSound") or b"0")
     self.autoSpeedUptoRoadSpeedLimit = float(int(Params().get("AutoSpeedUptoRoadSpeedLimit", encoding="utf8"))) / 100.
     self.autoSpeedAdjustWithLeadCar = float(int(Params().get("AutoSpeedAdjustWithLeadCar", encoding="utf8"))) / 1.
     self.cruiseButtonMode = int(Params().get("CruiseButtonMode"))
@@ -228,7 +230,7 @@ class CruiseHelper:
         self.autoResumeFromBrakeCarSpeed = float(int(Params().get("AutoResumeFromBrakeCarSpeed", encoding="utf8")))
       elif self.update_params_count == 7:
         self.autoResumeFromBrakeReleaseTrafficSign  = Params().get_bool("AutoResumeFromBrakeReleaseTrafficSign")
-        self.longControlActiveSound = int(Params().get("LongControlActiveSound"))
+        self.longControlActiveSound = int(Params().get("OptechCruiseSound") or b"0")
       elif self.update_params_count == 8:
         self.autoSpeedUptoRoadSpeedLimit = float(int(Params().get("AutoSpeedUptoRoadSpeedLimit", encoding="utf8"))) / 100.
         self.lateralTorqueCustom = int(Params().get("LateralTorqueCustom", encoding="utf8") or 0) > 0
@@ -298,7 +300,7 @@ class CruiseHelper:
       if active_mode > 0 and controls.CC.longEnabled:
         if self.longActiveUser <= 0:
           controls.LoC.reset(v_pid=CS.vEgo)
-        if self.longControlActiveSound >= 2 and self.longActiveUser != active_mode:
+        if self.longControlActiveSound >= 1 and self.longActiveUser != active_mode:
           controls.events.add(EventName.cruiseResume)
         self.longActiveUser = active_mode
         self.userCruisePaused = False
@@ -307,7 +309,7 @@ class CruiseHelper:
       elif active_mode <= 0:
         if self.longActiveUser > 0:
           self.v_cruise_kph_backup = v_cruise_kph
-          if self.longControlActiveSound >= 2:
+          if self.longControlActiveSound >= 1:
             controls.events.add(EventName.cruisePaused)
         self.longActiveUser = active_mode
 

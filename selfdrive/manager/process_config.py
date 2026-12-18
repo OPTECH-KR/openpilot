@@ -84,6 +84,12 @@ procs = [
   #PythonProcess("otisserv", "selfdrive.navd.otisserv", persistent=True),
 
   # EON only
+  # rtshield (comma: core 3 kept busy at the lowest RT priority so kernel threads stay off controlsd's core) - KEEP IT ON.
+  # 2026-12-18 it was turned off for the screen CPU number (a desk device showed 46 -> 22 %) and put back the same day:
+  # on a real car (DN8 HEV 19:11 drive) the CPU governor then lowered the cores 2-3 clock (core 3 no longer at 100 %):
+  # every controlsd stage ~1.6x slower, plannerd 38 -> 62 %, screen CPU 69 -> 77, and radard (core 2 with plannerd)
+  # missed cycles - radar lag up to 20 s, radarFault 4x ('레이더 오류' while engaged). OPKR C2's menu (default off) is
+  # not a reason to drop it; judge CPU changes only on car logs.
   PythonProcess("rtshield", "selfdrive.rtshield", enabled=EON),
   PythonProcess("shutdownd", "selfdrive.hardware.eon.shutdownd", enabled=EON),
   PythonProcess("androidd", "selfdrive.hardware.eon.androidd", enabled=EON, persistent=True),

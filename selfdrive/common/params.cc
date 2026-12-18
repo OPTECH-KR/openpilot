@@ -232,6 +232,8 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "OptechGpsActive", CLEAR_ON_MANAGER_START },
     { "OptechGpsLearned", PERSISTENT },
     { "OptechGpsPandaDead", CLEAR_ON_MANAGER_START },
+    // 팬 방식 (2026-12-14, thermald fan_controller.mode): "uno" / "eon" (EON 케이스 팬 보드) / "none" (팬 제어 없음)
+    { "OptechFanMode", CLEAR_ON_MANAGER_START },
     { "EngageWithLong", PERSISTENT },
     { "AngleSteerMaxGain", PERSISTENT },
     { "CcOnlySpeedButtons", PERSISTENT },
@@ -276,6 +278,7 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "OptechLogServer", CLEAR_ON_MANAGER_START },
     { "OptechSettingsTimeout", PERSISTENT },
     { "OptechDriveDim", PERSISTENT },
+    { "OptechDriveLog", PERSISTENT },
     { "OptechAutoE2E", PERSISTENT },
     { "OptechShowRecordBtn", PERSISTENT },
     { "OptechShowGpsSpeed", PERSISTENT },
@@ -314,7 +317,11 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "AutoTurnControlSpeedTurn", PERSISTENT },
     { "AutoTurnControlTurnEnd", PERSISTENT },
     { "AutoLaneChangeSpeed", PERSISTENT },
+    { "LaneChangeNeedTorque", PERSISTENT },
+    { "LaneChangeDelay", PERSISTENT },
     { "OptechBlinkerSteerPause", PERSISTENT },
+    { "OptechSteerButton", PERSISTENT },
+    { "OptechAutoSteer", PERSISTENT },
     { "AutoNaviSpeedCtrl", PERSISTENT },
     { "AutoNaviSpeedCtrlMode", PERSISTENT },
     { "AutoNaviSpeedCtrlStart", PERSISTENT },
@@ -330,6 +337,9 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "AutoResumeFromBrakeCarSpeed", PERSISTENT },
     { "AutoResumeFromBrakeReleaseTrafficSign", PERSISTENT },
     { "LongControlActiveSound", PERSISTENT },
+    { "OptechCruiseSound", PERSISTENT },        // '크루즈 알림음' 0 끄기 / 1 작게 / 2 크게 (2026-12-17, replaces LongControlActiveSound)
+    { "SoundVolumeAdjust", PERSISTENT },        // 화면 > 소리 > 전체 음량 % (2026-12-17, carrot's key)
+    { "SoundVolumeAdjustEngage", PERSISTENT },  // 화면 > 소리 > 켜짐·꺼짐 알림음 음량 % (carrot's key)
     { "StopAccelApply", PERSISTENT },
     { "StartAccelApply", PERSISTENT },
     { "dp_long_use_krkeegen_tune", PERSISTENT },
@@ -400,6 +410,9 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "LateralTorqueFriction", PERSISTENT },
     { "NNFF", PERSISTENT },
     { "NNFFLite", PERSISTENT },
+    // 조향 탭 '차선 가운데 맞추기' + 세기 (0.1 units, 15 = 1.5) (2026-12-13, selfdrive/controls/lib/lane_center)
+    { "OptechLaneCentering", PERSISTENT },
+    { "OptechLaneCenteringStrength", PERSISTENT },
     { "ScreenAlwaysOn", PERSISTENT },
     { "BrakeResumeSpeedMode", PERSISTENT },
     { "ShowAdvancedSettings", PERSISTENT },

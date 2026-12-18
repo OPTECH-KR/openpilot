@@ -43,6 +43,10 @@ SHIELD_LEAD_MIN_SPEED_GAP = 1.0     # ... and clearly faster than the point [m/s
 SHIELD_MIN_GAP_M = 1.0              # the point is at least this much closer than the lead (carrot handoff margin)
 SHIELD_MAX_GAP_M = 40.0             # carrot MOVING_LEAD_SHIELD_MAX_GAP_M: a car far ahead is no shield
 SHIELD_LEAD_MAX_Y = 1.0             # carrot MOVING_LEAD_SHIELD_MAX_DPATH_M: the lead is in our lane
+# diag 'radar shield' line (2026-12-12 Soul EV: one point at d -0.6 m was written every second all drive long):
+# a point within SHIELD_LOG_SAME_D of the last one written is the same one -> again only after SHIELD_LOG_SAME_S
+SHIELD_LOG_SAME_D = 2.0             # [m]
+SHIELD_LOG_SAME_S = 10.0            # [s]
 VISION_SUPPORT_MAX_Y = 1.25         # carrot: camera lead on the point within 1.25 m sideways ...
 VISION_SUPPORT_MIN_DIST_M = 2.0     # ... and max(2 m, 20 %) in distance
 
@@ -327,6 +331,7 @@ class RadarD():
     self.raw_tracks = raw_tracks  # optech: Mando front radar tracks (lead shield + seen-3-frames rule)
     self.ghost_guard = ghost_guard and raw_tracks  # optech: Soul EV SK3 only (GHOST_GUARD_CAR)
     self.last_block_log = 0.
+    self.last_block_d = None  # distance of the last 'radar shield' point written (SHIELD_LOG_SAME_D)
     self.last_sticky_log = 0.
     self.last_low_log = 0.
 
@@ -454,9 +459,12 @@ class RadarD():
       radarState.leadTwo = get_lead(self.v_ego, self.ready, clusters, leads_v3[1], model_v_ego, low_speed_override=False, mixRadarInfo=self.mixRadarInfo,
                                     raw_tracks=self.raw_tracks)
       blocked = [b for b in blocked if abs(b[0].yRel) < 1.5]  # log only points in our lane (not guard rails)
-      if blocked and self.current_time - self.last_block_log >= 1.0:
+      # a new point at once (1 s apart), the same one again only every SHIELD_LOG_SAME_S
+      same = blocked and self.last_block_d is not None and abs(blocked[0][0].dRel - self.last_block_d) < SHIELD_LOG_SAME_D
+      if blocked and self.current_time - self.last_block_log >= (SHIELD_LOG_SAME_S if same else 1.0):
         self.last_block_log = self.current_time
         c, (d, v, _) = blocked[0]
+        self.last_block_d = c.dRel
         diag_write(f"radar shield: stationary point ignored d={c.dRel:.1f} v={c.vLead:.1f} (lead d={d:.1f} v={v:.1f}, ego {self.v_ego:.1f} m/s)")
 
       if self.ready and self.showRadarInfo: #self.extended_radar_enabled and self.ready:

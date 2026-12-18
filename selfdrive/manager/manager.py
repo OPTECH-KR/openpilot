@@ -125,7 +125,11 @@ def manager_init() -> None:
     ("AutoTurnControlSpeedTurn", "20"),
     ("AutoTurnControlTurnEnd", "3"),
     ("AutoLaneChangeSpeed", "30"),
+    ("LaneChangeNeedTorque", "0"),
+    ("LaneChangeDelay", "0"),
     ("OptechBlinkerSteerPause", "0"),
+    ("OptechSteerButton", "0"),  # '조향 버튼으로 조향 켜기' (optech-hkg 2026-12-13, here 12-15, optech_steer_engage.py)
+    ("OptechAutoSteer", "0"),    # '자동 인게이지' (optech-hkg 12-13 '자동 조향', 12-15 renamed + back in D after P / R / N)
     ("AutoNaviSpeedCtrl", "0"),  # 카메라 감속 off on a new install (2026-12-02, same as optech-hkg)
     ("AutoNaviSpeedCtrlMode", "0"),
     ("AutoNaviSpeedCtrlStart", "22"),
@@ -143,6 +147,7 @@ def manager_init() -> None:
     ("OptechOffShutdown", "0"),  # 고급 > 시동 끈 뒤 꺼짐 (seconds, 0 off)
     ("OptechSettingsTimeout", "180"),  # 화면 > 화면 유지 시간 (seconds, -1 항상)
     ("OptechDriveDim", "0"),  # 화면 > 주행 중 밝기 (%, 0 off)
+    ("OptechDriveLog", "1"),  # 고급 > 주행 기록 남기기 (selfdrive/carrot/tools/drivelog.py, read when a drive starts)
     ("OptechAutoE2E", "0"),  # 고급 > E2E 모드 (자동 E2E 전환) (longitudinal_planner.update_auto_e2e)
     ("OptechShowRecordBtn", "0"),  # 화면 > 녹화 버튼 (0 hidden)
     ("OptechShowGpsSpeed", "0"),  # 화면 > GPS 속도 (설정 속도 칸 아래; 0 hidden since 2026-11-27, testers: shown twice)
@@ -180,6 +185,9 @@ def manager_init() -> None:
     ("AutoResumeFromBrakeCarSpeed", "40"),
     ("AutoResumeFromBrakeReleaseTrafficSign", "1"),
     ("LongControlActiveSound", "1"),
+    ("OptechCruiseSound", "0"),  # 주행 > 크루즈 알림음 (2026-12-17, moved from LongControlActiveSound below)
+    ("SoundVolumeAdjust", "100"),  # 화면 > 소리 > 전체 음량 % (2026-12-17, 100 = as before)
+    ("SoundVolumeAdjustEngage", "100"),  # 화면 > 소리 > 켜짐·꺼짐 알림음 음량 % (100 = as before)
     ("StartAccelApply", "0"),
     ("dp_long_use_krkeegen_tune", "0"),  # 속도 > 정체 구간 출발 보조 (2026-12-07, off = as before)
     ("OptechE2EStopPull", "0"),  # 고급 > E2E 정지선 앞 여유 (cm, 2026-12-07, 0 = as before)
@@ -240,6 +248,8 @@ def manager_init() -> None:
     ("LateralTorqueFriction", "100"),       
     ("NNFF", "0"),
     ("NNFFLite", "0"),
+    ("OptechLaneCentering", "0"),  # 조향 탭 '차선 가운데 맞추기' (StarPilot lane centering, off)
+    ("OptechLaneCenteringStrength", "15"),  # its 세기, 0.1 units (StarPilot default 1.5)
     ("ScreenAlwaysOn", "1"),
     ("BrakeResumeSpeedMode", "1"),
     ("ShowAdvancedSettings", "0"),
@@ -255,6 +265,12 @@ def manager_init() -> None:
 
   if params.get_bool("RecordFrontLock"):
     params.put_bool("RecordFront", True)
+
+  # optech 2026-12-17 '크루즈 알림음' -> OptechCruiseSound (0 끄기 / 1 작게 / 2 크게). The old LongControlActiveSound
+  # sounded only at 2, so its 작게 (1, the default) was as silent as 끄기: once, keep what each user heard (2 -> 2,
+  # else 0), so nobody suddenly hears the new quiet 작게 chime after the update
+  if params.get("OptechCruiseSound") is None:
+    params.put("OptechCruiseSound", "2" if params.get("LongControlActiveSound") == b"2" else "0")
 
   # set unset params
   for k, v in default_params:

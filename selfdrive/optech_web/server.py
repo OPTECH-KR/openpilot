@@ -104,8 +104,16 @@ def pget(key):
       return ''
 
 
-def other_branch():
-  return 'optech-hkg' if pget('GitBranch').startswith('optech-spst') else 'optech-spst'
+# '브랜치 바꾸기': OPTECH's own branches with a Korean name (user 2026-12-04: the dev branches too; 2026-12-15 on
+# optech-hkg-fd with the CAN FD ones first). Same list as the device menu (software_settings.cc); the one in use is left out.
+OPTECH_BRANCHES = [('optech-hkg-fd', '캔FD 정식판'), ('optech-hkg-fd-dev', '캔FD 개발판'),
+                   ('optech-hkg', 'hkg 정식판'), ('optech-hkg-dev', 'hkg 개발판'),
+                   ('optech-spst', 'spst 정식판'), ('optech-spst-dev', 'spst 개발판')]
+
+
+def optech_branches():
+  cur = pget('GitBranch')
+  return [{'name': b, 'label': label} for b, label in OPTECH_BRANCHES if b != cur]
 
 
 # ---------------- pages ----------------
@@ -137,7 +145,7 @@ def api_status():
     'update': bool(remote) and remote != local,
     'uptime': up,
     'can_change': can_change(s),
-    'other_branch': other_branch(),
+    'optech_branches': optech_branches(),
     'prev': prev,
   })
   return jsonify(s)
@@ -410,8 +418,11 @@ def api_tool(name):
     return jsonify(ok=True, msg=f"{item['date']} 버전으로 되돌리고 다시 켜요 (켤 때 몇 분 빌드). "
                                 "'켤 때마다 자동 업데이트'는 꺼져요.")
   if name == 'branch':
-    if body.get('choice') == 'other':
-      url, br = OPTECH_URL, other_branch()
+    if body.get('choice') == 'optech':
+      br = str(body.get('branch', ''))
+      if br not in [b for b, _ in OPTECH_BRANCHES]:
+        return jsonify(ok=False, msg="모르는 브랜치예요. 페이지를 새로 고친 뒤 다시 골라 주세요.")
+      url = OPTECH_URL
     else:
       gid, repo, br = (str(body.get(k, '')).strip() for k in ('id', 'repo', 'branch'))
       if repo.endswith('.git'):

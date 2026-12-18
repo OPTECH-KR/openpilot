@@ -1028,8 +1028,10 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   // (no 'GPS 확인' button on 고급 since 2026-11-26, user; boardd still powers the uBlox while GpsCheck is set)
   // '사용 방식' (EngageWithLong: 조향+가감속 / 조향만) was removed 2026-11-27 for carrot's cruise button rule (controlsd
   // engage_long_user, cruise_helper button_control / stock_scc_follow); this note at the top of 주행 says how the buttons work
-  QLabel *button_note = new QLabel("● 크루즈 버튼: 켜져 있을 때 누르면 조향과 가감속이 모두 꺼집니다. 켤 때 CAN 순정 SCC 차는 조향만 켜지고, CAN FD 차와 롱컨 차는 SET이나 RES로 켭니다. 단, SCC2 배선 개조 롱컨 차(CAN)는 크루즈 버튼으로 차 크루즈가 켜지면 조향과 가감속이 같이 켜집니다.\n"
-                                   "● SET(-) / RES(+): 가감속을 켭니다. SET은 지금 속도로 켜집니다. RES는 CANCEL이나 브레이크로 잠깐 꺼졌을 때는 그 전 설정 속도로, 처음 켤 때는 지금 속도로 켜집니다. 켜져 있을 때는 설정 속도를 바꿉니다: 짧게 누르면 1km/h씩, 0.4초 넘게 누르고 있으면 10km/h 단위로.\n"
+  // 2026-12-15 (as optech-hkg 12-13, optech_steer_engage.py): the cruise button = steering only (CAN FD: when the car's
+  // cruise main comes on, SCC_CONTROL MainMode_ACC), SET / RES = speed
+  QLabel *button_note = new QLabel("● 크루즈 버튼: 조향만 켭니다 (차 크루즈가 켜지는 순간). 켜져 있을 때 누르면 조향과 가감속이 모두 꺼집니다. 크루즈 한 번에 차가 SCC까지 켜는 차는 가감속도 같이 켜집니다 (조향만 쓰려면 아래 '조향 버튼으로 조향 켜기'). 롱컨 차는 아직 SET이나 RES로만 켜집니다.\n"
+                                   "● SET(-) / RES(+): 가감속을 켭니다. 조향이 꺼져 있었으면 같이 켜집니다. 순정 SCC 차는 크루즈를 먼저 켜야 합니다. SET은 지금 속도로 켜집니다. RES는 CANCEL이나 브레이크로 잠깐 꺼졌을 때는 그 전 설정 속도로, 처음 켤 때는 지금 속도로 켜집니다. 켜져 있을 때는 설정 속도를 바꿉니다: 짧게 누르면 1km/h씩, 0.4초 넘게 누르고 있으면 10km/h 단위로.\n"
                                    "● CANCEL: 짧게 누르면 가감속만 꺼지고 조향은 남습니다 (SET/RES로 다시 켜기). 0.4초 넘게 누르면 모두 꺼집니다.\n"
                                    "● 브레이크: 가감속만 꺼지고, 떼면 아래 '브레이크 후 다시 켜기'를 따릅니다.");
   button_note->setWordWrap(true);
@@ -1038,6 +1040,21 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   // ---- 주행: brake / cruise buttons ----
   cruiseToggles = new ListWidget(this);
   cruiseToggles->addItem(button_note);  // how the cruise buttons work (replaces the '사용 방식' choice)
+  // 2026-12-15 other ways to turn steering on (optech_steer_engage.py, as optech-hkg; read at the start of a drive)
+  cruiseToggles->addItem(carrot_section("조향 켜기"));
+  cruiseToggles->addItem(new ParamControl("OptechSteerButton", "조향 버튼으로 조향 켜기",
+    "켜 두면(초록색) 핸들의 LFA 버튼으로 크루즈와 상관없이 조향만 켭니다. "
+    "꺼져 있을 때 누르면 조향만 켜지고, 조향만 켜져 있을 때 누르면 꺼집니다. 가감속이 켜져 있을 때는 아무 일도 하지 않습니다. "
+    "조향만 켠 뒤 크루즈 버튼을 누르면 차 크루즈가 켜지고, SET이나 RES로 가감속을 켭니다. "
+    "롱컨 차에서는 아직 동작하지 않습니다. 시동을 다시 걸면 적용됩니다.",
+    ROAD_ICON, this));
+  cruiseToggles->addItem(new ParamControl("OptechAutoSteer", "자동 인게이지",
+    "켜 두면(초록색) 시동을 걸고 D에 넣은 뒤 2초가 지나면 조향만 저절로 켜집니다 (당근 방식). "
+    "P·R·N에 넣어 꺼졌다가 D로 돌아오면 0.5초 뒤 조향만 저절로 다시 켜집니다. 크루즈 버튼을 다시 누르지 않아도 됩니다. "
+    "조향만 켜진 채 R에 넣거나 멈춘 채 P·N에 넣으면 경고 소리 없이 조용히 쉽니다. "
+    "가감속은 SET이나 RES로 켭니다. CANCEL을 길게 누르거나 크루즈 메인을 끄면 꺼지고, 크루즈 버튼 등으로 다시 켤 때까지 저절로 켜지지 않습니다. "
+    "롱컨 차에서는 아직 동작하지 않습니다. 시동을 다시 걸면 적용됩니다.",
+    ROAD_ICON, this));
   cruiseToggles->addItem(carrot_section("브레이크"));
   // OptechBrakeResumeMode (cruise_helper): what speed control does after the driver brakes and lets go (조향+가감속)
   auto brake_resume_btn = new ButtonControl("", "선택",
@@ -1118,8 +1135,13 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
     "사용 안 함(처음 값) / 사용 / SCC와 함께 사용 (일부 차량은 전자식 주차 브레이크가 걸릴 수 있음)",
     {"사용 안 함", "사용", "SCC와 함께 사용"}));
   cruiseToggles->addItem(carrot_section("크루즈 버튼"));
-  cruiseToggles->addItem(choice("LongControlActiveSound", "크루즈 알림음", "크루즈가 켜지고 꺼질 때 나는 알림음 크기입니다. 처음 값: 작게",
-    {"끄기", "작게", "크게"}, 1));
+  // OptechCruiseSound (cruise_helper cruiseResume / cruisePaused, soundd volumeFactor; 2026-12-17): the old
+  // LongControlActiveSound sounded only at 2, so 작게 (the default) was silent - manager moved 0 / 1 to 0
+  cruiseToggles->addItem(choice("OptechCruiseSound", "크루즈 알림음",
+    "속도 조절(SET / RES로 켜는 오픈파일럿 가감속)이 켜지고 멈출 때 나는 짧은 알림음입니다.\n"
+    "끄기: 소리 없음 / 작게: 보통 크기의 40% / 크게: 보통 크기\n"
+    "크기는 화면 탭 '소리'의 전체 음량과 켜짐·꺼짐 알림음 음량도 따릅니다. 처음 값: 끄기",
+    {"끄기", "작게", "크게"}, 0));
   // CruiseSpeedUnit only feeds cruise_helper.v_cruise_speed_up: the short gas tap (check_gas_cruise_on) and navi app
   // commands. The steering wheel +/- never use it (CruiseButtonMode is pinned 0: 1 km/h short, 10 km/h held), so the old
   // title '버튼 한 번에 바뀌는 속도' was wrong (checked on .246 2026-12-06, tests/hkg_fake/cruise_note_check.py)
@@ -1203,12 +1225,13 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   // 1. 과속 단속 알림  2. 내비 연동 방식  3. 내장 카메라 DB: with the note and the tuning values they are shown only
   // while '카메라 감속' is on; when it is off only '카메라 감속' is left in this section
   // carcontroller: while the camera slowdown starts (activeHda 2) the value goes into LKAS11 CF_Lkas_LdwsLH/RHWarning
-  // for 0-3 s and 5-8 s, i.e. the car's own lane departure warning (K7 HEV tester 2026-11-24: beeps + cluster warning
+  // for 0-1 s and 1.5-2.5 s (was 0-3 s and 5-8 s until the DN8 HEV tester 2026-12-17 found it too long and scary),
+  // i.e. the car's own lane departure warning (K7 HEV tester 2026-11-24: beeps + cluster warning
   // surprised him; the old text promised '1 핸들 진동, 2 계기판 표시, 3 HUD 표시', but every value 1-3 does the same)
   // the value goes into CF_Lkas_LdwsLH/RHWarning as it is: openpilot's own lane departure warning uses 1 on the
   // Genesis G80 / G90 and 2 on the other cars (carcontroller process_hud_alert)
   ButtonControl *cam_haptic = choice("HapticFeedbackWhenSpeedCamera", "과속 단속 알림",
-    "카메라 앞에서 속도를 줄이기 시작할 때 차의 차선 이탈 경고를 빌려 알려 줍니다 (3초씩 두 번).\n"
+    "카메라 앞에서 속도를 줄이기 시작할 때 차의 차선 이탈 경고를 빌려 짧게 알려 줍니다 (1초씩 두 번).\n"
     "사용 안 함(처음 값): 알리지 않고 속도만 줄입니다.\n"
     "차선 경고 1·2·3: 계기판에 차선 이탈 경고가 뜨고 경고음이 납니다. 핸들 진동이 있는 차는 핸들도 떨립니다. "
     "차마다 맞는 번호가 다릅니다: 제네시스 G80·G90은 1, 다른 현대·기아는 보통 2입니다 (openpilot이 차선 이탈 경고에 쓰는 값). "
@@ -1217,7 +1240,7 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   ButtonControl *navi_mode = choice("OptechNaviLinkMode", "내비 연동 방식",
     "폰 내비 앱에서 카메라·과속방지턱·길안내 정보를 받습니다. 쓰는 앱에 맞춰 고르세요.\n"
     "사용 안 함: 내비 앱 정보를 받지 않고 내장 카메라 DB만 씁니다.\n"
-    "RusiWay(처음 값, 예전 이름 TmapNda): 앱의 오픈파일럿 연결이 당근 방식이든 NDA 방식이든 모두 받습니다. 주행 화면에는 어느 방식이든 TMAP으로 떠서 당근내비(CARROT)와 구별됩니다.\n"
+    "RusiWay(처음 값, 예전 이름 TmapNda): 앱의 오픈파일럿 연결이 당근 방식이든 NDA 방식이든 모두 받습니다. 주행 화면에는 어느 방식이든 RusiWay로 떠서 당근내비(CARROT)와 구별됩니다.\n"
     "당근내비: 당근 방식으로 받습니다.\n"
     "RusiWay·당근내비 공통: 폰과 C2가 같은 와이파이(핫스팟)에 붙어 있어야 합니다. 앱 정보가 없을 때는 내장 카메라 DB로 채웁니다.\n"
     "'카메라 감속'이 켜져 있을 때 적용되고, 바꾼 뒤 재부팅해야 적용됩니다.",
@@ -1378,9 +1401,60 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
     lm_refresh();
   }
   steerToggles->addItem(new CValueControl("PathOffset", "경로 좌우 보정 (쏠릴 때)", "차가 차로 안에서 한쪽으로 치우쳐 달리면 보정합니다. -값:왼쪽으로, +값:오른쪽으로 옮깁니다.", ROAD_ICON, -200, 200, 1));
+  // optech 2026-12-13 '차선 가운데 맞추기' (StarPilot lane centering via optech-spst; selfdrive/controls/lib/lane_center,
+  // run by lateral_planner): only while the lane lines are NOT being followed (user: keep the automatic lane lines as is)
+  auto laneCenter = new ParamControl("OptechLaneCentering", "차선 가운데 맞추기",
+    "켜 두면(초록색) 오픈파일럿이 차선을 따라가지 않고 주행 모델 경로로 달리는 동안, 차로 안에서 한쪽으로 치우치면 "
+    "차선을 보고 아주 조금씩 옮겨 줍니다. 양쪽 차선이 또렷하면 원래대로 차선 가운데를 따라가므로 이 기능은 쉽니다. "
+    "그래서 주로 한쪽 차선만 또렷할 때(다른 쪽이 지워졌거나 흐릴 때) 그 차선과 알맞은 거리를 두도록 작동합니다. "
+    "시속 18km 아래, 방향지시등을 켰을 때, 차선 변경 중, 핸들을 직접 돌릴 때도 쉽니다. "
+    "'경로 좌우 보정' 값은 그대로 지킵니다(가운데에서 30cm까지). "
+    "스타파일럿 기능을 가져왔습니다. 처음 값은 꺼짐이고, 주행 중 바꿔도 몇 초 안에 적용됩니다.", ROAD_ICON, this);
+  steerToggles->addItem(laneCenter);
+  auto laneCenterStrength = new CValueControl("OptechLaneCenteringStrength", "차선 가운데 맞추기 세기",
+    "가운데로 옮기는 세기입니다(0.1 단위, 15 = 1.5, 스타파일럿 처음 값). 낮추면 더 천천히, 높이면 더 빨리 옮깁니다.",
+    ROAD_ICON, 5, 30, 1);
+  steerToggles->addItem(laneCenterStrength);
+  laneCenterStrength->setProperty("optechShowIf", "OptechLaneCentering=1");  // optech web: only while it is on
+  QObject::connect(laneCenter, &ToggleControl::toggleFlipped, [=](bool on) { laneCenterStrength->setVisible(on); });
+  laneCenterStrength->setVisible(Params().getBool("OptechLaneCentering"));
   steerToggles->addItem(new ParamControl("NNFF", "NNFF 조향 보정", "켜 두면(초록색) 차종별로 미리 학습된 작은 신경망으로 커브에서 필요한 핸들 힘을 더 정확히 계산합니다(twilsonco NNFF, 당근 c3-wip에서 이식). 현대·기아·제네시스 31개 차종에만 모델이 있고, 모델이 없는 차(K7, 그랜저 IG, 볼트 등)는 켜도 기존 방식 그대로입니다. 토크 조향 차량에서만 동작합니다. 바꾼 뒤 재부팅해야 적용됩니다.", ROAD_ICON, this));
   steerToggles->addItem(new ParamControl("NNFFLite", "NNFF 라이트", "NNFF 모델이 없는 차(K7, 그랜저, 볼트 등)용입니다. 켜 두면(초록색) 주행 모델이 예상한 앞쪽 커브 변화를 미리 보고, 커브에 들어가거나 나올 때 핸들 마찰 보정을 미리 넣어 늦게 꺾이거나 늦게 풀리는 느낌을 줄입니다. 보정 크기는 기존 마찰 값 안으로 제한됩니다. 모델이 있는 차에서 NNFF를 켜면 NNFF가 우선합니다. 토크 조향 차량에서만 동작합니다. 바꾼 뒤 재부팅해야 적용됩니다.", ROAD_ICON, this));
   steerToggles->addItem(new CValueControl("AutoLaneChangeSpeed", "차선변경 최소 속도", "이 속도(km/h)보다 느리면 방향지시등을 켜도 차선 변경을 하지 않습니다. 교차로에서 도는 것을 차선 변경으로 잘못 알고 핸들을 같이 돌리지 않게 합니다. 내비 회전 안내는 그대로 작동합니다. 가장 낮은 값은 30입니다.", ROAD_ICON, 30, 60, 5));
+  // carrot-wip LaneChangeNeedTorque (-1 / 0 / 1) + LaneChangeDelay (x0.1 s), desire_helper, manual blinker only
+  // (2026-12-17 tester tory: OPKR had 넛지 / 즉시 and our 즉시-only lane change felt risky; user: 당근 방식으로)
+  auto value_choice = [=](const QString &key, const QString &title, const QString &desc, const QStringList &names,
+                          const QList<int> &values, int def) {
+    ButtonControl *btn = new ButtonControl("", "선택", desc);
+    auto index = [=]() {
+      const std::string v = Params().get(key.toStdString());
+      const int i = v.empty() ? -1 : values.indexOf(std::atoi(v.c_str()));
+      return i < 0 ? std::max(0, values.indexOf(def)) : i;
+    };
+    auto refresh = [=]() { btn->setTitle(title + ": " + names[index()]); };
+    QObject::connect(btn, &ButtonControl::clicked, [=]() {
+      const QString sel = MultiOptionDialog::getSelection(title, names, names[index()], this);
+      if (sel.isEmpty()) return;
+      Params().put(key.toStdString(), std::to_string(values[names.indexOf(sel)]));
+      refresh();
+    });
+    refresh();
+    choice_refresh.append(refresh);
+    optech_web_choice(btn, key, names, optech_int_values(values));
+    return btn;
+  };
+  steerToggles->addItem(value_choice("LaneChangeNeedTorque", "차선변경 방식",
+    "'차선변경 최소 속도'보다 빠를 때 방향지시등을 켜면 차선을 어떻게 바꿀지 고릅니다. 당근과 같은 설정입니다.\n"
+    "즉시(처음 값): 방향지시등만 켜면 바로 차선을 바꿉니다.\n"
+    "넛지: 방향지시등을 켜고, 가고 싶은 쪽으로 핸들을 살짝 밀어야 시작합니다. 기다리는 동안 화면에 안내가 나옵니다.\n"
+    "끄기: 방향지시등을 켜도 차선을 바꾸지 않고 지금 차선을 계속 따라갑니다.\n"
+    "옆 차로 뒤에 차가 있거나(후측방 감지) 도로 끝이면 어느 방식이든 바꾸지 않고 기다립니다. "
+    "내비 안내로 하는 차선변경과 회전은 이 설정과 상관없이 그대로입니다.",
+    {"즉시", "넛지 (핸들 밀기)", "끄기"}, {0, 1, -1}, 0));
+  steerToggles->addItem(value_choice("LaneChangeDelay", "차선변경 지연 시간",
+    "방향지시등을 켜고 이 시간이 지난 뒤에 차선 변경을 시작합니다. "
+    "넛지라면 이 시간이 지난 뒤에 핸들을 밀어야 시작합니다. 당근과 같은 설정입니다. 처음 값: 없음",
+    {"없음", "0.5초", "1초", "1.5초", "2초", "3초", "5초"}, {0, 5, 10, 15, 20, 30, 50}, 0));
   steerToggles->addItem(new ParamControl("OptechBlinkerSteerPause", "깜빡이 켜면 조향 잠시 멈춤", "켜 두면(초록색) '차선변경 최소 속도'보다 느릴 때 방향지시등을 켜는 동안 오픈파일럿 조향을 잠시 멈춥니다. 교차로에서 직접 돌 때 핸들을 같이 돌리거나 반대로 버티지 않습니다. 방향지시등이 꺼지거나, 켠 채로 '차선변경 최소 속도'보다 3km/h 넘게 빨라지면 0.5초 뒤 다시 조향합니다. 가속·감속은 그대로 합니다. 멈춘 동안 화면 오른쪽 위 핸들 그림이 회색이 됩니다. 커브길에서 방향지시등을 켜고 들어갈 때도 조향이 멈추니 주의하세요. 내비 자동 회전을 쓰신다면, 느린 속도에서 방향지시등을 켜면 자동 회전 조향도 같이 멈춥니다.", ROAD_ICON, this));
   steerToggles->addItem(carrot_section("커브"));
   // cruise_helper: 2 = carrot vision curve speed, any other value > 0 = apilot road-design table (3 did the same as 1)
@@ -1525,7 +1599,7 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
     optech_web_choice(radar_btn, "ShowRadarInfo", radar_names, optech_index_values(radar_names.size()));
     dispToggles->addItem(radar_btn);
   }
-  dispToggles->addItem(new ParamControl("ShowConnInfo", "연결 상태 표시", "켜 두면(초록색) 주행 화면 왼쪽 위에 연결 상태를 보여 줍니다.\nTMAP: RusiWay가 보내는 중 (NDA 방식, 당근 방식 모두)\nCARROT: 당근내비가 보내는 중\n초록은 정보가 들어오는 중, 회색은 연결됐지만 아직 정보가 없음\n맨 앞 칸 = 누가 가감속을 하는지\n  SCC(남색): 롱컨 안 한 차, 차의 순정 SCC가 가감속\n  SCC2(빨강): 롱컨 한 차, 오픈파일럿이 가감속\n  E2E(청록): 롱컨 차에서 지금 주행 모델이 판단하며 가감속 (실험 모드, E2E 모드)\n  SCC 없는 차(레이 EV, 포터 EV, NO SCC 트림): 페달 없으면 일반(남색) = 차의 일반 크루즈, 코마 페달을 쓰면 SCC2(빨강) = 오픈파일럿이 가감속\nRADAR(주황): 레이더 트랙 사용 중", SHELL_ICON, this));
+  dispToggles->addItem(new ParamControl("ShowConnInfo", "연결 상태 표시", "켜 두면(초록색) 주행 화면 왼쪽 위에 연결 상태를 보여 줍니다.\nRusiWay: RusiWay가 보내는 중 (NDA 방식, 당근 방식 모두)\nCARROT: 당근내비가 보내는 중\n초록은 정보가 들어오는 중, 회색은 연결됐지만 아직 정보가 없음\n맨 앞 칸 = 누가 가감속을 하는지\n  SCC(남색): 롱컨 안 한 차, 차의 순정 SCC가 가감속\n  SCC2(빨강): 롱컨 한 차, 오픈파일럿이 가감속\n  E2E(청록): 롱컨 차에서 지금 주행 모델이 판단하며 가감속 (실험 모드, E2E 모드)\n  SCC 없는 차(레이 EV, 포터 EV, NO SCC 트림): 페달 없으면 일반(남색) = 차의 일반 크루즈, 코마 페달을 쓰면 SCC2(빨강) = 오픈파일럿이 가감속\nRADAR(주황): 레이더 트랙 사용 중", SHELL_ICON, this));
   // '운전자 모니터링 아이콘' (ShowDmInfo 0 / 1); the mode itself is chosen on the 토글 page (optech_dm_mode)
   dmIcon = new ToggleControl("운전자 모니터링 아이콘",
     "주행 화면 왼쪽 아래에 운전자 모니터링 아이콘(얼굴 모양)을 보여 줍니다. 얼굴을 잘 보고 있으면 선명하게, 아니면 흐리게 보입니다. 토글 화면의 운전자 모니터링이 '기본 사용'일 때만 쓸 수 있습니다.",
@@ -1534,6 +1608,22 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
     if (optech_dm_mode() == 0) Params().put("ShowDmInfo", on ? "1" : "0");
   });
   dispToggles->addItem(dmIcon);
+
+  // '소리' (soundd sound.cc loadVolumeParams / volumeFactor, read again every 2 s while driving; 2026-12-17, user: no
+  // volume menu): carrot's SoundVolumeAdjust / SoundVolumeAdjustEngage keys, defaults 100 = the volume as before
+  dispToggles->addItem(carrot_section("소리"));
+  dispToggles->addItem(new CValueControl("SoundVolumeAdjust", "전체 음량 (%)",
+    "기기에서 나는 모든 소리의 크기입니다. 100이 지금까지의 크기이고, 30까지 낮출 수 있습니다.\n"
+    "소리는 원래대로 차 속도에 따라서도 커집니다 (시속 40km 아래에서 가장 작고, 72km 위에서 가장 큼).\n"
+    "'핸들을 잡으세요' 같은 경고음은 아무리 낮춰도 보통 크기의 절반 아래로 내려가지 않습니다.\n"
+    "기기 옆 볼륨 버튼으로도 바꿀 수 있습니다: 위 = 10 올림, 아래 = 10 내림, 1초 넘게 누르고 있으면 계속 바뀜 (화면 위에 음량이 잠깐 보임). "
+    "볼륨 위 버튼을 못 쓰는 기기는 아래 버튼을 1초 누르고 있으면 올라갑니다.\n"
+    "주행 중에 바꿔도 2초 안에 적용됩니다. 처음 값: 100", SHELL_ICON, 30, 100, 10));
+  dispToggles->addItem(new CValueControl("SoundVolumeAdjustEngage", "켜짐·꺼짐 알림음 음량 (%)",
+    "오픈파일럿이 켜지고 꺼질 때, 속도 조절이 켜지고 멈출 때(주행 탭 '크루즈 알림음') 나는 짧은 알림음의 크기입니다. "
+    "전체 음량에 한 번 더 곱해지고, 10까지 낮출 수 있습니다.\n"
+    "너무 낮추면 오픈파일럿이 꺼진 것을 소리로 알아채기 어려우니 화면도 함께 보세요.\n"
+    "주행 중에 바꿔도 2초 안에 적용됩니다. 처음 값: 100", SHELL_ICON, 10, 100, 10));
 
   // ---- 고급: experimental / developer ----
   advancedToggles = new ListWidget(this);
@@ -1581,6 +1671,11 @@ CarrotPanel::CarrotPanel(QWidget* parent) : QWidget(parent) {
   }
   advancedToggles->addItem(new ParamControl("OpkrHotspotOnBoot", "부팅 시 핫스팟 켜기", "켜 두면 기기가 켜질 때 핫스팟(테더링)이 자동으로 켜집니다.", SHELL_ICON, this));
   advancedToggles->addItem(carrot_section("주행 기록"));
+  // optech 2026-12-18 (Soul EV tester, for CPU: where is the switch?): drivelog.py reads it when a drive starts
+  advancedToggles->addItem(new ParamControl("OptechDriveLog", "주행 기록 남기기",
+    "켜 두면 주행할 때마다 주행 기록과 상세 기록이 남습니다. 끄면 다음 주행부터 기록이 남지 않고, 그만큼 CPU 사용이 "
+    "조금 줄어듭니다(화면의 CPU 숫자로 2 정도). 대신 문제가 생겨도 원인을 찾을 기록이 없으니, 문제를 알려 주실 때는 "
+    "켜 두세요. 이미 남은 기록은 지워지지 않습니다.", SHELL_ICON, this));
   auto drivelog_btn = new ButtonControl("주행 기록 보기", "보기", "주행할 때마다 자동으로 남는 기록입니다. 고른 주행에서 켜짐·꺼짐, 경고, 오류, 프로그램 멈춤을 시간순으로 보여 줍니다. (최근 30번 보관)");
   QObject::connect(drivelog_btn, &ButtonControl::clicked, [=]() {
     const QString dir_path = "/data/drivelog";

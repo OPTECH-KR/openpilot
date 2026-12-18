@@ -69,6 +69,14 @@ class CarState(CarStateBase, VehicleNaviMixin):
     self.cam_fcw_diag = None
 
     self.cruise_info = {}
+    # 2026-12-15 (optech_steer_engage, as optech-hkg 12-13): the car's cruise main for steering only - CAN FD stock SCC
+    # SCC_CONTROL MainMode_ACC (cruiseState.available stays always on here) - and the LFA button
+    self.canfd_scc_main = False
+    self.steer_btn_on = bool(CP.flags & HyundaiFlags.STEER_BUTTON)
+    self.steer_btn_held = False
+    self.steer_btn_neutral = False  # seen released once: a button held (or a bit stuck on) since start is no press
+    self.steer_btn_change = None    # this frame: True pressed / False released (interface.py -> altButton1), else None
+    self.steer_btn_logs = 0
 
     # On some cars, CLU15->CF_Clu_VehicleSpeed can oscillate faster than the dash updates. Sample at 5 Hz
     self.cluster_speed = 0
@@ -390,12 +398,16 @@ class CarState(CarStateBase, VehicleNaviMixin):
       ret.cruiseState.standstill = cp_cruise_info.vl["SCC_CONTROL"]["CRUISE_STANDSTILL"] == 1
       ret.cruiseState.enabled = cp_cruise_info.vl["SCC_CONTROL"]["ACCMode"] in (1, 2)
       self.cruise_info = copy.copy(cp_cruise_info.vl["SCC_CONTROL"])
+      self.canfd_scc_main = cp_cruise_info.vl["SCC_CONTROL"]["MainMode_ACC"] == 1  # controlsd car_main_on (2026-12-15)
 
     cruise_btn_msg = "CRUISE_BUTTONS_ALT" if self.CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS else "CRUISE_BUTTONS"
     self.prev_cruise_buttons = self.cruise_buttons[-1]
     self.cruise_buttons.extend(cp.vl_all[cruise_btn_msg]["CRUISE_BUTTONS"])
     self.main_buttons.extend(cp.vl_all[cruise_btn_msg]["ADAPTIVE_CRUISE_MAIN_BTN"])
     self.buttons_counter = cp.vl[cruise_btn_msg]["COUNTER"]
+    self.steer_btn_change = None
+    if self.steer_btn_on:
+      self.update_steer_button_canfd(cp, cruise_btn_msg)
 
     if self.CP.flags & HyundaiFlags.CANFD_HDA2_ALT_STEERING:
       self.cam_0x362 = copy.copy(cp_cam.vl["CAM_0x362"])
@@ -766,6 +778,24 @@ class CarState(CarStateBase, VehicleNaviMixin):
 
     return CANParser(DBC[CP.carFingerprint]["pt"], signals, checks, 2)
 
+  def update_steer_button_canfd(self, cp, msg):
+    """'조향 버튼으로 조향 켜기' (2026-12-15, as optech-hkg update_steer_button): the LFA button in the cruise button frame
+    (CRUISE_BUTTONS bit 23 'LKAS_BTN', CRUISE_BUTTONS_ALT 'LFA_BTN'; carrot reads the same bit). Every sample since the
+    last frame counts, so a short press is not missed. A press counts only after the bit was seen released once (held
+    since start / stuck on -> nothing). Changes go to the drive diag (first 200)."""
+    from selfdrive.carrot.tools.drivelog import diag_write
+    sig = "LFA_BTN" if msg == "CRUISE_BUTTONS_ALT" else "LKAS_BTN"
+    samples = cp.vl_all[msg][sig]
+    held = bool(any(samples)) if len(samples) else self.steer_btn_held
+    if not held:
+      self.steer_btn_neutral = True
+    if held != self.steer_btn_held and self.steer_btn_neutral:
+      self.steer_btn_change = held
+      if self.steer_btn_logs < 200:
+        self.steer_btn_logs += 1
+        diag_write(f"steer button: {msg} {sig} {int(held)}")
+    self.steer_btn_held = held
+
   @staticmethod
   def get_can_parser_canfd(CP):
 
@@ -791,6 +821,9 @@ class CarState(CarStateBase, VehicleNaviMixin):
       ("COUNTER", cruise_btn_msg),
       ("CRUISE_BUTTONS", cruise_btn_msg),
       ("ADAPTIVE_CRUISE_MAIN_BTN", cruise_btn_msg),
+      # '조향 버튼으로 조향 켜기' (2026-12-15): the LFA button, in the same frame (no new check)
+      *([("LFA_BTN" if cruise_btn_msg == "CRUISE_BUTTONS_ALT" else "LKAS_BTN", cruise_btn_msg)]
+        if CP.flags & HyundaiFlags.STEER_BUTTON else []),
 
       ("DISTANCE_UNIT", "CLUSTER_INFO"),
 
@@ -827,6 +860,7 @@ class CarState(CarStateBase, VehicleNaviMixin):
         ("ACCMode", "SCC_CONTROL"),
         ("VSetDis", "SCC_CONTROL"),
         ("CRUISE_STANDSTILL", "SCC_CONTROL"),
+        ("MainMode_ACC", "SCC_CONTROL"),  # the car's cruise main (2026-12-15, optech_steer_engage; camera SCC reads it too)
       ]
       checks += [
         ("SCC_CONTROL", 50),
