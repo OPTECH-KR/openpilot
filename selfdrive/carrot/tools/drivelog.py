@@ -702,6 +702,17 @@ def rename_for_clock(log, path, start_mono):
   return new
 
 
+def drive_log_enabled():
+  """optech 2026-12-18 (Soul EV tester, for CPU: where is the switch to stop the drive records?): 고급 > 주행 기록 남기기
+  (OptechDriveLog, default on). Read once when the drive starts, so a change applies from the next drive. Off: no drive
+  log, detail record or freeze watch this drive (about 7-9 % of one core). diag.txt lines of other processes stay."""
+  try:
+    from common.params import Params
+    return Params().get("OptechDriveLog", encoding="utf8") != "0"
+  except Exception:  # noqa: BLE001
+    return True
+
+
 def main():
   os.makedirs(LOG_DIR, exist_ok=True)
   # drive logs (<date>-<time>[-n].txt, also 1970... when the clock was not set yet) and crash tracebacks are kept
@@ -718,6 +729,10 @@ def main():
   # imported here, not at the top: controlsd / radard / planners import diag_write from this file
   from selfdrive.carrot.tools import blackbox
   blackbox.cleanup()
+
+  if not drive_log_enabled():
+    while True:  # idle until manager stops it offroad (it is in controlsd IGNORE_PROCESSES, exiting would also do)
+      time.sleep(60.)
 
   start_mono = time.monotonic()
   path = free_path(datetime.datetime.now())

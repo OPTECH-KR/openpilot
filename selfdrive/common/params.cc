@@ -291,6 +291,7 @@ std::unordered_map<std::string, uint32_t> keys = {
     { "OptechLogServer", CLEAR_ON_MANAGER_START },
     { "OptechSettingsTimeout", PERSISTENT },
     { "OptechDriveDim", PERSISTENT },
+    { "OptechDriveLog", PERSISTENT },
     { "OptechAutoE2E", PERSISTENT },
     { "OptechShowRecordBtn", PERSISTENT },
     { "OptechShowGpsSpeed", PERSISTENT },
