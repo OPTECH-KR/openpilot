@@ -7,6 +7,7 @@
 #   optech_git.sh bootpull                 켤 때 자동 업데이트: 새 버전을 받았으면 0 (launch_chffrplus.sh가 처음부터 다시 시작)
 #   optech_git.sh list                     이 브랜치의 지난 버전 목록 (최신부터 40개): 커밋<탭>날짜 시간<탭>지금이면 1<탭>제목
 #   optech_git.sh goto <커밋>              목록의 그 버전으로 되돌리고 다시 켬 ('켤 때마다 자동 업데이트'는 끔)
+#   optech_git.sh c2op <일> ...            C2 최신 오픈파일럿(써니·스타·당근): /data/c2op/bin/c2op.sh 에 넘김 (install <갈래> 등)
 # 되돌릴 곳은 /data/optech_prev_commit 에 '브랜치 커밋 주소' 한 줄로 남김 (gitpull.sh도 업데이트 전에 씀)
 
 export LD_LIBRARY_PATH=/data/data/com.termux/files/usr/lib
@@ -146,6 +147,26 @@ case "$1" in
     [ -d /data/params/d ] && printf '0' > /data/params/d/OptechGitPullOnBoot
     drop_prebuilt
     do_reboot
+    ;;
+  c2op)
+    # 2026-12-18 C2 최신 오픈파일럿: 설치·되돌리기 일은 모두 기기 쪽 관리 스크립트(/data/c2op/bin/c2op.sh)가 함 (한 곳에서
+    # 관리하고 여기는 넘기기만). 깔 때는 받을 곳(/data/c2op/url)이나 PC 가 보낸 /data/c2inst 의 새 스크립트를 먼저 씀
+    shift
+    S=/data/c2op/bin/c2op.sh
+    mkdir -p /data/c2op/bin
+    if [ "$1" = install ]; then
+      C2U=$(cat /data/c2op/url 2>/dev/null)
+      rm -f $S.dl
+      if [ -n "$C2U" ] && curl -fsSL -m 60 -o $S.dl "$C2U/c2op.sh" && head -1 $S.dl | grep -q bash; then
+        :
+      elif [ -f /data/c2inst/c2op.sh ]; then
+        cp -f /data/c2inst/c2op.sh $S.dl
+      fi
+      [ -s $S.dl ] && chmod 755 $S.dl && mv -f $S.dl $S
+      rm -f $S.dl
+    fi
+    [ -f $S ] || exit 6
+    exec /data/data/com.termux/files/usr/bin/bash $S "$@"
     ;;
 esac
 exit 1
