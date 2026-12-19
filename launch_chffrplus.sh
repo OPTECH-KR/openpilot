@@ -242,6 +242,13 @@ function launch {
 
   two_init
 
+  # optech 2026-12-18: C2 최신 오픈파일럿 (브랜치 바꾸기에서 고른 써니·스타·당근, NEOS 안 우분투에서 돎). 켜기 표시가
+  # 있으면 기기 설정 바로 뒤에 그쪽으로 넘김 (/data/c2op/bin/c2_boot.sh, 일은 모두 그쪽에서). 그쪽이 띄우지 않기로 하면
+  # (설치가 없거나 연달아 못 뜸) 여기로 돌아와 그대로 켜짐
+  if [ -s /data/c2op/boot ] && [ -f /data/c2op/bin/c2_boot.sh ]; then
+    /data/data/com.termux/files/usr/bin/bash /data/c2op/bin/c2_boot.sh
+  fi
+
   # write tmux scrollback to a file
   #tmux capture-pane -pq -S-1000 > /tmp/launch_log
 

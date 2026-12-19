@@ -156,11 +156,55 @@ SoftwarePanel::SoftwarePanel(QWidget* parent) : ListWidget(parent) {
       items << optech_names[i] + " (" + optech_labels[i] + ")";
       item_branch << optech_names[i];
     }
+    // 2026-12-18 C2 최신 오픈파일럿 (NEOS 안 우분투에서 도는 써니·스타·당근, 일은 /data/c2op/bin/c2op.sh): 시험 기간에는 허락
+    // 표시가 있는 C2(/data/c2op/allow)에만 보임. 고르면 받아서 깔고 그쪽으로 다시 켬. 돌아올 때는 그쪽 화면의 '브랜치 바꾸기'
+    const QStringList c2_forks = {"sunny"};
+    const QStringList c2_labels = {"써니파일럿"};
+    QStringList c2_items;
+    if (QFile::exists("/data/c2op/allow")) {
+      for (const QString &l : c2_labels) c2_items << "최신 오픈파일럿 · " + l + " (시험판)";
+      items << c2_items;
+    }
     const QString etc = "기타 (주소 직접 입력)";
     items << etc;
     const QString sel = MultiOptionDialog::getSelection("브랜치 바꾸기", items, "", this);
     if (sel.isEmpty()) return;
     const int pick = items.indexOf(sel);
+    if (c2_items.contains(sel)) {
+      const int ci = c2_items.indexOf(sel);
+      const QString name = c2_labels[ci];
+      if (!ConfirmationDialog::richConfirm(name + "(최신 오픈파일럿 시험판)을 깔까요?\n\n"
+                                           "약 500 MB 를 받아 깔고(10분쯤, 와이파이 필요) 다시 켜면 " + name + "로 켜져요.\n"
+                                           "지금 브랜치와 설정값은 그대로 남아요. 돌아올 때는 " + name +
+                                           " 화면의 '브랜치 바꾸기'에서 고르세요.", "깔기", this)) return;
+      branchBtn->setEnabled(false);
+      branchBtn->setValue("준비 중...");
+      QFile::remove("/data/c2op/op_state");
+      optech_git_background("c2op install " + c2_forks[ci]);
+      // 진행 글(/data/c2op/op_state 한 줄 '상태<탭>글')을 버튼에 보여 줌. 실패하면 까닭을 알려 주고 버튼을 돌려줌 (되면 다시 켜짐)
+      QTimer *c2t = new QTimer(this);
+      QObject::connect(c2t, &QTimer::timeout, [=]() {
+        QString st, text;
+        QFile f("/data/c2op/op_state");
+        if (f.open(QIODevice::ReadOnly)) {
+          const QString line = QString::fromUtf8(f.readAll()).trimmed();
+          st = line.section('\t', 0, 0);
+          text = line.section('\t', 1);
+        }
+        if (!QFile::exists(OPTECH_GIT_FAIL)) {
+          if (!text.isEmpty()) branchBtn->setValue(text);
+          return;
+        }
+        c2t->stop();
+        c2t->deleteLater();
+        branchBtn->setValue("선택");
+        branchBtn->setEnabled(true);
+        ConfirmationDialog::rich("최신 오픈파일럿을 깔지 못했어요.\n" + (st == "fail" ? text + "\n" : QString()) +
+                                 "와이파이 연결을 확인한 뒤 다시 해 주세요.", this);
+      });
+      c2t->start(1000);
+      return;
+    }
     QString url = "https://github.com/OPTECH-KR/openpilot.git", br = (pick >= 0 && pick < item_branch.size()) ? item_branch[pick] : QString();
     if (sel == etc) {
       const QString id = InputDialog::getText("1/3 GitHub 아이디를 입력하세요", this,
