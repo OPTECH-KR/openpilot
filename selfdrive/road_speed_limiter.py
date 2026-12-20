@@ -734,6 +734,10 @@ def main():
         else:
           xSpdDist = xBumpDistance = xSpdLimit = -1
           mappyMode_valid = False
+          # optech 2026-12-20 (IG HEV tester): the road limit from the app (Tmap nRoadLimitSpeed / APM keys) was never
+          # cleared, so after the navigation link went away the last one (60) stayed on the screen ('제한속도') and in
+          # cruise_helper roadSpeed until a reboot. carrot-wip uses the road limit only while the app is active.
+          xRoadLimitSpeed = -1
         #print(dat.roadLimitSpeed.active)
         #print("turn={},{}".format(xTurnInfo, xDistToTurn))
         dat.roadLimitSpeed.xTurnInfo = int(xTurnInfo)
