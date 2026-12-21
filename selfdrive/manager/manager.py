@@ -243,6 +243,7 @@ def manager_init() -> None:
     ("StartAccelApply", "0"),
     ("StopAccelApply", "0"),
     ("StopDistance", "600"),
+    ("OptechE2EStopPull", "0"),  # 속도 > E2E 정지선 앞 여유 (cm, optech-hkg 2026-12-07, spst 2026-12-21, 0 = as before)
     # optech: Ray EV / Porter II EV (no SCC) comma pedal, under 차종 선택 when that car is chosen (optech-hkg)
     ("RayPedal", "0"),
     ("RayPedalMax", "70"),

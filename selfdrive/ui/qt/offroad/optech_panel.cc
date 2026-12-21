@@ -925,6 +925,15 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   value(speed, "StopDistance", "앞차 뒤 정지 거리",
         "앞차 뒤에 멈출 때의 거리(cm)입니다. 600이면 약 6m 뒤에 멈춥니다(openpilot 기본). 주행 중에도 몇 초 안에 적용됩니다.",
         200, 1000, 50, [](int v) { return QString("%1 cm").arg(v); });
+  // optech-hkg 2026-12-07 'E2E 정지선 앞 여유' (K5 JF tester), spst 2026-12-21: longitudinal_planner.py + optech_e2e_stop.py
+  value(speed, "OptechE2EStopPull", "E2E 정지선 앞 여유",
+        "E2E(실험 모드, 또는 E2E 모드가 E2E로 바꿨을 때)로 앞차 없이 빨간불·정지선에 설 때, 주행 모델이 정한 정지 위치보다 "
+        "이만큼(cm) 앞에서 서게 합니다 (optech-hkg와 같음). 정지선을 넘어서 서면 100~200부터 조금씩 올려 보세요. "
+        "조금 일찍 감속해서 넘어 밀려가던 만큼도 줄어들어, 설정 값보다 더 앞에서 설 수 있습니다.\n"
+        "이미 가까이 와서 급하게 서야 하면 덜 당깁니다. 선 뒤에 앞으로 기어가지 않고, 초록불에는 그대로 출발합니다. "
+        "앞차가 있을 때, 레이더로 앞차를 따라갈 때, 옛 주행 모델(0.8.13.1)을 쓸 때는 바뀌는 것이 없습니다.\n"
+        "0: 사용 안 함 (처음 값). 주행 중에도 몇 초 안에 적용됩니다.",
+        0, 500, 50, [](int v) { return v == 0 ? QString("사용 안 함") : QString("%1 cm").arg(v); });
   speed->addItem(optech_section("속도별 가속 세기 (가속이 너무 세거나 약할 때)"));
   // the drive screen's 가속 성향 / 주행 성향 buttons change these too (re-read on showEvent)
   choice(speed, "dp_long_accel_profile", "가속 성향",
