@@ -34,7 +34,7 @@ from selfdrive.manager.process_config import managed_processes
 from selfdrive.controls.lib.cruise_helper import CruiseHelper, engage_long_user
 from selfdrive.controls.lib.optech_resume import StandstillResumeGate
 from selfdrive.controls.lib.blinker_steer_pause import BlinkerSteerPause
-from selfdrive.controls.lib.optech_steer_engage import SteerEngage, MAIN_OFF_OK, SRC_GEAR
+from selfdrive.controls.lib.optech_steer_engage import SteerEngage, MAIN_OFF_OK, SRC_GEAR, SRC_LFA, SRC_MAIN
 
 GearShifter = car.CarState.GearShifter
 
@@ -791,6 +791,10 @@ class Controls:
           # RES) -> steering only (2026-12-13 rule)
           self.cruise_helper.longActiveUser, src = self.steer_engage.on_engaged(steer_src, self.car_main_on(CS),
                                                                                 self.events.names, self.cruise_helper.longActiveUser)
+          if steer_src in (SRC_MAIN, SRC_LFA):
+            # 2026-12-22 the driver's own button (cruise main / LFA button) = steering only with the same engage sound as
+            # SET (as spst 0ff4833e, sunnypilot MADS lkasEnable). By itself ('자동 인게이지', back in D): silent as before
+            self.events.add(EventName.buttonEnable)
           diag_write(f"cruise: engaged, {'steering + speed control' if self.cruise_helper.longActiveUser > 0 else 'steering only'} "
                      f"({'openpilot long' if self.CP.openpilotLongitudinalControl else 'stock SCC'}, car SCC "
                      f"{'on' if CS.cruiseState.enabled else 'off'}, {CS.vEgo * 3.6:.0f} km/h{', by ' + src if src else ''})")
