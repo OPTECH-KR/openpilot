@@ -58,6 +58,8 @@ class RoadLimitSpeedServer:
     self.sock_updated = 0.        # last packet from an NDA (843) app, for roadLimitSpeed.naviSource
     self.json_carrot = None
     self.cmd_ignored = False
+    self.car_state = None         # latest carState, set by main() (for carrot_message)
+    self.car_state_time = 0.
     # optech 2026-11-25: APM (APilotMan, UDP 7707 / beacon 7708) is no longer received (user: APilotMan + Mappy can't
     # be used any more). Only NDA (843 / beacon 2899) uses the app socket, in 내비 연동 방식 1 (AutoNaviSpeedCtrl 3)
     self.nda = int(Params().get("AutoNaviSpeedCtrl")) == 3
@@ -174,18 +176,39 @@ class RoadLimitSpeedServer:
     t.setDaemon(True)
     t.start()
 
-  def carrot_message(self, ip):
-    """What carrot_man.make_send_message announces; CarrotNavi reads ip / port (and navi_debug / active_mode)."""
+  def carrot_message(self, ip, sm=None):
+    """What carrot_man.make_send_message announces; CarrotNavi reads ip / port (and navi_debug / active_mode).
+    optech 2026-12-22 (RusiWay developer): "active" was always False, so RusiWay showed Cruise 'Off' all the time. Now
+    active / v_ego_kph / v_cruise_kph are the real ones, with carrot's names and types. active = controlsState.active,
+    so it is also True while only the steering is on. sm: the caller's SubMaster (controlsState); the speed is the carState
+    main() already reads (msgq allows 15 readers per service, carState is near that). Parked / silent: False / 0 as before."""
     try:
       onroad = Params().get_bool("IsOnroad")
     except Exception:
       onroad = False
+    active, v_ego_kph, v_cruise_kph = False, 0, 0.
+    try:
+      if onroad and sm is not None:
+        sm.update(0)
+        if self.car_state is not None and sec_since_boot() - self.car_state_time < 1.:
+          v_ego_kph = int(self.car_state.vEgoCluster * 3.6 + 0.5)
+        if sm.alive['controlsState']:
+          active = bool(sm['controlsState'].active)
+          v_cruise_kph = round(float(sm['controlsState'].vCruiseCluster), 1)
+    except Exception as e:
+      print("carrot message error:", e)
     return json.dumps({"Carrot2": "OPTECH C2", "IsOnroad": onroad, "ip": ip, "port": Port.CARROT_RECEIVE_PORT,
-                       "navi_debug": 0, "active_mode": 0, "active": False, "xState": 0, "trafficState": 0})
+                       "navi_debug": 0, "active_mode": 0, "active": active, "v_ego_kph": v_ego_kph,
+                       "v_cruise_kph": v_cruise_kph, "xState": 0, "trafficState": 0})
 
   def carrot_broadcast_thread(self):
     """Announce this device on 7705 once a second, like carrot_man.broadcast_version_info: to the phone that sends
     carrot data, else to the Wi-Fi broadcast address (wlan0; hotspot), else to 255.255.255.255."""
+    try:
+      sm = messaging.SubMaster(['controlsState'])   # only this thread uses it, once a second
+    except Exception as e:
+      print("carrot message without car state:", e)
+      sm = None
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
       try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -198,7 +221,7 @@ class RoadLimitSpeedServer:
             phone = self.carrot_addr if sec_since_boot() - self.carrot_updated < 10. else None
             targets = [phone[0]] if phone is not None else \
                       [a for a in (get_if_addr('wlan0', 0x8919), get_if_addr('ap0', 0x8919), '255.255.255.255') if a]
-            msg = self.carrot_message(ip).encode()
+            msg = self.carrot_message(ip, sm).encode()
             for t in targets:
               try:
                 sock.sendto(msg, (t, Port.CARROT_BROADCAST_PORT))
@@ -483,6 +506,7 @@ def main():
           carState = messaging.recv_sock(sock_carState, wait=False)
           if carState is not None:
             CS = carState.carState
+            server.car_state, server.car_state_time = CS, sec_since_boot()
         except:
           pass
 
