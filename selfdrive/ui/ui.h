@@ -145,6 +145,7 @@ typedef struct UIScene {
 
   // lead
   QPointF lead_vertices[2];
+  bool lead_vertex_ok[2] = {false, false};  // optech 2026-12-22: lead_vertices[i]가 이번 앞차로 계산됐는지 (화면 밖이면 false)
 
   // optech 주행 화면 (optech-hkg): radar objects (liveTracks), GPS summary (ubloxGnss), tyres + traffic light
   // (controlsStateExt)

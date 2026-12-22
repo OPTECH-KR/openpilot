@@ -1691,7 +1691,14 @@ void AnnotatedCameraWidget::drawOptechHud(QPainter &p) {
   drawOptechRadar(p);
 
   // ======================= lead: amber triangle + info under it (the info steps aside while a message box is up) ======
-  if (optech_lead) {
+  // optech 2026-12-22 (optech-hkg 0e18a5937, 사용자: 앞차 칸이 왜 구석에 붙어있지): 카메라 보정 전(시동 직후, 책상 위 기기)이나
+  // 앞차 위치를 화면에 못 옮긴 때는 위치 값이 처음 값(0,0)이나 예전 값이라 왼쪽 위에 겹쳐 그려졌음. 보정과 주행 모델을 이번
+  // 주행에 받았고 위치를 이번에 계산했을 때만 그림 (앞차 삼각형 drawLead 와 같은 조건)
+  const UIState *us = uiState();
+  const SubMaster &usm = *(us->sm);
+  const bool lead_pos_ok = us->worldObjectsVisible() && usm.rcv_frame("modelV2") > us->scene.started_frame &&
+                           usm.rcv_frame("radarState") > us->scene.started_frame && us->scene.lead_vertex_ok[0];
+  if (optech_lead && lead_pos_ok) {
     const QPointF &v = uiState()->scene.lead_vertices[0];
     const float x = std::clamp((float)v.x(), 300.f, width() - 300.f);
     const float y = std::clamp((float)v.y(), 300.f, height() - 230.f);
@@ -1716,7 +1723,7 @@ void AnnotatedCameraWidget::drawOptechHud(QPainter &p) {
       optech_txt(p, tag_x, tag_top + tag_h / 2, optech_lead_radar ? "레이더" : "카메라", 46, white, 0, 1);
     }
   }
-  if (optech_lead && !optech_msg_box) {
+  if (optech_lead && lead_pos_ok && !optech_msg_box) {
     const QPointF &v = uiState()->scene.lead_vertices[0];
     const float x = std::clamp((float)v.x(), 300.f, width() - 300.f);
     const float y = std::clamp((float)v.y(), 300.f, height() - 230.f);
