@@ -170,10 +170,13 @@ uint32_t mdps_probe_report(void) {
   return r;
 }
 
-// fast join (OPKR speed), checked after every frame: an MDPS-only OBD-II line (MDPS12 seen, 2 MDPS frames, live), bus 0
-// live with a Hyundai / Kia id on it, 3 bus-0 frames since the first MDPS frame and no MDPS12 / MDPS11 there
+// fast join (OPKR speed), checked after every frame: an MDPS-only OBD-II line (MDPS12 or MDPS11 seen, 2 MDPS frames,
+// live), bus 0 live with a Hyundai / Kia id on it, 3 bus-0 frames since the first MDPS frame and no MDPS12 / MDPS11 there
+// 2026-12-22 (optech-hkg bffc040a7, K7 2016 canlog, confirmed in the car): this MDPS sends SAS11 + MDPS11 first and
+// MDPS12 only after ESC's VSM11 handshake; ESC sent VSM11 4 times, then gave up -> waiting for MDPS12 joined late or
+// never (canError at the start). So MDPS11 is enough now and SAS11 (5 bytes) counts as an MDPS-line frame too
 static void mdps_probe_fast_join(uint32_t now, bool learn) {
-  bool ready = learn && mdps_probe_obd_lines && mdps_probe_hkg_id && mdps_probe_obd_593 &&
+  bool ready = learn && mdps_probe_obd_lines && mdps_probe_hkg_id && (mdps_probe_obd_593 || mdps_probe_obd_897) &&
                (mdps_probe_hits_fast >= 2U) && (mdps_probe_bus0_cnt >= 3U) &&
                !mdps_probe_obd && !mdps_probe_obd_carbus && !mdps_probe_obd_other && !mdps_probe_car;
   bool live = ready && (mdps_probe_bus0_ts != 0U) && (get_ts_elapsed(now, mdps_probe_bus0_ts) < 20000U) &&
@@ -263,8 +266,9 @@ void mdps_probe_rx(const CANPacket_t *to_push) {
       } else {
         mdps_probe_obd_other = true;
       }
-      // fast join: count the MDPS frames on an MDPS-only line (also before bus 0 talks; mdps_probe_fast_join decides)
-      if (learn && mdps_msg && !mdps_probe_obd && !mdps_probe_obd_carbus && !mdps_probe_obd_other && !mdps_probe_car) {
+      // fast join: count the MDPS frames on an MDPS-only line (also before bus 0 talks; mdps_probe_fast_join decides);
+      // SAS11 (688, 5 bytes) too since 2026-12-22 (the K7's MDPS line starts with SAS11 + MDPS11)
+      if (learn && (mdps_msg || ((addr == 688) && (len == 5))) && !mdps_probe_obd && !mdps_probe_obd_carbus && !mdps_probe_obd_other && !mdps_probe_car) {
         if ((mdps_probe_hits_fast > 0U) && (get_ts_elapsed(now, mdps_probe_fast_last) > 1000000U)) {
           mdps_probe_hits_fast = 0U;  // the MDPS was silent 1 s (car off, panda kept powered): count this start anew
           mdps_probe_bus0_cnt = 0U;
