@@ -81,6 +81,7 @@ class CruiseHelper:
     self.mapValid = 0
     self.v_cruise_kph_apply = 20
     self.v_cruise_kph_backup = 20
+    self.v_cruise_backup_set = False  # True once speed control was paused: v_cruise_kph_backup is a real set speed
     self.curve_speed_last = 255
     self.longActiveUser = 0
     self.car_scc_prev = False    # the car's SCC on last frame (stock SCC: stock_scc_follow)
@@ -317,6 +318,7 @@ class CruiseHelper:
       elif active_mode <= 0:
         if self.longActiveUser > 0:
           self.v_cruise_kph_backup = v_cruise_kph
+          self.v_cruise_backup_set = True
           if self.longControlActiveSound >= 1:
             controls.events.add(EventName.cruisePaused)
         self.longActiveUser = active_mode
@@ -823,7 +825,12 @@ class CruiseHelper:
         controls.cruiseButtonCounter += 1
       else:
         controls.cruiseButtonCounter -= 1
-      v_cruise_kph = button_resume_speed(button, self.v_ego_kph_set, self.v_cruise_kph_backup)
+      # 2026-12-22 (K5 2021 drives 12-18 / 12-21): the cruise button turns only steering on, so RES may come before any set
+      # speed existed. The backup was still its first value 20 then: RES at 80 km/h set 20 km/h. Without a real earlier
+      # set speed RES takes the current speed (as carrot _cruise_speed_initialized, sunnypilot / StarPilot
+      # v_cruise_initialized), never under the 20 it gave before (a start from standstill stays as it was)
+      backup = self.v_cruise_kph_backup if self.v_cruise_backup_set else max(self.v_ego_kph_set, self.v_cruise_kph_backup)
+      v_cruise_kph = button_resume_speed(button, self.v_ego_kph_set, backup)
       diag_write(f"cruise: {'RES' if button == ButtonType.accelCruise else 'SET'}{' held' if buttonLong else ''} -> "
                  f"speed control on again at {v_cruise_kph:.0f} km/h ({self.v_ego_kph} km/h now)")
       return 1, v_cruise_kph

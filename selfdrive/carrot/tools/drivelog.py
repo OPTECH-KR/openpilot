@@ -760,17 +760,23 @@ def main():
       bb = None
       log.event(f"detail record not started: {type(e).__name__}: {e}")
     # optech 2026-12-06: device freeze watch (stallwatch.py, its own thread, /proc only) -> one diag line per freeze
+    watch = None
     try:
       from selfdrive.carrot.tools.stallwatch import StallWatch
-      StallWatch(diag_write).start()
+      watch = StallWatch(diag_write)
+      watch.start()
     except Exception as e:  # noqa: BLE001
+      watch = None
       log.event(f"freeze watch not started: {type(e).__name__}: {e}")
     errors = bb_errors = 0
     next_sync = time.monotonic() + 5.
     next_tick = time.monotonic()
     next_slow_line = 0.
+    cpu_after_at = cpu_after_from = None  # 2026-12-18: one 'CPU after the storage stall' line 10 s after a long one
     while True:
       t0 = time.monotonic()
+      if watch is not None:
+        watch.loop_t0 = t0
       try:
         log.step()
       except Exception as e:  # noqa: BLE001  (one bad message must not stop the log)
@@ -819,10 +825,26 @@ def main():
             fan_params = None
       # optech 2026-12-06: which part of this loop took long (the freeze watch says what the device did meanwhile):
       # only the file sync slow = storage, every part slow = the whole device
+      if watch is not None:
+        watch.loop_t0 = None
       if t3 - t0 >= 2. and t3 >= next_slow_line:
         diag_write(f"주행 기록 한 번에 {t3 - t0:.1f}초 걸림 (읽기 {t1 - t0:.1f}초, 상세 기록 {t2 - t1:.1f}초, "
                    f"파일 저장 {t3 - t2:.1f}초)")
         next_slow_line = t3 + 10.
+        # 2026-12-18 (DN8 HEV: storage stuck up to 40 s, 19 % of a drive, once followed by '기기 내부 통신 느림'): what the
+        # storage and the other processes did meanwhile (stallwatch.py), and 10 s later who used the CPU after it
+        if t3 - t0 >= 5. and watch is not None:
+          try:
+            diag_write(watch.storage_line(t0, t3))
+          except Exception as e:  # noqa: BLE001
+            diag_write(f"저장 멈춤 기록 오류: {type(e).__name__}: {e}")
+          cpu_after_at, cpu_after_from = t3 + 10., t3
+      if cpu_after_at is not None and time.monotonic() >= cpu_after_at:
+        try:
+          diag_write(watch.cpu_after_line(cpu_after_from))
+        except Exception as e:  # noqa: BLE001
+          diag_write(f"저장 멈춤 기록 오류: {type(e).__name__}: {e}")
+        cpu_after_at = cpu_after_from = None
       # 10 times a second, whatever the work above took (the detail record has one row per tick)
       next_tick = max(next_tick + 0.1, time.monotonic() - 0.05)
       time.sleep(max(0., next_tick - time.monotonic()))
