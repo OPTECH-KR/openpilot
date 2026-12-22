@@ -38,6 +38,33 @@ def get_if_addr(ifname, request):
     return None
 
 
+NAVI_IDLE_HOLD = 3.0   # s
+
+
+def navi_num(obj, key, default=-1.):
+  try:
+    return float(obj.get(key, default))
+  except (TypeError, ValueError):
+    return default
+
+
+def navi_packet_info(obj):
+  """(idle, dist) of a Tmap packet. idle: RusiWay without a route and without a camera (turn 51, 9999 m, no SDI).
+  dist: metres to the camera / bump, else to the turn, of a packet with guidance; None: nothing to compare."""
+  sdi, plus, block = navi_num(obj, "nSdiType"), navi_num(obj, "nSdiPlusType"), navi_num(obj, "nSdiBlockType")
+  turn, turn_dist = navi_num(obj, "nTBTTurnType"), navi_num(obj, "nTBTDist")
+  if turn == 51 and turn_dist >= 9000 and sdi < 0 and plus < 0 and block < 0:
+    return True, None
+  if sdi >= 0 and (navi_num(obj, "nSdiSpeedLimit") > 0 or sdi == 22):
+    block_dist = navi_num(obj, "nSdiBlockDist")
+    return False, block_dist if sdi == 4 and block_dist > 0 else navi_num(obj, "nSdiDist")
+  if plus == 22:
+    return False, navi_num(obj, "nSdiPlusDist")
+  if turn > 0 and not (turn == 51 and turn_dist >= 9000):
+    return False, turn_dist
+  return False, None
+
+
 class RoadLimitSpeedServer:
   def __init__(self):
     self.json_road_limit = None
@@ -60,6 +87,12 @@ class RoadLimitSpeedServer:
     self.cmd_ignored = False
     self.car_state = None         # latest carState, set by main() (for carrot_message)
     self.car_state_time = 0.
+    self.odo = 0.                 # carState.totalDistance (m), set by main()
+    self.guide = None             # (time, odo, dist) of the last packet with guidance, see hold_idle
+    self.held = False             # the last udp_recv ignored an idle packet
+    self.senders = {}             # ip -> [packets with guidance, idle packets, ports], one minute
+    self.senders_time = 0.
+    self.held_count = 0
     # optech 2026-11-25: APM (APilotMan, UDP 7707 / beacon 7708) is no longer received (user: APilotMan + Mappy can't
     # be used any more). Only NDA (843 / beacon 2899) uses the app socket, in 내비 연동 방식 1 (AutoNaviSpeedCtrl 3)
     self.nda = int(Params().get("AutoNaviSpeedCtrl")) == 3
@@ -231,12 +264,56 @@ class RoadLimitSpeedServer:
           pass
         time.sleep(1.)
 
+  def hold_idle(self, obj, addr):
+    """True: ignore this packet. optech 2026-12-22 (IG HEV tester, 80 km/h section): two kinds of packets came in turn
+    all drive long, one with the section camera and one idle (turn 51 / 9999 m, no camera): two phones with RusiWay, or
+    one app sending both. Every idle packet dropped the camera, so the target went 84 -> 88 -> 84 about once a second.
+    An idle packet is ignored for NAVI_IDLE_HOLD s after one with guidance, unless the car has driven past that camera /
+    turn by then (a single app that goes idle right behind a camera is followed at once, as before)."""
+    try:
+      now = sec_since_boot()
+      idle, dist = navi_packet_info(obj)
+      self.note_sender(addr, idle, dist, now)
+      if dist is not None:
+        self.guide = (now, self.odo, dist)
+      elif idle and self.guide is not None:
+        t, odo, guide_dist = self.guide
+        if now - t < NAVI_IDLE_HOLD and self.odo - odo < guide_dist:
+          self.held_count += 1
+          return True
+        self.guide = None
+    except Exception as e:
+      print("hold_idle error:", e)
+    return False
+
+  def note_sender(self, addr, idle, dist, now):
+    """diag.txt: which phones sent navigation packets, one line a minute and only while idle packets were ignored or
+    more than one phone sends."""
+    if now - self.senders_time >= 60.:
+      senders, held = self.senders, self.held_count
+      self.senders, self.senders_time, self.held_count = {}, now, 0
+      if held > 0 or len(senders) > 1:
+        try:
+          from selfdrive.carrot.tools.drivelog import diag_write
+          diag_write("navi senders in 60 s: %s, idle packets ignored %d" % (
+            ", ".join("%s guide %d idle %d ports %s" % (ip, n[0], n[1], sorted(n[2])) for ip, n in senders.items()), held))
+        except Exception as e:
+          print("navi senders log error:", e)
+    if addr[0] in self.senders or len(self.senders) < 8:
+      n = self.senders.setdefault(addr[0], [0, 0, set()])
+      n[0] += dist is not None
+      n[1] += bool(idle)
+      if len(n[2]) < 4:
+        n[2].add(addr[1])
+
   def carrot_recv(self, sock):
-    """A carrot-protocol packet (7706): top-level Tmap SDK keys, used as the "apilot" object."""
+    """A carrot-protocol packet (7706): top-level Tmap SDK keys, used as the "apilot" object. False: ignored."""
     data, addr = sock.recvfrom(4096)
     json_obj = json.loads(data.decode())
     if not isinstance(json_obj, dict):
-      return
+      return True
+    if self.hold_idle(json_obj, addr):
+      return False
     if self.carrot_addr is None or self.carrot_addr[0] != addr[0]:
       print("carrot navi app:", addr)
     self.carrot_addr = addr
@@ -246,6 +323,7 @@ class RoadLimitSpeedServer:
       self.json_carrot = json_obj
     finally:
       self.lock.release()
+    return True
 
   def get_tmap_val(self, key, default=None):
     """Tmap SDK keys (nTBTTurnType, nSdiType ...): from the carrot-protocol app while it sends (kept apart from
@@ -281,6 +359,8 @@ class RoadLimitSpeedServer:
   def udp_recv(self, sock, wait_time, carrot_sock=None):
     """sock: the NDA app socket (843), None when NDA is not used; carrot_sock: 7706."""
     ret = False
+    self.held = False
+    carrot_ret = False
     try:
       socks = [s for s in (sock, carrot_sock) if s is not None]
       if not socks:
@@ -289,12 +369,14 @@ class RoadLimitSpeedServer:
       ready = select.select(socks, [], [], wait_time)
       ret = bool(ready[0])
       if ret and carrot_sock is not None and carrot_sock in ready[0]:
+        carrot_ret = True
         try:
-          self.carrot_recv(carrot_sock)
+          carrot_ret = self.carrot_recv(carrot_sock)
+          self.held = not carrot_ret
         except Exception as e:
           print("carrot recv error:", e)
         if sock is None or sock not in ready[0]:
-          return True
+          return carrot_ret
       if ret:
         data, self.remote_addr = sock.recvfrom(2048)
         json_obj = json.loads(data.decode())
@@ -341,8 +423,12 @@ class RoadLimitSpeedServer:
             self.last_updated = sec_since_boot()
 
           if 'apilot' in json_obj:
-            self.json_apilot = json_obj['apilot']
-            self.last_updated_apilot = sec_since_boot()
+            if self.hold_idle(json_obj['apilot'], self.remote_addr):
+              self.held = True
+              ret = carrot_ret
+            else:
+              self.json_apilot = json_obj['apilot']
+              self.last_updated_apilot = sec_since_boot()
 
         finally:
           self.lock.release()
@@ -542,7 +628,7 @@ def main():
         xIndex = value_int
 
         now = sec_since_boot()
-        if ret:
+        if ret or server.held:   # held: an ignored idle packet keeps the last values, the distances go on counting down
           prev_recvTime = now
 
         #print(atype, value)
@@ -550,6 +636,7 @@ def main():
         if CS is not None:
           delta_dist = CS.totalDistance - totalDistance
           totalDistance = CS.totalDistance
+          server.odo = totalDistance
           if CS.gasPressed:
             xBumpDistance = -1
             if xSignType == 124:
