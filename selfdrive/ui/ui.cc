@@ -49,9 +49,11 @@ int get_path_length_idx(const cereal::XYZTData::Reader &line, const float path_h
 void update_leads(UIState *s, const cereal::RadarState::Reader &radar_state, const cereal::XYZTData::Reader &line) {
   for (int i = 0; i < 2; ++i) {
     auto lead_data = (i == 0) ? radar_state.getLeadOne() : radar_state.getLeadTwo();
+    s->scene.lead_vertex_ok[i] = false;
     if (lead_data.getStatus()) {
       float z = line.getZ()[get_path_length_idx(line, lead_data.getDRel())];
-      calib_frame_to_full_frame(s, lead_data.getDRel(), -lead_data.getYRel(), z + 1.22, &s->scene.lead_vertices[i]);
+      // optech 2026-12-22: 화면 밖이라 못 옮기면 예전 값이 남으니, 이번에 옮겼는지 같이 기억 (주행 화면 앞차 칸이 씀)
+      s->scene.lead_vertex_ok[i] = calib_frame_to_full_frame(s, lead_data.getDRel(), -lead_data.getYRel(), z + 1.22, &s->scene.lead_vertices[i]);
     }
   }
 }

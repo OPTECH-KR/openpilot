@@ -21,7 +21,7 @@ from openpilot.selfdrive.car.gm.values import gm_cruise_rule, gm_bolt_pedal
 from openpilot.selfdrive.car.hyundai import pedal as hkg_pedal
 from openpilot.selfdrive.controls.lib.lateral_planner import CAMERA_OFFSET
 from openpilot.selfdrive.controls.lib.drive_helpers import VCruiseHelper, get_lag_adjusted_curvature, V_CRUISE_MAX, \
-                                                           V_CRUISE_MIN
+                                                           V_CRUISE_MIN, V_CRUISE_UNSET
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl, MIN_LATERAL_CONTROL_SPEED
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
@@ -37,7 +37,7 @@ from openpilot.selfdrive.controls.lib.optech_speed_up import OptechSpeedUp, NAVI
 from openpilot.selfdrive.controls.lib.optech_brake_resume import OptechBrakeResume, resume_car
 from openpilot.selfdrive.controls.lib.blinker_steer_pause import BlinkerSteerPause
 from openpilot.selfdrive.controls.lib.optech_resume import StandstillResumeGate
-from openpilot.selfdrive.controls.lib.optech_steer_engage import SteerEngage, MAIN_OFF_OK
+from openpilot.selfdrive.controls.lib.optech_steer_engage import SteerEngage, MAIN_OFF_OK, SRC_LFA, SRC_MAIN
 from openpilot.selfdrive.controls.lib.optech_speed_cam_haptic import SPEED_CAMERA_HAPTIC_FRAMES, speed_camera_haptic
 from openpilot.system.hardware import HARDWARE, TICI
 
@@ -259,7 +259,7 @@ class Controls:
       main_steer=self.scc2_main or self.ray_pedal or gm_rule,
       press_main=is_hkg and self.CP.openpilotLongitudinalControl and not self.scc2_main and
                  not (self.CP.flags & HyundaiFlags.NON_SCC),
-      main_needs_press=gm_rule)
+      main_needs_press=gm_rule, main_off_keeps=self.bolt_pedal)
     self.steer_only_engaged = False  # the last engage came from it (steering only)
     if self.steer_engage.auto_on:
       self.ray_auto_engage = False  # '자동 조향' replaces 오토인게이지 (both: steering only 2 s after D)
@@ -425,7 +425,9 @@ class Controls:
 
     # Block resume if cruise never previously enabled
     resume_pressed = any(be.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for be in CS.buttonEvents)
-    if not self.CP.pcmCruise and not self.v_cruise_helper.v_cruise_initialized and resume_pressed:
+    # (Bolt EV comma pedal: RES without a set speed takes the current speed, clear_set_speed)
+    if not self.CP.pcmCruise and not self.v_cruise_helper.v_cruise_initialized and resume_pressed and \
+       not getattr(self, "bolt_pedal", False):
       self.events.add(EventName.resumeBlocked)
 
     # Disable on rising edge of accelerator or brake. Also disable on brake when speed > 0
@@ -834,15 +836,23 @@ class Controls:
           else:
             self.state = State.enabled
           self.current_alert_types.append(ET.ENABLE)
+          bolt_pedal = getattr(self, "bolt_pedal", False)
+          if steer_src in (SRC_MAIN, SRC_LFA):
+            # 2026-12-22 the driver's own button (cruise main / LFA button) = steering only with the same engage sound as
+            # SET, every car (sunnypilot MADS lkasEnable). By itself ('자동 조향', 오토인게이지, back in D): silent as before
+            self.events.add(EventName.buttonEnable)
           # back from R: the set speed stays what it was before (RES brings it back). Steering only from the cruise
           # main / LFA button / '자동 조향' (optech_steer_engage): no set speed now either - SET sets the current speed,
           # RES the one from before (none yet after start: '처음에는 SET 버튼으로 시작하세요')
-          if not ((self.gear_resumed and self.v_cruise_helper.v_cruise_initialized) or self.steer_only_engaged):
+          if not ((self.gear_resumed and (self.v_cruise_helper.v_cruise_initialized or bolt_pedal)) or
+                  self.steer_only_engaged):
             self.v_cruise_helper.initialize_v_cruise(CS, self.experimental_mode)
 
     # Check if openpilot is engaged and actuators are enabled
     self.enabled = self.state in ENABLED_STATES
     self.active = self.state in ACTIVE_STATES
+    if getattr(self, "bolt_pedal", False) and not self.enabled:
+      self.clear_set_speed()
     long_on_before = not self.long_paused
     self.update_long_pause(CS, was_enabled)
     self.optech_brake_resume_step(CS, long_on_before)  # HKG > 브레이크 후 다시 켜기 / 악셀로 다시 켜기
@@ -851,6 +861,14 @@ class Controls:
     # steering from the LFA button / '자동 조향' with the car's cruise main still off: the car interface skips the
     # main-off disengage (wrongCarMode, pcmDisable) and the cruise button's cancel (interfaces.py, hyundai interface.py)
     self.CI.optech_steer_hold = self.steer_engage.hold(self.enabled)
+
+  def clear_set_speed(self):
+    """Bolt EV comma pedal (2026-12-22, tester 엘살: 85 km/h came back after everything had been turned off and the car
+    sped up to it): once openpilot is off, or the cruise main button made it steering only, the set speed is gone. SET
+    and RES then both start at the current speed (initialize_v_cruise). RES after the brake (openpilot stayed on)
+    still brings the set speed back."""
+    self.v_cruise_helper.v_cruise_kph = V_CRUISE_UNSET
+    self.v_cruise_helper.v_cruise_cluster_kph = V_CRUISE_UNSET
 
   def car_main_on(self, CS):
     """The car's own cruise main for optech_steer_engage: the Ray pedal's stock cruise control ready / on, the SCC 롱컨
@@ -902,6 +920,16 @@ class Controls:
           cloudlog.info(f"optech cruise: {'Ray' if self.ray_pedal else 'Bolt'} pedal engaged steering only ({why})")
       return
 
+    if bolt_pedal and getattr(self.CI, "pedal_main_steer", False):
+      # the cruise main button while on with the car's main off (gm interface cruise_rule_events): steering only, with
+      # the engage sound; the car's main comes on with it, the next press turns all off
+      self.long_paused = True
+      self.clear_set_speed()
+      self.events.add(EventName.buttonEnable)
+      self.current_alert_types.append(ET.ENABLE)
+      self.steer_diag(f"켜진 채 크루즈 메인 -> 조향만 ({CS.vEgo * 3.6:.0f} km/h)")
+      return
+
     if not self.long_paused:
       cancel = any(be.type == ButtonType.cancel and be.pressed for be in CS.buttonEvents)
       brake = (CS.brakePressed and (not self.CS_prev.brakePressed or not CS.standstill)) or \
@@ -933,6 +961,8 @@ class Controls:
         self.long_paused = False
         self.v_cruise_helper.initialize_v_cruise(CS, self.experimental_mode)  # SET: current speed, RES: the last one
         self.current_alert_types.append(ET.ENABLE)  # engage sound (buttonEnable on this release)
+        if not self.events.contains(ET.ENABLE):
+          self.events.add(EventName.buttonEnable)  # GM adds it on the RES press, not on this release: no sound before
         cloudlog.info(f"optech cruise: {'RES' if released[0] == ButtonType.accelCruise else 'SET'} -> speed control on "
                       f"at {self.v_cruise_helper.v_cruise_kph:.0f} km/h")
 

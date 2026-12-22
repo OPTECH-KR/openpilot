@@ -16,7 +16,9 @@ not done yet), not the Porter II EV comma pedal (its own panda mode).
 - GM (gm/values.gm_cruise_rule, every GM car): the car's cruise main (ECMEngineStatus.CruiseMainOn) turning on within
   1 s after the driver's cruise main button engages steering only, with the car's ACC / regular cruise and with openpilot
   long alike. The Bolt EV comma pedal too since 2026-12-18 (carstate car_main_on; SET / RES give the pedal's speed
-  control only with the main off, controlsd pedal_long_block). The two switches below are Hyundai only for now.
+  control only with the main off, controlsd pedal_long_block); there the main button pressed while openpilot is on
+  with the main off does not turn all off (steering only, gm interface pedal_main_steer), so a main coming on right
+  after a CANCEL is a request too (main_off_keeps, 2026-12-22). The two switches below are Hyundai only for now.
 - '조향 버튼으로 조향 켜기' (OptechSteerButton, default off): the LFA button (BCM_PO_11 913; cars without it: CLU13 lane
   button) - off -> steering only, steering only -> off, speed control on -> nothing.
 - '자동 조향' (OptechAutoSteer, default off): steering only 2 s after D (once per start). It replaces the Ray
@@ -46,18 +48,21 @@ MAIN_OFF_OK = (SRC_LFA, SRC_AUTO)
 
 class SteerEngage:
   def __init__(self, panda_ok, steer_button=False, auto_steer=False, main_steer=False, press_main=False,
-               main_needs_press=False):
+               main_needs_press=False, main_off_keeps=False):
     """panda_ok: the panda lets steering run without SET / RES (spst: the cruise button rule cars, not CAN FD).
     main_steer: the car's cruise main state engages steering only (SCC 롱컨 개조, Ray pedal, GM);
     press_main: the cruise main button press does (openpilot long with the radar off);
     main_needs_press: with main_steer, only a main turning on within 1 s after the driver's cruise main button (GM:
-    the car's own main changes are no request)."""
+    the car's own main changes are no request);
+    main_off_keeps: the cruise main button pressed while on with the main off never turns all off (Bolt EV pedal), so
+    only a main coming on while openpilot is on is no request."""
     self.panda_ok = bool(panda_ok)
     self.button_on = bool(steer_button) and self.panda_ok
     self.auto_on = bool(auto_steer) and self.panda_ok
     self.main_steer = bool(main_steer) and self.panda_ok
     self.press_main = bool(press_main) and self.panda_ok and not self.main_steer
     self.main_needs_press = bool(main_needs_press)
+    self.main_off_keeps = bool(main_off_keeps)
     self.main_held_frame = -100000  # last frame the driver's cruise main button was down
     self.frame = 0
     self.lfa_press = False
@@ -88,8 +93,8 @@ class SteerEngage:
       # the cruise button pressed while openpilot was on with the main off turns everything off (interface.py
       # buttonCancel, unchanged) and the same press brings the car's main on 0.1-0.3 s later: that is no request
       pressed = not self.main_needs_press or self.frame - self.main_held_frame <= int(MAIN_ARM_TIME / DT)
-      if main_on and self.main_prev is False and self.frame - self.on_main_off_frame > int(MAIN_ARM_TIME / DT) and \
-         pressed:
+      was_on = enabled if self.main_off_keeps else self.frame - self.on_main_off_frame <= int(MAIN_ARM_TIME / DT)
+      if main_on and self.main_prev is False and not was_on and pressed:
         self.main_arm = int(MAIN_ARM_TIME / DT)
       elif not main_on:
         self.main_arm = 0

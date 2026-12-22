@@ -248,6 +248,7 @@ class LongitudinalMpc:
     self.mode = mode
     self.solver = AcadosOcpSolverCython(MODEL_NAME, ACADOS_SOLVER_TYPE, N)
     self.stop_distance_offset = 0.  # optech 앞차 뒤 정지 거리 - STOP_DISTANCE (m)
+    self.follow_extra = 0.  # optech 앞차와의 거리 더하기 (s, set by the planner, optech_follow.py)
     self.reset()
     self.source = SOURCES[2]
 
@@ -360,6 +361,7 @@ class LongitudinalMpc:
     # t_follow = get_T_FOLLOW(personality)
     v_ego = self.x0[1]
     t_follow = get_T_FOLLOW(personality) if not use_df_tune else get_dynamic_follow(v_ego, personality)
+    t_follow += self.follow_extra
     self.status = radarstate.leadOne.status or radarstate.leadTwo.status
 
     lead_xv_0 = self.process_lead(radarstate.leadOne)

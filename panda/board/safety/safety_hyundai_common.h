@@ -135,6 +135,11 @@ void hyundai_common_cruise_buttons_check(const int cruise_button, const int main
     bool res = (cruise_button != HYUNDAI_BTN_RESUME) && (cruise_button_prev == HYUNDAI_BTN_RESUME);
     if (set || res) {
       controls_allowed = true;
+      // optech 2026-12-22 (optech-hkg 2789780a8, Soul EV '제어 판단 불일치'; StarPilot resets here too): after all off by
+      // the cruise (main) button controls_allowed stays on (steering-only rule) while main.c counts 1 Hz ticks of
+      // controls_allowed && !heartbeat_engaged. A SET / RES within ~3 s then met the 3rd tick before openpilot's
+      // heartbeat said engaged, and the panda dropped what the button had just allowed: start the count again
+      heartbeat_engaged_mismatches = 0U;
     }
 
     // exit controls on cancel press

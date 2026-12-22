@@ -29,7 +29,7 @@ msgstr "즉시 핸들 잡으세요"
 #: ../selfdrive/controls/lib/events.py:171
 #, fuzzy
 msgid "openpilot will disengage"
-msgstr "오픈파일럿 사용불가"
+msgstr "오픈파일럿이 꺼집니다"
 
 #: ../selfdrive/controls/lib/events.py:198
 msgid "Always keep hands on wheel and eyes on road"
@@ -75,13 +75,13 @@ msgstr "GPS 신호 약함"
 
 #: ../selfdrive/controls/lib/events.py:261
 msgid "Hardware malfunctioning if sky is visible"
-msgstr ""
+msgstr "하늘이 보이는데도 이러면 기기 고장"
 
 #: ../selfdrive/controls/lib/events.py:269
 #: ../selfdrive/controls/lib/events.py:678
 #, fuzzy
 msgid "Out of Storage"
-msgstr "저장공간 부족"
+msgstr "저장 공간 부족"
 
 #: ../selfdrive/controls/lib/events.py:269
 #, python-format
@@ -91,22 +91,22 @@ msgstr ""
 #: ../selfdrive/controls/lib/events.py:275
 #, python-brace-format
 msgid "Speed Error: {err:.1f} m/s"
-msgstr ""
+msgstr "속도 오차 {err:.1f} m/s"
 
 #: ../selfdrive/controls/lib/events.py:276
 #: ../selfdrive/controls/lib/events.py:806
 msgid "Posenet Speed Invalid"
-msgstr ""
+msgstr "영상 속도 추정 이상"
 
 #: ../selfdrive/controls/lib/events.py:282
 #: ../selfdrive/controls/lib/events.py:783
 msgid "Process Not Running"
-msgstr ""
+msgstr "프로그램 일부가 멈춤"
 
 #: ../selfdrive/controls/lib/events.py:288
 #, fuzzy
 msgid "Communication Issue Between Processes"
-msgstr "프로세스 간 통신 오류가 있습니다"
+msgstr "기기 내부 통신 문제"
 
 #: ../selfdrive/controls/lib/events.py:294
 #: ../selfdrive/controls/lib/events.py:571
@@ -133,16 +133,16 @@ msgstr "시스템이 과열되었습니다"
 #: ../selfdrive/controls/lib/events.py:313
 #, fuzzy
 msgid "Low Memory"
-msgstr "배터리 부족"
+msgstr "메모리 부족"
 
 #: ../selfdrive/controls/lib/events.py:313
 #, python-format, python-brace-format
 msgid "{memory_usage_percent}% used"
-msgstr ""
+msgstr "{memory_usage_percent}% 사용"
 
 #: ../selfdrive/controls/lib/events.py:318
 msgid "High CPU Usage"
-msgstr ""
+msgstr "처리 부하 높음"
 
 #: ../selfdrive/controls/lib/events.py:318
 #, python-format
@@ -154,36 +154,36 @@ msgstr ""
 #: ../selfdrive/controls/lib/events.py:796
 #, fuzzy
 msgid "Driving Model Lagging"
-msgstr "주행 모델 지연"
+msgstr "주행 판단 지연"
 
 #: ../selfdrive/controls/lib/events.py:322
 #, python-format, python-brace-format
 msgid "{frame_drop_perc:.1f}% frames dropped"
-msgstr ""
+msgstr "화면 {frame_drop_perc:.1f}% 누락"
 
 #: ../selfdrive/controls/lib/events.py:326
 #, fuzzy
 msgid "Enable Adaptive Cruise to Engage"
-msgstr "어댑티브 크루즈를 활성화하세요"
+msgstr "크루즈 버튼을 켜야 시작할 수 있습니다"
 
 #: ../selfdrive/controls/lib/events.py:328
 #, fuzzy
 msgid "Enable Main Switch to Engage"
-msgstr "개발자 설정에서 커뮤니티 기능을 활성화하세요"
+msgstr "크루즈 메인 버튼을 켜야 시작할 수 있습니다"
 
 #: ../selfdrive/controls/lib/events.py:335
 #, python-brace-format
 msgid "Gas: {gas_percent}%, Steer: {steer_percent}%"
-msgstr ""
+msgstr "가속 {gas_percent}%, 조향 {steer_percent}%"
 
 #: ../selfdrive/controls/lib/events.py:339
 #: ../selfdrive/controls/lib/events.py:352
 msgid "Joystick Mode"
-msgstr ""
+msgstr "조이스틱 모드"
 
 #: ../selfdrive/controls/lib/events.py:356
 msgid "System Initializing"
-msgstr ""
+msgstr "시스템 준비 중"
 
 #: ../selfdrive/controls/lib/events.py:360
 msgid "Be ready to take over at any time"
@@ -205,7 +205,7 @@ msgstr "미인식 차량"
 
 #: ../selfdrive/controls/lib/events.py:380
 msgid "Check comma power connections"
-msgstr ""
+msgstr "전원 연결을 확인하세요"
 
 #: ../selfdrive/controls/lib/events.py:385
 #: ../selfdrive/controls/lib/events.py:402
@@ -215,7 +215,7 @@ msgstr "대시캠 모드"
 #: ../selfdrive/controls/lib/events.py:390
 #, fuzzy
 msgid "Stock LKAS is on"
-msgstr "차량의 LKAS 기능이 켜져 있습니다"
+msgstr "차량 차로 유지 기능이 켜져 있음"
 
 #: ../selfdrive/controls/lib/events.py:391
 msgid "Turn off stock LKAS to engage"
@@ -253,13 +253,13 @@ msgstr "조향제어가 일시적으로 비활성화 되었습니다"
 #: ../selfdrive/controls/lib/events.py:457
 #: ../selfdrive/controls/lib/events.py:465
 msgid "Pay Attention"
-msgstr ""
+msgstr "앞을 보세요"
 
 #: ../selfdrive/controls/lib/events.py:466
 #: ../selfdrive/controls/lib/events.py:474
 #, fuzzy
 msgid "Driver Distracted"
-msgstr "운전자 전방주시 불안"
+msgstr "운전자 주의 분산"
 
 #: ../selfdrive/controls/lib/events.py:473
 #: ../selfdrive/controls/lib/events.py:497
@@ -297,40 +297,40 @@ msgstr "출발하려면 RES(재개) 버튼을 누르세요"
 #: ../selfdrive/controls/lib/events.py:525
 #, fuzzy
 msgid "Steer Left to Start Lane Change Once Safe"
-msgstr "차선 변경을 위해 핸들을 좌측으로 살짝 돌리세요"
+msgstr "안전하면 핸들을 왼쪽으로 살짝 밀어 차로 변경"
 
 #: ../selfdrive/controls/lib/events.py:533
 #, fuzzy
 msgid "Steer Right to Start Lane Change Once Safe"
-msgstr "차선 변경을 위해 핸들을 우측으로 살짝 돌리세요"
+msgstr "안전하면 핸들을 오른쪽으로 살짝 밀어 차로 변경"
 
 #: ../selfdrive/controls/lib/events.py:541
 #, fuzzy
 msgid "Car Detected in Blindspot"
-msgstr "측면 차량 접근 중"
+msgstr "옆 차로에 차량이 있습니다"
 
 #: ../selfdrive/controls/lib/events.py:549
 #, fuzzy
 msgid "Changing Lanes"
-msgstr "차선 변경 중"
+msgstr "차로 변경 중"
 
 #: ../selfdrive/controls/lib/events.py:557
 msgid "Take Control"
-msgstr ""
+msgstr "직접 운전하세요"
 
 #: ../selfdrive/controls/lib/events.py:558
 msgid "Turn Exceeds Steering Limit"
-msgstr ""
+msgstr "커브가 조향 한계를 넘습니다"
 
 #: ../selfdrive/controls/lib/events.py:565
 #, fuzzy
 msgid "Fan Malfunction"
-msgstr "하네스 오작동"
+msgstr "냉각 팬 고장"
 
 #: ../selfdrive/controls/lib/events.py:565
 #: ../selfdrive/controls/lib/events.py:583
 msgid "Likely Hardware Issue"
-msgstr ""
+msgstr "기기 고장 가능성"
 
 #: ../selfdrive/controls/lib/events.py:572
 #, fuzzy
@@ -355,12 +355,12 @@ msgstr "메모리 부족: 장치를 재시작하세요"
 #: ../selfdrive/controls/lib/events.py:583
 #, fuzzy
 msgid "GPS Malfunction"
-msgstr "하네스 오작동"
+msgstr "GPS 고장"
 
 #: ../selfdrive/controls/lib/events.py:609
 #, fuzzy
 msgid "Cancel Pressed"
-msgstr "시작 중 페달 밟음"
+msgstr "취소 버튼 눌림"
 
 #: ../selfdrive/controls/lib/events.py:614
 msgid "Brake Hold Active"
@@ -374,7 +374,7 @@ msgstr "주차 브레이크가 걸려 있습니다"
 #: ../selfdrive/controls/lib/events.py:624
 #, fuzzy
 msgid "Pedal Pressed"
-msgstr "시작 중 페달 밟음"
+msgstr "페달 밟음"
 
 #: ../selfdrive/controls/lib/events.py:630
 #, fuzzy
@@ -389,22 +389,22 @@ msgstr "처음에는 SET 버튼으로 시작하세요"
 #: ../selfdrive/controls/lib/events.py:663
 #, fuzzy
 msgid "Adaptive Cruise Disabled"
-msgstr "크루즈 모드 꺼짐"
+msgstr "크루즈 꺼짐"
 
 #: ../selfdrive/controls/lib/events.py:672
 #: ../selfdrive/controls/lib/events.py:673
 msgid "Vehicle Steering Time Limit"
-msgstr ""
+msgstr "차량 조향 시간 한도"
 
 #: ../selfdrive/controls/lib/events.py:687
 #: ../selfdrive/controls/lib/events.py:691
 #: ../selfdrive/controls/lib/events.py:692
 msgid "Sensor Data Invalid"
-msgstr ""
+msgstr "센서 값 이상"
 
 #: ../selfdrive/controls/lib/events.py:688
 msgid "Ensure device is mounted securely"
-msgstr ""
+msgstr "기기를 단단히 고정하세요"
 
 #: ../selfdrive/controls/lib/events.py:700
 #: ../selfdrive/controls/lib/events.py:701
@@ -467,23 +467,23 @@ msgstr "배터리 부족"
 
 #: ../selfdrive/controls/lib/events.py:767
 msgid "Communication Issue between Processes"
-msgstr "프로세스 간 통신 오류가 있습니다"
+msgstr "기기 내부 통신 문제"
 
 #: ../selfdrive/controls/lib/events.py:771
 #: ../selfdrive/controls/lib/events.py:772
 #, fuzzy
 msgid "Low Communication Rate between Processes"
-msgstr "프로세스 간 통신 오류가 있습니다"
+msgstr "기기 내부 통신 느림"
 
 #: ../selfdrive/controls/lib/events.py:776
 #, fuzzy
 msgid "Controls Lagging"
-msgstr "차량제어 불가"
+msgstr "제어 지연"
 
 #: ../selfdrive/controls/lib/events.py:777
 #, fuzzy
 msgid "Controls Process Lagging: Reboot Your Device"
-msgstr "메모리 부족: 장치를 재시작하세요"
+msgstr "제어 지연: 기기를 다시 켜세요"
 
 #: ../selfdrive/controls/lib/events.py:787
 #: ../selfdrive/controls/lib/events.py:788
@@ -493,7 +493,7 @@ msgstr "레이더 오류: 차량을 재시작하세요"
 #: ../selfdrive/controls/lib/events.py:813
 #: ../selfdrive/controls/lib/events.py:814
 msgid "Device Fell Off Mount"
-msgstr ""
+msgstr "기기가 거치대에서 떨어짐"
 
 #: ../selfdrive/controls/lib/events.py:818
 #: ../selfdrive/controls/lib/events.py:820
@@ -514,30 +514,30 @@ msgstr "크루즈 오류: 시작을 위해 차량을 재시작하세요"
 #: ../selfdrive/controls/lib/events.py:836
 #: ../selfdrive/controls/lib/events.py:837
 msgid "Controls Mismatch"
-msgstr ""
+msgstr "제어 판단 불일치"
 
 #: ../selfdrive/controls/lib/events.py:841
 msgid "Camera CRC Error - Road"
-msgstr ""
+msgstr "앞 카메라 신호 오류"
 
 #: ../selfdrive/controls/lib/events.py:847
 msgid "Camera CRC Error - Road Fisheye"
-msgstr ""
+msgstr "광각 카메라 신호 오류"
 
 #: ../selfdrive/controls/lib/events.py:853
 msgid "Camera CRC Error - Driver"
-msgstr ""
+msgstr "운전자 카메라 신호 오류"
 
 #: ../selfdrive/controls/lib/events.py:861
 #: ../selfdrive/controls/lib/events.py:862
 #: ../selfdrive/controls/lib/events.py:863
 #, fuzzy
 msgid "USB Error: Reboot Your Device"
-msgstr "메모리 부족: 장치를 재시작하세요"
+msgstr "USB 오류: 기기를 다시 켜세요"
 
 #: ../selfdrive/controls/lib/events.py:871
 msgid "CAN Error"
-msgstr ""
+msgstr "차량 통신(CAN) 오류"
 
 #: ../selfdrive/controls/lib/events.py:873
 #: ../selfdrive/controls/lib/events.py:877
@@ -546,16 +546,16 @@ msgstr "CAN 오류: CAN 신호를 확인하세요"
 
 #: ../selfdrive/controls/lib/events.py:881
 msgid "CAN Bus Disconnected"
-msgstr ""
+msgstr "차량 통신(CAN) 끊김"
 
 #: ../selfdrive/controls/lib/events.py:883
 msgid "CAN Bus Disconnected: Likely Faulty Cable"
-msgstr ""
+msgstr "차량 통신(CAN) 끊김: 케이블 문제 가능성"
 
 #: ../selfdrive/controls/lib/events.py:887
 #, fuzzy
 msgid "CAN Bus Disconnected: Check Connections"
-msgstr "CAN 오류: CAN 신호를 확인하세요"
+msgstr "차량 통신(CAN) 끊김: 연결을 확인하세요"
 
 #: ../selfdrive/controls/lib/events.py:891
 #: ../selfdrive/controls/lib/events.py:893
@@ -585,7 +585,7 @@ msgstr "크루즈 꺼짐"
 #: ../selfdrive/controls/lib/events.py:916
 #: ../selfdrive/controls/lib/events.py:917
 msgid "Planner Solution Error"
-msgstr ""
+msgstr "주행 계획 계산 오류"
 
 #: ../selfdrive/controls/lib/events.py:925
 #: ../selfdrive/controls/lib/events.py:926
@@ -613,7 +613,7 @@ msgstr "속도가 너무 높습니다"
 
 #: ../selfdrive/controls/lib/events.py:942
 msgid "Model uncertain at this speed"
-msgstr ""
+msgstr "이 속도에서는 판단이 불확실합니다"
 
 #: ../selfdrive/controls/lib/events.py:945
 msgid "Slow down to engage"
@@ -622,25 +622,25 @@ msgstr "시작을 위해 차량의 속도를 낮추세요"
 #: ../selfdrive/controls/lib/events.py:954
 #, fuzzy
 msgid "LKAS Disabled: Enable LKAS to engage"
-msgstr "LKAS 오류: 시작을 위해 차량을 재시작하세요"
+msgstr "차로 유지 기능을 켜야 쓸 수 있습니다"
 
 #: ../selfdrive/controls/lib/events.py:955
 msgid "LKAS Disabled"
-msgstr ""
+msgstr "차로 유지 기능 꺼짐"
 
 #: ../selfdrive/controls/lib/events.py:959
 msgid "Vehicle Sensors Invalid"
-msgstr ""
+msgstr "차량 센서 값 이상"
 
 #: ../selfdrive/controls/lib/events.py:960
 #: ../selfdrive/controls/lib/events.py:961
 msgid "Vehicle Sensors Calibrating"
-msgstr ""
+msgstr "차량 센서 맞추는 중"
 
 #: ../selfdrive/controls/lib/events.py:960
 #, fuzzy
 msgid "Drive to Calibrate"
-msgstr "운전자 전방주시 불안"
+msgstr "달리면 저절로 맞춰집니다"
 
 #, fuzzy
 #~ msgid "Adjusting to %(speed)s %(unit)s"
@@ -786,3 +786,11 @@ msgstr "운전자 전방주시 불안"
 
 msgid "Steer Unavailable Below {speed}"
 msgstr "{speed} 아래에서는 조향이 안 됩니다"
+
+# optech-spst 2026-11-26: texts the old file did not have (msgids as in events.py now)
+
+msgid "{full_perc}% full"
+msgstr "{full_perc}% 사용 중"
+
+msgid "{x}% used"
+msgstr "{x}% 사용"

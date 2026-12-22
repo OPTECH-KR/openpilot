@@ -123,7 +123,7 @@ void OnroadWindow::updateState(const UIState &s) {
     recorder->setVisible(show_record_btn);
   }
   // 2026-12-17: the REC holder spans the whole drive screen (it only places REC in the lower left) and took every
-  // touch, so dragonpilot's ACCEL / PERSNLY buttons under it never got a click (a tap opened the sidebar instead).
+  // touch, so dragonpilot's 가속 성향 / 차간거리 buttons under it never got a click (a tap opened the sidebar instead).
   // It now takes touches only on REC itself, none while REC is hidden; REC stays where it was.
   if (recorder) {
     QWidget *rw = recorder->parentWidget();
@@ -341,7 +341,7 @@ static void drawOnScreenButton(QPainter &p, const QPoint &center, const QBrush &
 
   // Optionally, draw subtext below the main text
   if (!bottom.isEmpty()) {
-    p.setFont(InterFont(20, QFont::DemiBold));
+    p.setFont(InterFont(26, QFont::DemiBold));
     p.setPen(Qt::white);
 
     QRect bottomTextRect(center.x() - btn_size / 2, center.y() - btn_size * 0.2, btn_size, btn_size);
@@ -363,12 +363,25 @@ PersonalityButton::PersonalityButton(QWidget *parent) : QPushButton(parent) {
   setFixedSize(btn_size, btn_size);
   setVisible(false);
 
-  val = std::atoi(Params().get("LongitudinalPersonality").c_str());
+  refresh();
   updateText();
   QObject::connect(this, &QPushButton::clicked, this, &PersonalityButton::changeMode);
 }
 
+// optech 2026-12-22 (Ray EV tester): 속도 탭 '주행 성향' and the web page change this too. The button kept the value it
+// read when the screen started, so after '가깝게' in the menu it still showed the old one and a press jumped to '멀리'
+void PersonalityButton::refresh() {
+  const std::string cur = params.get("LongitudinalPersonality");
+  if (cur.empty()) return;
+  const int v = std::clamp(std::atoi(cur.c_str()), VAL_MIN, VAL_MAX);
+  if (v != val) {
+    val = v;
+    updateText();
+  }
+}
+
 void PersonalityButton::changeMode() {
+  refresh();  // step from the setting in use now
   val += 1;
   val = val > VAL_MAX ? VAL_MIN : val;
   updateText();
@@ -380,42 +393,48 @@ void PersonalityButton::updateState(const UIState &s) {
   bool available = cp.getOpenpilotLongitudinalControl() && s.scene.dp_long_personality_btn;
   setVisible(available);
   if (available) {
+    if (s.sm->frame % UI_FREQ == 0) refresh();  // once a second
     update();
   }
 }
 
+// optech 2026-12-22 (Ray EV tester): 'A Aggressive / PERSNLY' read as a driving style apart from 차간거리, but it is the
+// same setting (openpilot's personality picks the following time). Now the menu's own words, the number = the lit steps
+// of the '차간 거리' box above
 void PersonalityButton::updateText() {
-  switch (val) {
-    case 0:
-      top = "A";
-      main = tr("Aggressive");
-      return;
-    case 1:
-      top = "S";
-      main = tr("Standard");
-      return;
-    case 2:
-      top = "R";
-      main = tr("Relaxed");
-      return;
-  }
+  static const QString names[] = {"가깝게", "보통", "멀리"};
+  const int i = std::clamp((int)val, 0, 2);
+  top = QString::number(i + 1);
+  main = names[i];
 }
 
 void PersonalityButton::paintEvent(QPaintEvent *event) {
   QPainter p(this);
-  drawOnScreenButton(p, QPoint(btn_size / 2, btn_size / 2), QColor(0, 0, 0, 166), isDown() ? 0.6 : 1.0, main, "PERSNLY", top);
+  drawOnScreenButton(p, QPoint(btn_size / 2, btn_size / 2), QColor(0, 0, 0, 166), isDown() ? 0.6 : 1.0, main, "차간거리", top);
 }
 
 AccelButton::AccelButton(QWidget *parent) : QPushButton(parent) {
   setFixedSize(btn_size, btn_size);
   setVisible(false);
 
-  val = std::atoi(Params().get("dp_long_accel_profile").c_str());
+  refresh();
   updateText();
   QObject::connect(this, &QPushButton::clicked, this, &AccelButton::changeMode);
 }
 
+// optech 2026-12-22: like PersonalityButton::refresh, for 속도 탭 '가속 성향'
+void AccelButton::refresh() {
+  const std::string cur = params.get("dp_long_accel_profile");
+  if (cur.empty()) return;
+  const int v = std::clamp(std::atoi(cur.c_str()), VAL_MIN, VAL_MAX);
+  if (v != val) {
+    val = v;
+    updateText();
+  }
+}
+
 void AccelButton::changeMode() {
+  refresh();
   val += 1;
   val = val > VAL_MAX ? VAL_MIN : val;
   Params().put("dp_long_accel_profile", std::to_string(val));
@@ -427,6 +446,7 @@ void AccelButton::updateState(const UIState &s) {
   bool available = cp.getOpenpilotLongitudinalControl() && s.scene.dp_long_accel_btn;
   setVisible(available);
   if (available) {
+    if (s.sm->frame % UI_FREQ == 0) refresh();
     update();
   }
 }
@@ -453,7 +473,7 @@ void AccelButton::updateText() {
 
 void AccelButton::paintEvent(QPaintEvent *event) {
   QPainter p(this);
-  drawOnScreenButton(p, QPoint(btn_size / 2, btn_size / 2), QColor(0, 0, 0, 166), isDown() ? 0.6 : 1.0, main, "ACCEL", top);
+  drawOnScreenButton(p, QPoint(btn_size / 2, btn_size / 2), QColor(0, 0, 0, 166), isDown() ? 0.6 : 1.0, main, "가속 성향", top);
 }
 
 // Window that shows camera view and variety of info drawn on top
@@ -1671,7 +1691,14 @@ void AnnotatedCameraWidget::drawOptechHud(QPainter &p) {
   drawOptechRadar(p);
 
   // ======================= lead: amber triangle + info under it (the info steps aside while a message box is up) ======
-  if (optech_lead) {
+  // optech 2026-12-22 (optech-hkg 0e18a5937, 사용자: 앞차 칸이 왜 구석에 붙어있지): 카메라 보정 전(시동 직후, 책상 위 기기)이나
+  // 앞차 위치를 화면에 못 옮긴 때는 위치 값이 처음 값(0,0)이나 예전 값이라 왼쪽 위에 겹쳐 그려졌음. 보정과 주행 모델을 이번
+  // 주행에 받았고 위치를 이번에 계산했을 때만 그림 (앞차 삼각형 drawLead 와 같은 조건)
+  const UIState *us = uiState();
+  const SubMaster &usm = *(us->sm);
+  const bool lead_pos_ok = us->worldObjectsVisible() && usm.rcv_frame("modelV2") > us->scene.started_frame &&
+                           usm.rcv_frame("radarState") > us->scene.started_frame && us->scene.lead_vertex_ok[0];
+  if (optech_lead && lead_pos_ok) {
     const QPointF &v = uiState()->scene.lead_vertices[0];
     const float x = std::clamp((float)v.x(), 300.f, width() - 300.f);
     const float y = std::clamp((float)v.y(), 300.f, height() - 230.f);
@@ -1696,7 +1723,7 @@ void AnnotatedCameraWidget::drawOptechHud(QPainter &p) {
       optech_txt(p, tag_x, tag_top + tag_h / 2, optech_lead_radar ? "레이더" : "카메라", 46, white, 0, 1);
     }
   }
-  if (optech_lead && !optech_msg_box) {
+  if (optech_lead && lead_pos_ok && !optech_msg_box) {
     const QPointF &v = uiState()->scene.lead_vertices[0];
     const float x = std::clamp((float)v.x(), 300.f, width() - 300.f);
     const float y = std::clamp((float)v.y(), 300.f, height() - 230.f);

@@ -7,7 +7,7 @@ from openpilot.common.conversions import Conversions as CV
 from openpilot.selfdrive.car import create_button_events, get_safety_config
 from openpilot.selfdrive.car.gm.radar_interface import RADAR_HEADER_MSG
 from openpilot.selfdrive.car.gm.values import CAR, CruiseButtons, CarControllerParams, EV_CAR, CAMERA_ACC_CAR, CanBus, CC_ONLY_CAR, GMFlags, ALT_ACC_CAR, \
-                                              gm_cruise_rule
+                                              gm_cruise_rule, gm_bolt_pedal
 from openpilot.selfdrive.car.interfaces import CarInterfaceBase, TorqueFromLateralAccelCallbackType, FRICTION_THRESHOLD
 from openpilot.selfdrive.controls.lib.drive_helpers import get_friction
 from openpilot.common.realtime import DT_CTRL
@@ -43,6 +43,11 @@ class CarInterface(CarInterfaceBase):
     self.main_press_edge = False     # the cruise main button went down this frame (controlsd optech_steer_engage)
     self.main_held = False           # ... is down now
     self.optech_steer_hold = False   # set by controlsd (optech_steer_engage.hold)
+    # Bolt EV comma pedal (2026-12-22, cruise_rule_events)
+    self.bolt_pedal = gm_bolt_pedal(CP)
+    self.pedal_main_steer = False    # the cruise main button pressed while on with the car's main off -> steering only
+    self.car_main_prev = False
+    self.main_cancel_wait = 0        # frames in which the car's main going off belongs to a press that turned all off
 
   @staticmethod
   def get_pid_accel_limits(CP, current_speed, cruise_speed):
@@ -489,7 +494,14 @@ class CarInterface(CarInterfaceBase):
     from the buttons. Steering only from the cruise main turning on is controlsd's optech_steer_engage (main_press_edge /
     main_held here, cruiseState.available = ECMEngineStatus.CruiseMainOn); speed control pausing on a short CANCEL or
     the brake with openpilot long is controlsd's update_long_pause; with the car's ACC / regular cruise the car does that
-    and openpilot keeps steering (no pcmDisable)."""
+    and openpilot keeps steering (no pcmDisable).
+    Bolt EV comma pedal with the car's cruise main OFF (SET / RES turned openpilot on; 2026-12-22 tester 엘살): the
+    cruise main button there turns the car's main ON: that is steering only (controlsd update_long_pause), not all off -
+    all off left the car's main on with openpilot off and it took two more presses to get steering back. The car's main
+    going off while openpilot is on = all off, as on the other GM cars. A short CANCEL
+    is the common rule above here too (the owner, 2026-12-22: no menu for all off at once)."""
+    pedal_main_off = self.bolt_pedal and not self.CS.car_main_on
+
     # CANCEL held 0.4 s -> all off (every frame while it stays held, so it also keeps openpilot from coming on)
     self.cancel_frames = self.cancel_frames + 1 if self.CS.cruise_buttons == CruiseButtons.CANCEL else 0
     if self.cancel_frames >= int(CANCEL_ALL_OFF_TIME / DT_CTRL):
@@ -499,9 +511,16 @@ class CarInterface(CarInterfaceBase):
     main_pressed = self.CS.cruise_buttons == CruiseButtons.MAIN
     self.main_press_edge = main_pressed and not self.main_pressed_prev
     self.main_held = main_pressed
-    if self.main_press_edge and c.enabled and not self.optech_steer_hold:
+    self.pedal_main_steer = pedal_main_off and self.main_press_edge and c.enabled
+    self.main_cancel_wait = max(self.main_cancel_wait - 1, 0)
+    if self.main_press_edge and c.enabled and not self.optech_steer_hold and not pedal_main_off:
       events.add(EventName.buttonCancel)
+      self.main_cancel_wait = int(1. / DT_CTRL)
     self.main_pressed_prev = main_pressed
+    if self.bolt_pedal:
+      if self.car_main_prev and not self.CS.car_main_on and c.enabled and self.main_cancel_wait == 0:
+        events.add(EventName.buttonCancel)  # e.g. the main button pressed twice quickly
+      self.car_main_prev = self.CS.car_main_on
 
     if self.CP.pcmCruise and ret.cruiseState.enabled and not self.CS.out.cruiseState.enabled:
       # the driver's SET / RES turned the car's ACC / regular cruise on -> openpilot on as well (steering + the car's

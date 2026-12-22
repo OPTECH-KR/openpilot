@@ -21,6 +21,9 @@ from openpilot.system.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.vision_turn_controller import VisionTurnController
 from openpilot.selfdrive.controls.lib.optech_accel_boost import OptechAccelBoost, parse_profile, PROFILE_STOCK
 from openpilot.selfdrive.controls.lib.dynamic_endtoend_controller import DynamicEndtoEndController
+from openpilot.selfdrive.controls.lib.optech_e2e_stop import optech_e2e_stop_pull
+from openpilot.selfdrive.controls.lib.optech_follow import FollowExtra
+from openpilot.selfdrive.optech.drivelog import diag_write
 
 LON_MPC_STEP = 0.2  # first step is 0.2s
 A_CRUISE_MIN = -1.2
@@ -74,6 +77,13 @@ class LongitudinalPlanner:
     self.a_desired_trajectory = np.zeros(CONTROL_N)
     self.j_desired_trajectory = np.zeros(CONTROL_N)
     self.solverExecutionTime = 0.0
+    # optech 2026-12-21 속도 탭 'E2E 정지선 앞 여유' (OptechE2EStopPull, from optech-hkg, optech_e2e_stop.py)
+    self.e2e_stop_pull = 0.  # m
+    self.e2e_stop_pull_used = 0.  # m pulled in this plan
+    self.e2e_pull_logged = False  # one diag line per stop
+    self.e2e_pull_max = 0.
+    self.e2e_pull_idle = 0
+    self.follow_extra = FollowExtra()  # 속도 탭 '앞차와의 거리 더하기' (optech_follow.py)
     self.params = Params()
     self.param_read_counter = 0
     self.read_param()
@@ -99,6 +109,13 @@ class LongitudinalPlanner:
     except ValueError:
       stop_cm = 600
     self.mpc.stop_distance_offset = min(max(stop_cm, 200), 1000) / 100. - STOP_DISTANCE
+    # optech 속도 > E2E 정지선 앞 여유 (cm, 0-500; 0 = as before)
+    try:
+      pull_cm = int(self.params.get('OptechE2EStopPull') or 0)
+    except Exception:  # noqa: BLE001  bad text, or a params build that does not know the key yet: never stop plannerd
+      pull_cm = 0
+    self.e2e_stop_pull = min(max(pull_cm, 0), 500) / 100.
+    self.follow_extra.read(self.params)
 
   @staticmethod
   def parse_model(model_msg, model_error, v_ego, taco=False):
@@ -206,7 +223,14 @@ class LongitudinalPlanner:
     x, v, a, j = self.parse_model(sm['modelV2'], self.v_model_error, v_ego, taco=True)
     self.dp_long_use_krkeegen_tune_active = self.dp_long_use_krkeegen_tune and v_ego <= 7.5
     self.dp_long_use_df_tune_active = self.dp_long_use_df_tune and sm['radarState'].leadOne.status
+    # optech 'E2E 정지선 앞 여유' (optech_e2e_stop.py): only in E2E (blended: 실험 모드, or E2E 모드 when it picks E2E) and
+    # only for a model stop without any lead (red light / stop line); same model plan and MPC start speed as optech-hkg
+    self.e2e_stop_pull_used = 0.
+    if self.mpc.mode == 'blended' and self.e2e_stop_pull > 0. and not sm['radarState'].leadOne.status:
+      x, v, a, self.e2e_stop_pull_used = optech_e2e_stop_pull(x, v, a, self.e2e_stop_pull, self.mpc.x0[1])
+    self.mpc.follow_extra = self.follow_extra.step()
     self.mpc.update(sm['radarState'], v_cruise_sol, x, v, a, j, personality=self.personality, use_df_tune=self.dp_long_use_df_tune_active, use_krkeegen_tune=self.dp_long_use_krkeegen_tune_active)
+    self.log_e2e_stop_pull(sm['carState'].standstill)
 
     self.v_desired_trajectory_full = np.interp(ModelConstants.T_IDXS, T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory_full = np.interp(ModelConstants.T_IDXS, T_IDXS_MPC, self.mpc.a_solution)
@@ -260,6 +284,27 @@ class LongitudinalPlanner:
     pm.send('longitudinalPlanExt', plan_ext_send)
 
   # mapd
+  def log_e2e_stop_pull(self, standstill):
+    """optech 'E2E 정지선 앞 여유': one drivelog diag.txt line per stop with the most the model's stop point was pulled on
+    the way in (at the stop itself it can be 0 if the car rolled past it); as optech-hkg's planner"""
+    pull_used = self.e2e_stop_pull_used
+    if standstill:
+      pull_max = max(self.e2e_pull_max, pull_used)
+      if not self.e2e_pull_logged and pull_max > 0.:
+        diag_write(f"e2e stop pull: stopped, the model's stop point was pulled up to {pull_max:.1f} m on the way in "
+                   f"(setting {self.e2e_stop_pull:.1f} m)")
+        self.e2e_pull_logged = True
+      self.e2e_pull_max = 0.
+    else:
+      self.e2e_pull_logged = False
+      if pull_used > 0.:
+        self.e2e_pull_max = max(self.e2e_pull_max, pull_used)
+        self.e2e_pull_idle = 0
+      else:
+        self.e2e_pull_idle += 1
+        if self.e2e_pull_idle > 100:  # 5 s without a pull (e.g. green before the stop): forget it
+          self.e2e_pull_max = 0.
+
   def cruise_solutions(self, enabled, v_ego, a_ego, v_cruise, sm):
     # Update controllers
     self.vision_turn_controller.update(enabled, v_ego, a_ego, v_cruise, sm)

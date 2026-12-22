@@ -141,6 +141,9 @@ static void gm_rx_hook(const CANPacket_t *to_push) {
       bool res = (button == GM_BTN_RESUME) && (cruise_button_prev != GM_BTN_RESUME);
       if (set || res) {
         controls_allowed = true;
+        // optech 2026-12-22 (as safety_hyundai_common.h): all off by the cruise (main) button is not seen here, so
+        // controls_allowed stays on until main.c's 3 s heartbeat rule; a SET / RES in that time must not meet its 3rd tick
+        heartbeat_engaged_mismatches = 0U;
       }
 
       // exit controls on cancel press
