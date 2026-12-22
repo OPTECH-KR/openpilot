@@ -38,7 +38,8 @@ def get_if_addr(ifname, request):
     return None
 
 
-NAVI_IDLE_HOLD = 3.0   # s
+NAVI_IDLE_HOLD = 3.0        # s
+NAVI_SENDER_TIMEOUT = 6.0   # s, another phone takes over after this much silence (like the other timeouts here)
 
 
 def navi_num(obj, key, default=-1.):
@@ -88,11 +89,12 @@ class RoadLimitSpeedServer:
     self.car_state = None         # latest carState, set by main() (for carrot_message)
     self.car_state_time = 0.
     self.odo = 0.                 # carState.totalDistance (m), set by main()
-    self.guide = None             # (time, odo, dist) of the last packet with guidance, see hold_idle
-    self.held = False             # the last udp_recv ignored an idle packet
-    self.senders = {}             # ip -> [packets with guidance, idle packets, ports], one minute
+    self.sender = None            # ip of the one phone whose navigation is used, see skip_packet
+    self.sender_time = 0.         # its last packet
+    self.guide = None             # (time, odo, dist) of its last packet with guidance
+    self.held = False             # the last udp_recv ignored a packet, the values go on
+    self.senders = {}             # ip -> [packets with guidance, idle packets, ignored, ports], one minute
     self.senders_time = 0.
-    self.held_count = 0
     # optech 2026-11-25: APM (APilotMan, UDP 7707 / beacon 7708) is no longer received (user: APilotMan + Mappy can't
     # be used any more). Only NDA (843 / beacon 2899) uses the app socket, in 내비 연동 방식 1 (AutoNaviSpeedCtrl 3)
     self.nda = int(Params().get("AutoNaviSpeedCtrl")) == 3
@@ -264,47 +266,59 @@ class RoadLimitSpeedServer:
           pass
         time.sleep(1.)
 
-  def hold_idle(self, obj, addr):
-    """True: ignore this packet. optech 2026-12-22 (IG HEV tester, 80 km/h section): two kinds of packets came in turn
-    all drive long, one with the section camera and one idle (turn 51 / 9999 m, no camera): two phones with RusiWay, or
-    one app sending both. Every idle packet dropped the camera, so the target went 84 -> 88 -> 84 about once a second.
-    An idle packet is ignored for NAVI_IDLE_HOLD s after one with guidance, unless the car has driven past that camera /
-    turn by then (a single app that goes idle right behind a camera is followed at once, as before)."""
+  def skip_packet(self, obj, addr):
+    """True: ignore this navigation packet. optech 2026-12-22 (IG HEV tester, 80 km/h section): RusiWay on two devices
+    (the car's Android unit with the route, and a phone where it was not even opened) sent in turn all drive long. Every
+    idle packet (turn 51 / 9999 m, no camera) dropped the section camera, so the target went 84 -> 88 -> 84.
+    1. Only one phone is used: another one takes over when it has guidance and the used one had none for NAVI_IDLE_HOLD
+       s, or when the used one is silent for NAVI_SENDER_TIMEOUT s.
+    2. The used phone's own idle packet right after guidance waits NAVI_IDLE_HOLD s too, unless the car has driven past
+       that camera / turn by then."""
     try:
-      now = sec_since_boot()
+      now, ip = sec_since_boot(), addr[0]
       idle, dist = navi_packet_info(obj)
-      self.note_sender(addr, idle, dist, now)
-      if dist is not None:
-        self.guide = (now, self.odo, dist)
-      elif idle and self.guide is not None:
-        t, odo, guide_dist = self.guide
-        if now - t < NAVI_IDLE_HOLD and self.odo - odo < guide_dist:
-          self.held_count += 1
-          return True
-        self.guide = None
+      fresh = self.guide is not None and now - self.guide[0] < NAVI_IDLE_HOLD
+      passed = self.guide is not None and self.odo - self.guide[1] >= self.guide[2]
+      if self.sender is not None and ip != self.sender and now - self.sender_time < NAVI_SENDER_TIMEOUT and \
+         (dist is None or fresh):
+        skip = True
+        self.held = self.guide is not None and not passed
+      else:
+        if ip != self.sender:
+          self.sender, self.guide = ip, None
+          self.json_carrot = None   # the other phone's 7706 values must not stay in front of this one's 843 values
+          fresh = False
+        self.sender_time = now
+        skip = idle and fresh and not passed
+        if skip:
+          self.held = True
+        elif dist is not None:
+          self.guide = (now, self.odo, dist)
+      self.note_sender(ip, addr[1], idle, dist, skip, now)
+      return skip
     except Exception as e:
-      print("hold_idle error:", e)
+      print("skip_packet error:", e)
     return False
 
-  def note_sender(self, addr, idle, dist, now):
-    """diag.txt: which phones sent navigation packets, one line a minute and only while idle packets were ignored or
-    more than one phone sends."""
+  def note_sender(self, ip, port, idle, dist, skip, now):
+    """diag.txt: which phones sent navigation packets, one line a minute and only while packets were ignored or more
+    than one phone sends."""
     if now - self.senders_time >= 60.:
-      senders, held = self.senders, self.held_count
-      self.senders, self.senders_time, self.held_count = {}, now, 0
-      if held > 0 or len(senders) > 1:
+      senders, self.senders, self.senders_time = self.senders, {}, now
+      if len(senders) > 1 or any(n[2] for n in senders.values()):
         try:
           from selfdrive.carrot.tools.drivelog import diag_write
-          diag_write("navi senders in 60 s: %s, idle packets ignored %d" % (
-            ", ".join("%s guide %d idle %d ports %s" % (ip, n[0], n[1], sorted(n[2])) for ip, n in senders.items()), held))
+          diag_write("navi senders in 60 s, using %s: %s" % (self.sender, ", ".join(
+            "%s guide %d idle %d ignored %d ports %s" % (k, n[0], n[1], n[2], sorted(n[3])) for k, n in senders.items())))
         except Exception as e:
           print("navi senders log error:", e)
-    if addr[0] in self.senders or len(self.senders) < 8:
-      n = self.senders.setdefault(addr[0], [0, 0, set()])
+    if ip in self.senders or len(self.senders) < 8:
+      n = self.senders.setdefault(ip, [0, 0, 0, set()])
       n[0] += dist is not None
       n[1] += bool(idle)
-      if len(n[2]) < 4:
-        n[2].add(addr[1])
+      n[2] += bool(skip)
+      if len(n[3]) < 4:
+        n[3].add(port)
 
   def carrot_recv(self, sock):
     """A carrot-protocol packet (7706): top-level Tmap SDK keys, used as the "apilot" object. False: ignored."""
@@ -312,7 +326,7 @@ class RoadLimitSpeedServer:
     json_obj = json.loads(data.decode())
     if not isinstance(json_obj, dict):
       return True
-    if self.hold_idle(json_obj, addr):
+    if self.skip_packet(json_obj, addr):
       return False
     if self.carrot_addr is None or self.carrot_addr[0] != addr[0]:
       print("carrot navi app:", addr)
@@ -372,7 +386,6 @@ class RoadLimitSpeedServer:
         carrot_ret = True
         try:
           carrot_ret = self.carrot_recv(carrot_sock)
-          self.held = not carrot_ret
         except Exception as e:
           print("carrot recv error:", e)
         if sock is None or sock not in ready[0]:
@@ -409,26 +422,27 @@ class RoadLimitSpeedServer:
           except:
             pass
 
+        skip = 'apilot' in json_obj and self.skip_packet(json_obj['apilot'], self.remote_addr)
+        other = skip and self.remote_addr[0] != self.sender   # a phone that is not used: its other values neither
+        if skip:
+          ret = carrot_ret
+
         try:
           self.lock.acquire()
           try:
-            if 'active' in json_obj:
+            if 'active' in json_obj and not other:
               self.active = json_obj['active']
               self.last_updated_active = sec_since_boot()
           except:
             pass
 
-          if 'road_limit' in json_obj:
+          if 'road_limit' in json_obj and not other:
             self.json_road_limit = json_obj['road_limit']
             self.last_updated = sec_since_boot()
 
-          if 'apilot' in json_obj:
-            if self.hold_idle(json_obj['apilot'], self.remote_addr):
-              self.held = True
-              ret = carrot_ret
-            else:
-              self.json_apilot = json_obj['apilot']
-              self.last_updated_apilot = sec_since_boot()
+          if 'apilot' in json_obj and not skip:
+            self.json_apilot = json_obj['apilot']
+            self.last_updated_apilot = sec_since_boot()
 
         finally:
           self.lock.release()
@@ -628,7 +642,7 @@ def main():
         xIndex = value_int
 
         now = sec_since_boot()
-        if ret or server.held:   # held: an ignored idle packet keeps the last values, the distances go on counting down
+        if ret or server.held:   # held: an ignored packet keeps the last values, the distances go on counting down
           prev_recvTime = now
 
         #print(atype, value)
