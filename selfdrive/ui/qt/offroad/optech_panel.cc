@@ -935,7 +935,7 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
         "0: 사용 안 함 (처음 값). 주행 중에도 몇 초 안에 적용됩니다.",
         0, 500, 50, [](int v) { return v == 0 ? QString("사용 안 함") : QString("%1 cm").arg(v); });
   speed->addItem(optech_section("속도별 가속 세기 (가속이 너무 세거나 약할 때)"));
-  // the drive screen's 가속 성향 / 주행 성향 buttons change these too (re-read on showEvent)
+  // the drive screen's 가속 성향 / 차간거리 buttons change these too (re-read on showEvent)
   choice(speed, "dp_long_accel_profile", "가속 성향",
          "openpilot이 가감속하는 차에서 가속 세기를 고릅니다. 주행 화면의 가속 성향 버튼(OP·ECO·NOR·SPT)과 같은 설정입니다.\n"
          "OP: 기본 값 (그대로)\n"
@@ -946,13 +946,14 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
          "'옛 주행 모델 사용'을 켜면 예전 방식 그대로입니다.",
          {"OP (기본)", "ECO (부드럽게)", "NOR (조금 힘차게)", "SPT (힘차게)"});
   speed->addItem(optech_section("차간거리"));
-  choice(speed, "LongitudinalPersonality", "주행 성향 (차간거리)",
-         "보통을 추천합니다. 주행 화면의 주행 성향 버튼과 같은 설정입니다.\n"
+  choice(speed, "LongitudinalPersonality", "차간거리",
+         "앞차와의 거리를 고릅니다. 보통을 추천합니다. 주행 화면 오른쪽 아래 '차간거리' 버튼과 같은 설정이라, "
+         "한쪽을 바꾸면 다른 쪽도 같이 바뀝니다.\n"
          "가깝게: 앞차를 더 가까이 따라가고, 가속·감속이 빠릅니다.\n"
          "멀리: 앞차와 거리를 더 두고 부드럽게 움직입니다.",
          {"가깝게", "보통", "멀리"});
   toggle(speed, "dp_long_use_df_tune", "다이내믹 차간거리",
-         "'주행 성향' 설정에 맞춰 앞차와의 거리를 상황에 따라 자동으로 조절합니다.");
+         "위 '차간거리' 설정에 맞춰 앞차와의 거리를 상황에 따라 자동으로 조절합니다.");
 
   // ======== 조향 ========
   steer->addItem(optech_section("조향"));
@@ -1174,7 +1175,7 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   // OptechShowGapBox '차간 거리 표시' (onroad.cc drawOptechHud, optech-hkg 2026-12-02, K7 HEV tester): off = gear only
   toggle(disp, "OptechShowGapBox", "차간 거리 표시",
     "켜 두면(초록색) 주행 화면 오른쪽 아래 기어 칸 위에 '차간 거리' 단계(막대 3칸)를 보여 줍니다. 오픈파일럿이 속도를 조절할 때 "
-    "고른 주행 성향만큼 막대가 초록색으로 켜집니다. 차의 계기판이나 HUD에 차간 거리가 이미 나오면 꺼도 됩니다. "
+    "고른 '차간거리'만큼 막대가 초록색으로 켜집니다. 차의 계기판이나 HUD에 차간 거리가 이미 나오면 꺼도 됩니다. "
     "끄면 기어만 보입니다. 처음 값: 켜짐");
   // OptechLeadSource '앞차 인식 표시' (onroad.cc drawOptechHud, read while driving; optech-hkg 2026-12-04 17e082041,
   // Niro EV tester: OPKR showed V / R). Every brand (radard's lead), so here and not on the HKG tab
@@ -1249,14 +1250,14 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   dm_icon->setProperty("optechShowIf", "OptechDmMode=0");
   disp->addItem(dm_icon);
   disp->addItem(optech_section("화면 버튼"));
-  // the drive screen buttons keep dragonpilot's English letters: name them as they look (user 2026-11-26)
-  toggle(disp, "dp_long_personality_btn", "주행 성향 버튼 (PERSNLY)",
-         "주행 화면 오른쪽 아래의 동그란 버튼 중 오른쪽, 아래에 'PERSNLY'라고 적힌 버튼입니다. "
-         "가운데에 A·Aggressive(가깝게), S·Standard(보통), R·Relaxed(멀리)가 보입니다. "
-         "누를 때마다 바뀌고, 속도 탭의 '주행 성향 (차간거리)'와 같은 설정입니다. 끄면 이 버튼이 주행 화면에서 사라집니다. "
+  // name them as they look on the drive screen (user 2026-11-26); Korean words on the buttons since 2026-12-22
+  toggle(disp, "dp_long_personality_btn", "차간거리 버튼",
+         "주행 화면 오른쪽 아래의 동그란 버튼 중 오른쪽, 아래에 '차간거리'라고 적힌 버튼입니다. "
+         "가운데에 1 가깝게, 2 보통, 3 멀리가 보입니다. "
+         "누를 때마다 바뀌고, 속도 탭의 '차간거리'와 같은 설정입니다. 끄면 이 버튼이 주행 화면에서 사라집니다. "
          "openpilot이 가감속을 맡는 차량에서만 보입니다.");
-  toggle(disp, "dp_long_accel_btn", "가속 성향 버튼 (ACCEL)",
-         "주행 화면 오른쪽 아래의 동그란 버튼 중 왼쪽, 아래에 'ACCEL'이라고 적힌 버튼입니다. "
+  toggle(disp, "dp_long_accel_btn", "가속 성향 버튼",
+         "주행 화면 오른쪽 아래의 동그란 버튼 중 왼쪽, 아래에 '가속 성향'이라고 적힌 버튼입니다. "
          "가운데에 O·OP(기본), E·ECO(부드럽게), N·NOR(조금 힘차게), S·SPT(힘차게)가 보입니다. "
          "누를 때마다 바뀌고, 속도 탭의 '가속 성향'과 같은 설정입니다. 끄면 이 버튼이 주행 화면에서 사라집니다. "
          "openpilot이 가감속을 맡는 차량에서만 보입니다.");

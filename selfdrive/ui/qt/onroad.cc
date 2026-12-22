@@ -123,7 +123,7 @@ void OnroadWindow::updateState(const UIState &s) {
     recorder->setVisible(show_record_btn);
   }
   // 2026-12-17: the REC holder spans the whole drive screen (it only places REC in the lower left) and took every
-  // touch, so dragonpilot's ACCEL / PERSNLY buttons under it never got a click (a tap opened the sidebar instead).
+  // touch, so dragonpilot's 가속 성향 / 차간거리 buttons under it never got a click (a tap opened the sidebar instead).
   // It now takes touches only on REC itself, none while REC is hidden; REC stays where it was.
   if (recorder) {
     QWidget *rw = recorder->parentWidget();
@@ -341,7 +341,7 @@ static void drawOnScreenButton(QPainter &p, const QPoint &center, const QBrush &
 
   // Optionally, draw subtext below the main text
   if (!bottom.isEmpty()) {
-    p.setFont(InterFont(20, QFont::DemiBold));
+    p.setFont(InterFont(26, QFont::DemiBold));
     p.setPen(Qt::white);
 
     QRect bottomTextRect(center.x() - btn_size / 2, center.y() - btn_size * 0.2, btn_size, btn_size);
@@ -398,26 +398,19 @@ void PersonalityButton::updateState(const UIState &s) {
   }
 }
 
+// optech 2026-12-22 (Ray EV tester): 'A Aggressive / PERSNLY' read as a driving style apart from 차간거리, but it is the
+// same setting (openpilot's personality picks the following time). Now the menu's own words, the number = the lit steps
+// of the '차간 거리' box above
 void PersonalityButton::updateText() {
-  switch (val) {
-    case 0:
-      top = "A";
-      main = tr("Aggressive");
-      return;
-    case 1:
-      top = "S";
-      main = tr("Standard");
-      return;
-    case 2:
-      top = "R";
-      main = tr("Relaxed");
-      return;
-  }
+  static const QString names[] = {"가깝게", "보통", "멀리"};
+  const int i = std::clamp((int)val, 0, 2);
+  top = QString::number(i + 1);
+  main = names[i];
 }
 
 void PersonalityButton::paintEvent(QPaintEvent *event) {
   QPainter p(this);
-  drawOnScreenButton(p, QPoint(btn_size / 2, btn_size / 2), QColor(0, 0, 0, 166), isDown() ? 0.6 : 1.0, main, "PERSNLY", top);
+  drawOnScreenButton(p, QPoint(btn_size / 2, btn_size / 2), QColor(0, 0, 0, 166), isDown() ? 0.6 : 1.0, main, "차간거리", top);
 }
 
 AccelButton::AccelButton(QWidget *parent) : QPushButton(parent) {
@@ -480,7 +473,7 @@ void AccelButton::updateText() {
 
 void AccelButton::paintEvent(QPaintEvent *event) {
   QPainter p(this);
-  drawOnScreenButton(p, QPoint(btn_size / 2, btn_size / 2), QColor(0, 0, 0, 166), isDown() ? 0.6 : 1.0, main, "ACCEL", top);
+  drawOnScreenButton(p, QPoint(btn_size / 2, btn_size / 2), QColor(0, 0, 0, 166), isDown() ? 0.6 : 1.0, main, "가속 성향", top);
 }
 
 // Window that shows camera view and variety of info drawn on top
