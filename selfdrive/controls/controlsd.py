@@ -37,7 +37,7 @@ from openpilot.selfdrive.controls.lib.optech_speed_up import OptechSpeedUp, NAVI
 from openpilot.selfdrive.controls.lib.optech_brake_resume import OptechBrakeResume, resume_car
 from openpilot.selfdrive.controls.lib.blinker_steer_pause import BlinkerSteerPause
 from openpilot.selfdrive.controls.lib.optech_resume import StandstillResumeGate
-from openpilot.selfdrive.controls.lib.optech_steer_engage import SteerEngage, MAIN_OFF_OK
+from openpilot.selfdrive.controls.lib.optech_steer_engage import SteerEngage, MAIN_OFF_OK, SRC_LFA, SRC_MAIN
 from openpilot.selfdrive.controls.lib.optech_speed_cam_haptic import SPEED_CAMERA_HAPTIC_FRAMES, speed_camera_haptic
 from openpilot.system.hardware import HARDWARE, TICI
 
@@ -837,8 +837,10 @@ class Controls:
             self.state = State.enabled
           self.current_alert_types.append(ET.ENABLE)
           bolt_pedal = getattr(self, "bolt_pedal", False)
-          if steer_src and bolt_pedal:
-            self.events.add(EventName.buttonEnable)  # steering only from the cruise main: the same engage sound as SET
+          if steer_src in (SRC_MAIN, SRC_LFA):
+            # 2026-12-22 the driver's own button (cruise main / LFA button) = steering only with the same engage sound as
+            # SET, every car (sunnypilot MADS lkasEnable). By itself ('자동 조향', 오토인게이지, back in D): silent as before
+            self.events.add(EventName.buttonEnable)
           # back from R: the set speed stays what it was before (RES brings it back). Steering only from the cruise
           # main / LFA button / '자동 조향' (optech_steer_engage): no set speed now either - SET sets the current speed,
           # RES the one from before (none yet after start: '처음에는 SET 버튼으로 시작하세요')
@@ -959,7 +961,7 @@ class Controls:
         self.long_paused = False
         self.v_cruise_helper.initialize_v_cruise(CS, self.experimental_mode)  # SET: current speed, RES: the last one
         self.current_alert_types.append(ET.ENABLE)  # engage sound (buttonEnable on this release)
-        if bolt_pedal and not self.events.contains(ET.ENABLE):
+        if not self.events.contains(ET.ENABLE):
           self.events.add(EventName.buttonEnable)  # GM adds it on the RES press, not on this release: no sound before
         cloudlog.info(f"optech cruise: {'RES' if released[0] == ButtonType.accelCruise else 'SET'} -> speed control on "
                       f"at {self.v_cruise_helper.v_cruise_kph:.0f} km/h")
