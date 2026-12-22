@@ -336,6 +336,7 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"StopAccelApply", PERSISTENT},
     {"StopDistance", PERSISTENT},
     {"OptechE2EStopPull", PERSISTENT},
+    {"OptechFollowExtra", PERSISTENT},
     {"RayPedal", PERSISTENT},
     {"RayPedalMax", PERSISTENT},
     {"RayPedalStrong", PERSISTENT},

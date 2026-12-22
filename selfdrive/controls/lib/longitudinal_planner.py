@@ -22,6 +22,7 @@ from openpilot.selfdrive.controls.lib.vision_turn_controller import VisionTurnCo
 from openpilot.selfdrive.controls.lib.optech_accel_boost import OptechAccelBoost, parse_profile, PROFILE_STOCK
 from openpilot.selfdrive.controls.lib.dynamic_endtoend_controller import DynamicEndtoEndController
 from openpilot.selfdrive.controls.lib.optech_e2e_stop import optech_e2e_stop_pull
+from openpilot.selfdrive.controls.lib.optech_follow import FollowExtra
 from openpilot.selfdrive.optech.drivelog import diag_write
 
 LON_MPC_STEP = 0.2  # first step is 0.2s
@@ -82,6 +83,7 @@ class LongitudinalPlanner:
     self.e2e_pull_logged = False  # one diag line per stop
     self.e2e_pull_max = 0.
     self.e2e_pull_idle = 0
+    self.follow_extra = FollowExtra()  # 속도 탭 '앞차와의 거리 더하기' (optech_follow.py)
     self.params = Params()
     self.param_read_counter = 0
     self.read_param()
@@ -113,6 +115,7 @@ class LongitudinalPlanner:
     except Exception:  # noqa: BLE001  bad text, or a params build that does not know the key yet: never stop plannerd
       pull_cm = 0
     self.e2e_stop_pull = min(max(pull_cm, 0), 500) / 100.
+    self.follow_extra.read(self.params)
 
   @staticmethod
   def parse_model(model_msg, model_error, v_ego, taco=False):
@@ -225,6 +228,7 @@ class LongitudinalPlanner:
     self.e2e_stop_pull_used = 0.
     if self.mpc.mode == 'blended' and self.e2e_stop_pull > 0. and not sm['radarState'].leadOne.status:
       x, v, a, self.e2e_stop_pull_used = optech_e2e_stop_pull(x, v, a, self.e2e_stop_pull, self.mpc.x0[1])
+    self.mpc.follow_extra = self.follow_extra.step()
     self.mpc.update(sm['radarState'], v_cruise_sol, x, v, a, j, personality=self.personality, use_df_tune=self.dp_long_use_df_tune_active, use_krkeegen_tune=self.dp_long_use_krkeegen_tune_active)
     self.log_e2e_stop_pull(sm['carState'].standstill)
 

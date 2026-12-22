@@ -536,8 +536,12 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   bolt_items.append(pedal_section);
   ParamControl *bolt_pedal = toggle(start, "BoltPedal", "페달 사용",
     "comma 페달 장치를 단 경우에만 켜세요(스타파일럿 볼트 EV 방식). 켜면 openpilot이 가속페달로 가감속을 맡습니다. "
-    "기어는 L(원페달) 모드여야 하고(아래 'D 모드에서도 사용'을 켜면 D도 됩니다), 차의 크루즈 메인 버튼은 꺼 둔 채 SET 또는 RES 버튼으로 켭니다. "
-    "크루즈 메인 버튼을 켜면 조향만 하고, 그 상태에서 SET을 누르면 차의 크루즈가 속도를 맡습니다(앞차를 보고 줄이지 않음). "
+    "기어는 L(원페달) 모드여야 합니다(아래 'D 모드에서도 사용'을 켜면 D도 됩니다).\n"
+    "● 조향 + 가감속: 차의 크루즈 버튼이 꺼진 상태에서 SET 또는 RES를 누르면 지금 속도로 켜집니다. "
+    "CANCEL을 짧게 누르거나 브레이크를 밟으면 가감속만 꺼지고 조향은 남으며, RES를 누르면 전에 맞춘 속도로 다시 켜집니다. "
+    "CANCEL을 0.4초 넘게 누르면 모두 꺼집니다.\n"
+    "● 조향만: 크루즈 버튼을 누르면 켜지고, 다시 누르면 꺼집니다. 가감속 중에 누르면 조향만 남습니다. "
+    "이 상태에서 SET을 누르면 차의 크루즈가 속도를 맡습니다(앞차를 보고 줄이지 않음).\n"
     "브레이크 장치가 없어 감속은 회생제동만큼만 됩니다. 페달 장치가 인식되지 않으면 켜 두어도 조향만 합니다. 재부팅해야 적용됩니다.");
   bolt_items.append(bolt_pedal);
   // 2026-12-13: with the pedal the 주행 tab shows '사용 방식', without it the GM button note (updateBrandItems)
@@ -644,8 +648,10 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     "차의 크루즈를 쓰는 차는 차의 크루즈가 속도를 맡고, openpilot 가감속을 쓰는 차는 openpilot이 맡습니다.\n"
     "● CANCEL: 짧게 누르면 가감속만 꺼지고 조향은 남습니다. 0.4초 넘게 누르면 모두 꺼집니다.\n"
     "● 브레이크: 가감속만 꺼지고 조향은 남습니다. 다시 켤 때는 SET이나 RES를 누르세요.\n"
-    "차의 크루즈가 일반 크루즈 모드여도 조향은 켜집니다. 조향만 켜져 있어도 운전자 감시는 그대로 동작합니다. "
-    "● comma 페달을 단 볼트 EV: 크루즈 버튼을 켜면 조향만 합니다. 가감속(페달)은 크루즈 버튼을 끈 상태에서 SET이나 RES로 켭니다. "
+    "차의 크루즈가 일반 크루즈 모드여도 조향은 켜집니다. 조향만 켜져 있어도 운전자 감시는 그대로 동작합니다.\n"
+    "● comma 페달을 단 볼트 EV: 크루즈 버튼을 켜면 조향만 하고, 다시 누르면 꺼집니다. "
+    "조향과 가감속(페달)은 크루즈 버튼이 꺼진 상태에서 SET이나 RES로 켭니다(지금 속도로 시작). "
+    "가감속 중에 크루즈 버튼을 누르면 조향만 남습니다. "
     "크루즈 버튼이 켜진 채 SET을 누르면 차의 크루즈가 속도를 맡고 openpilot은 조향만 합니다(앞차를 보고 줄이지 않음).");
   gm_button_note->setWordWrap(true);
   gm_button_note->setStyleSheet("font-size: 36px; color: #E0E0E0; background-color: #333333; border-radius: 10px; "
@@ -952,6 +958,14 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
          "가깝게: 앞차를 더 가까이 따라가고, 가속·감속이 빠릅니다.\n"
          "멀리: 앞차와 거리를 더 두고 부드럽게 움직입니다.",
          {"가깝게", "보통", "멀리"});
+  // 2026-12-22 (tester 엘살, Bolt EV pedal: 15-20 m more to the lead), optech_follow.py
+  value(speed, "OptechFollowExtra", "앞차와의 거리 더하기",
+        "위 '차간거리'에 이만큼(초)을 더해, 앞차와 더 멀리 떨어져 따라갑니다. 속도가 빠를수록 거리가 더 늘어납니다. "
+        "0.5초면 80km/h에서 약 11m, 0.8초면 약 18m, 1초면 약 22m 더 벌어집니다.\n"
+        "멈춰 있을 때의 거리는 '앞차 뒤 정지 거리'로 정합니다. 거리를 많이 벌리면 다른 차가 더 자주 끼어들 수 있습니다. "
+        "openpilot이 가감속하는 차에서만 쓰이고, 차의 순정 크루즈로 달리는 차는 바뀌는 것이 없습니다.\n"
+        "0: 사용 안 함 (처음 값). 주행 중에도 몇 초 안에 천천히 적용됩니다.",
+        0, 150, 10, [](int v) { return v == 0 ? QString("사용 안 함") : QString("+%1초").arg(v / 100., 0, 'f', 1); });
   toggle(speed, "dp_long_use_df_tune", "다이내믹 차간거리",
          "위 '차간거리' 설정에 맞춰 앞차와의 거리를 상황에 따라 자동으로 조절합니다.");
 

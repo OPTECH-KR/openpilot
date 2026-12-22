@@ -18,6 +18,7 @@ from openpilot.system.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.legacy_longitudinal_mpc_lib.long_mpc import STOP_DISTANCE
 from openpilot.selfdrive.controls.lib.vision_turn_controller import VisionTurnController
 from openpilot.selfdrive.controls.lib.accel_controller import AccelController
+from openpilot.selfdrive.controls.lib.optech_follow import FollowExtra
 
 LON_MPC_STEP = 0.2  # first step is 0.2s
 AWARENESS_DECEL = -0.2  # car smoothly decel at .2m/s^2 when user is distracted
@@ -69,6 +70,7 @@ class LongitudinalPlanner:
     self.a_desired_trajectory = np.zeros(CONTROL_N)
     self.j_desired_trajectory = np.zeros(CONTROL_N)
     self.solverExecutionTime = 0.0
+    self.follow_extra = FollowExtra()  # 속도 탭 '앞차와의 거리 더하기' (optech_follow.py)
     self.params = Params()
     self.param_read_counter = 0
     self.read_param()
@@ -88,6 +90,7 @@ class LongitudinalPlanner:
     except ValueError:
       stop_cm = 600
     self.mpc.stop_distance_offset = min(max(stop_cm, 200), 1000) / 100. - STOP_DISTANCE
+    self.follow_extra.read(self.params)
 
   def update(self, sm):
     if self.param_read_counter % 50 == 0:
@@ -148,6 +151,7 @@ class LongitudinalPlanner:
     self.mpc.set_cur_state(self.v_desired_filter.x, self.a_desired)
     self.dp_long_use_krkeegen_tune_active = self.dp_long_use_krkeegen_tune and v_ego <= 7.5
     self.dp_long_use_df_tune_active = self.dp_long_use_df_tune and sm['radarState'].leadOne.status
+    self.mpc.follow_extra = self.follow_extra.step()
     self.mpc.update(sm['carState'], sm['radarState'], v_cruise_sol, personality=self.personality, use_df_tune=self.dp_long_use_df_tune_active, use_krkeegen_tune=self.dp_long_use_krkeegen_tune_active)
 
     self.v_desired_trajectory = np.interp(T_IDXS[:CONTROL_N], T_IDXS_MPC, self.mpc.v_solution)
