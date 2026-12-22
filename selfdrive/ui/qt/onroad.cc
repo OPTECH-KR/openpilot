@@ -363,12 +363,25 @@ PersonalityButton::PersonalityButton(QWidget *parent) : QPushButton(parent) {
   setFixedSize(btn_size, btn_size);
   setVisible(false);
 
-  val = std::atoi(Params().get("LongitudinalPersonality").c_str());
+  refresh();
   updateText();
   QObject::connect(this, &QPushButton::clicked, this, &PersonalityButton::changeMode);
 }
 
+// optech 2026-12-22 (Ray EV tester): 속도 탭 '주행 성향' and the web page change this too. The button kept the value it
+// read when the screen started, so after '가깝게' in the menu it still showed the old one and a press jumped to '멀리'
+void PersonalityButton::refresh() {
+  const std::string cur = params.get("LongitudinalPersonality");
+  if (cur.empty()) return;
+  const int v = std::clamp(std::atoi(cur.c_str()), VAL_MIN, VAL_MAX);
+  if (v != val) {
+    val = v;
+    updateText();
+  }
+}
+
 void PersonalityButton::changeMode() {
+  refresh();  // step from the setting in use now
   val += 1;
   val = val > VAL_MAX ? VAL_MIN : val;
   updateText();
@@ -380,6 +393,7 @@ void PersonalityButton::updateState(const UIState &s) {
   bool available = cp.getOpenpilotLongitudinalControl() && s.scene.dp_long_personality_btn;
   setVisible(available);
   if (available) {
+    if (s.sm->frame % UI_FREQ == 0) refresh();  // once a second
     update();
   }
 }
@@ -410,12 +424,24 @@ AccelButton::AccelButton(QWidget *parent) : QPushButton(parent) {
   setFixedSize(btn_size, btn_size);
   setVisible(false);
 
-  val = std::atoi(Params().get("dp_long_accel_profile").c_str());
+  refresh();
   updateText();
   QObject::connect(this, &QPushButton::clicked, this, &AccelButton::changeMode);
 }
 
+// optech 2026-12-22: like PersonalityButton::refresh, for 속도 탭 '가속 성향'
+void AccelButton::refresh() {
+  const std::string cur = params.get("dp_long_accel_profile");
+  if (cur.empty()) return;
+  const int v = std::clamp(std::atoi(cur.c_str()), VAL_MIN, VAL_MAX);
+  if (v != val) {
+    val = v;
+    updateText();
+  }
+}
+
 void AccelButton::changeMode() {
+  refresh();
   val += 1;
   val = val > VAL_MAX ? VAL_MIN : val;
   Params().put("dp_long_accel_profile", std::to_string(val));
@@ -427,6 +453,7 @@ void AccelButton::updateState(const UIState &s) {
   bool available = cp.getOpenpilotLongitudinalControl() && s.scene.dp_long_accel_btn;
   setVisible(available);
   if (available) {
+    if (s.sm->frame % UI_FREQ == 0) refresh();
     update();
   }
 }

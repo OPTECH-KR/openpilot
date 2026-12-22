@@ -69,11 +69,12 @@ public:
 private:
   void paintEvent(QPaintEvent *event) override;
   void changeMode();
+  void refresh();
 
   Params params;
   QString main;
   QString top;
-  int val;
+  int val = 1;  // 보통, the planner's own fallback
 };
 
 class AccelButton : public QPushButton {
@@ -89,11 +90,12 @@ private:
   void paintEvent(QPaintEvent *event) override;
   void changeMode();
   void updateText();
+  void refresh();
 
   Params params;
   QString main;
   QString top;
-  int val;
+  int val = 0;
 };
 
 class MapSettingsButton : public QPushButton {
