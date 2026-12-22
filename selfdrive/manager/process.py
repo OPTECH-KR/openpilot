@@ -2,6 +2,7 @@ import importlib
 import os
 import signal
 import struct
+import sys
 import time
 import subprocess
 from typing import Optional, Callable, List, ValuesView
@@ -68,6 +69,12 @@ def launcher(proc: str, name: str) -> None:
     # with threads, so catch it here.
     sentry.capture_exception()
     raise
+  finally:
+    # optech 2026-12-22: diag lines still queued for the helper thread (drivelog.diag_write) go to the file first:
+    # multiprocessing ends this child with os._exit, so the atexit flush would not run
+    drivelog = sys.modules.get("openpilot.selfdrive.optech.drivelog")
+    if drivelog is not None and hasattr(drivelog, "diag_flush"):
+      drivelog.diag_flush(1.0)
 
 
 def nativelauncher(pargs: List[str], cwd: str, name: str) -> None:
