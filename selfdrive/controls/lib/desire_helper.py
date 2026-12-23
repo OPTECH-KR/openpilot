@@ -70,6 +70,8 @@ class DesireHelper:
     self.lane_change_ll_prob = 1.0
     self.keep_pulse_timer = 0.0
     self.prev_one_blinker = False
+    self.prev_steering_pressed = False
+    self.steering_pressed = False    # 조향이 켜진 뒤에 새로 민 힘만 True
     self.desire = log.LateralPlan.Desire.none
     # optech '차선변경 방식' / '차선변경 지연 시간' (위 LANE_CHANGE_*)
     self.params = params
@@ -99,6 +101,11 @@ class DesireHelper:
     one_blinker = carstate.leftBlinker != carstate.rightBlinker
     below_lane_change_speed = v_ego < dp_lat_lane_change_assist_speed if dp_lat_lane_change_assist_speed > 0 else True
 
+    # optech 2026-12-23: 조향을 켤 때 이미 잡고 있던 손힘은 '차선을 바꾸라'는 밀기로 세지 않음. 한 번 놓았다가 (또는 켜진 뒤에)
+    # 새로 밀어야 셈 (comma openpilot #39549, sunnypilot 8201ea417 과 같음; 당근·스타파일럿·optech-hkg 에는 아직 없음)
+    self.steering_pressed = lateral_active and carstate.steeringPressed and (self.steering_pressed or not self.prev_steering_pressed)
+    self.prev_steering_pressed = carstate.steeringPressed
+
     if not lateral_active or self.lane_change_timer > LANE_CHANGE_TIME_MAX:
       self.lane_change_state = LaneChangeState.off
       self.lane_change_direction = LaneChangeDirection.none
@@ -117,7 +124,7 @@ class DesireHelper:
         self.lane_change_direction = LaneChangeDirection.left if \
           carstate.leftBlinker else LaneChangeDirection.right
 
-        torque_applied = carstate.steeringPressed and \
+        torque_applied = self.steering_pressed and \
                          ((carstate.steeringTorque > 0 and self.lane_change_direction == LaneChangeDirection.left) or
                           (carstate.steeringTorque < 0 and self.lane_change_direction == LaneChangeDirection.right))
 

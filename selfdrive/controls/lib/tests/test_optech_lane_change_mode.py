@@ -93,6 +93,35 @@ class TestNudge(unittest.TestCase):
     self.assertEqual(run(dh, 10, cs(left=True, pressed=True, torque=1.0, lbsm=True)), LCS.preLaneChange)
 
 
+class TestHeldThroughEngage(unittest.TestCase):
+  """2026-12-23: 조향을 켤 때 이미 잡고 있던 손힘은 밀기로 세지 않음 (comma #39549)"""
+  def test_held_press_does_not_start(self):
+    for left, torque in ((True, 1.0), (False, -1.0)):
+      dh = make(LaneChangeNeedTorque="1")
+      held = dict(pressed=True, torque=torque)
+      run(dh, 10, cs(**held), active=False)       # 핸들을 잡은 채
+      run(dh, 5, cs(**held))                      # 조향을 켬
+      self.assertEqual(run(dh, 40, cs(left=left, right=not left, **held)), LCS.preLaneChange)
+      self.assertTrue(dh.nudge_prompt)            # '핸들을 미세요' 안내는 그대로
+      run(dh, 1, cs(left=left, right=not left))   # 놓았다가
+      self.assertEqual(run(dh, 1, cs(left=left, right=not left, **held)), LCS.laneChangeStarting)  # 다시 밀면 시작
+
+  def test_press_after_engage_before_blinker_counts(self):
+    dh = make(LaneChangeNeedTorque="1")
+    run(dh, 5, cs(), active=False)
+    run(dh, 5, cs())
+    run(dh, 5, cs(pressed=True, torque=1.0))      # 켠 뒤에 새로 민 힘
+    run(dh, 1, cs(left=True, pressed=True, torque=1.0))
+    self.assertEqual(run(dh, 1, cs(left=True, pressed=True, torque=1.0)), LCS.laneChangeStarting)
+
+  def test_now_mode_unchanged(self):
+    dh = make(LaneChangeNeedTorque="0")
+    run(dh, 5, cs(pressed=True, torque=1.0), active=False)
+    run(dh, 1, cs(pressed=True, torque=1.0))
+    run(dh, 1, cs(left=True, pressed=True, torque=1.0))
+    self.assertEqual(run(dh, 1, cs(left=True, pressed=True, torque=1.0)), LCS.laneChangeStarting)
+
+
 class TestNow(unittest.TestCase):
   def test_starts_without_nudge(self):
     dh = make(LaneChangeNeedTorque="0")
