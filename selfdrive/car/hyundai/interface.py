@@ -471,6 +471,16 @@ class CarInterface(CarInterfaceBase):
 
     if ret.openpilotLongitudinalControl:
       ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_LONG
+    # optech 2026-12-24 (Soul EV SK3 tester, 'E2E 모드' pulled from behind on some drives only): comma's radarUnavailable at the
+    # top means 'no radar tracks on bus 1 when the car starts'. Our CAN cars with openpilot long always get the lead from the
+    # radar (the tracks asked for in init, or its SCC11 object, radar_interface), but the tracks start only after the
+    # fingerprint, so the same car was sometimes True, sometimes False (harness-mod SCC cars without tracks always True) and
+    # update_auto_e2e then used the rule for cars without a radar: E2E also while following a lead (12-01: 53 % of the
+    # drive, 3 % on the drive with False). As optech-spst.
+    # Without a radar as before: no SCC (Ray EV pedal ...), 공짜롱컨
+    if ret.openpilotLongitudinalControl and candidate not in CANFD_CAR and candidate not in NON_SCC_CAR and \
+       not ret.flags & HyundaiFlags.FREE_LONG.value:
+      ret.radarUnavailable = False
     if ret.flags & HyundaiFlags.FREE_LONG.value:
       ret.safetyConfigs[-1].safetyParam |= Panda.FLAG_HYUNDAI_FREE_LONG  # the radar's tester present also in legacy
 
