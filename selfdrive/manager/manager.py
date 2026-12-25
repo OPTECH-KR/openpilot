@@ -128,9 +128,9 @@ def manager_init() -> None:
   params.clear_all(ParamKeyType.CLEAR_ON_ONROAD_TRANSITION)
   params.clear_all(ParamKeyType.CLEAR_ON_OFFROAD_TRANSITION)
 
-  # optech 2026-12-25 (user): a new install starts with only 'openpilot 사용' on; the OPTECH menu switches start off and
-  # the driver turns them on one by one. Only written when there is no value yet, so a device in use keeps its settings.
-  # Still on: 주행 기록 저장 (dp_logging), needed to find the cause of a problem
+  # optech 2026-12-25 (user): a new install starts with only 'openpilot 사용' (and km/h, below) on; the OPTECH menu
+  # switches start off and the driver turns them on one by one. Only written when there is no value yet, so a device in
+  # use keeps its settings. Still on: 주행 기록 저장 (dp_logging), needed to find the cause of a problem
   default_params: List[Tuple[str, Union[str, bytes]]] = [
     ("CompletedTrainingVersion", "0"),
     ("DisengageOnAccelerator", "0"),
@@ -273,6 +273,10 @@ def manager_init() -> None:
         mins = 0
       off_s = min((30, 60, 180, 300, 600, 1800, 3600), key=lambda s: abs(s - mins * 60))
     params.put("OptechOffShutdown", str(off_s))
+  # optech 2026-12-25 (user): the first start of optech-spst (OptechHud is written at every start) shows km/h; without a
+  # value it showed mph. A device in use keeps what it has, also when nothing was ever chosen
+  if params.get("OptechHud") is None and params.get("IsMetric") is None:
+    params.put_bool("IsMetric", True)
   params.put_bool("OptechHud", True)  # the OPTECH 주행 화면 is always on, as on optech-hkg (no menu item)
   optech_navi_link_migrate(params)  # before the defaults: a new install has no old 내비 연동 방식 to move
   optech_hkg_like_defaults(params)  # before the defaults: a new install (no keys at all) is off
