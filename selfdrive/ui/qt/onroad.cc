@@ -1287,7 +1287,7 @@ void AnnotatedCameraWidget::drawOptechRight(QPainter &p) {
   // setting is not read here, so with the car's cruise they stay dark. optech-hkg dropped the steps on 2026-11-27;
   // the user keeps them in spst (2026-11-27: "spst는 다시 넣어 줘")
   // optech-hkg 2026-12-02 (K7 HEV tester: '차간거리는 HUD에 표시가 되어서 on/off 버튼이 있으면'): 화면 '차간 거리 표시'
-  // (OptechShowGapBox, default on) off leaves only the gear tile, in a shorter box
+  // (OptechShowGapBox) off leaves only the gear tile, in a shorter box
   {
     top += boxh + gap;
     const bool gap_on = optech_show_gap_box;
@@ -1715,7 +1715,7 @@ void AnnotatedCameraWidget::drawOptechHud(QPainter &p) {
       float tag_x = x, tag_top = y - 6 - 14 - tag_h;
       // a far lead sits near the horizon: above it the label would touch the turn info box (bottom ~470), so it goes
       // beside the mark instead (clear of the info box below, which starts at y + 44). spst: also while '레이더 물체
-      // 표시' is on (ShowRadarInfo, on by default here): the lead's own radar speed box sits just above the mark and
+      // 표시' is on (ShowRadarInfo): the lead's own radar speed box sits just above the mark and
       // half covered the label (.10 photo 2026-12-04; optech-hkg draws the label over that box instead)
       if (tag_top < 480 || optech_show_radar > 0) { tag_x = x + 28 + 14 + tag_w / 2; tag_top = y + 36 - tag_h; }
       optech_box(p, tag_x - tag_w / 2, tag_top, tag_w, tag_h,

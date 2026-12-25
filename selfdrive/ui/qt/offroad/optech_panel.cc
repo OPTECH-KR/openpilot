@@ -776,7 +776,9 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   drive->addItem(optech_section("과속카메라"));
   // same as optech-hkg: only '카메라 감속' while it is off; when on, its note, the timing values and the camera DB
   ParamControl *cam_decel = toggle(drive, "OptechSpeedCamDecel", "카메라 감속",
-         "과속카메라 앞에서 제한 속도까지 미리 줄입니다. 켜면 아래에 동작 설명이 나옵니다.");
+         "과속카메라 앞에서 제한 속도까지 미리 줄입니다. 켜면 아래에 동작 설명과 설정이 나옵니다. "
+         "카메라 정보를 받을 곳도 하나 이상 켜야 속도를 줄입니다: 아래 '내비 연동 방식'이나 '내장 카메라 DB' "
+         "(현대·기아·제네시스는 HKG 탭 '순정 내비 사용'도 됩니다).");
   QLabel *cam_note = optech_note(
     "● 과속카메라 앞 '감속 시작'에 정한 시간(처음 값 22초) 전부터 설정 속도를 조금씩 내려서, '감속 끝'(6초 전)까지 '목표 속도'(제한 속도의 %)에 맞춥니다. "
     "구간단속은 구간이 끝날 때까지 제한 속도를 지킵니다.\n"
@@ -1190,7 +1192,7 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   toggle(disp, "OptechShowGapBox", "차간 거리 표시",
     "켜 두면(초록색) 주행 화면 오른쪽 아래 기어 칸 위에 '차간 거리' 단계(막대 3칸)를 보여 줍니다. 오픈파일럿이 속도를 조절할 때 "
     "고른 '차간거리'만큼 막대가 초록색으로 켜집니다. 차의 계기판이나 HUD에 차간 거리가 이미 나오면 꺼도 됩니다. "
-    "끄면 기어만 보입니다. 처음 값: 켜짐");
+    "끄면 기어만 보입니다. 처음 값: 꺼짐");
   // OptechLeadSource '앞차 인식 표시' (onroad.cc drawOptechHud, read while driving; optech-hkg 2026-12-04 17e082041,
   // Niro EV tester: OPKR showed V / R). Every brand (radard's lead), so here and not on the HKG tab
   toggle(disp, "OptechLeadSource", "앞차 인식 표시",
@@ -1363,7 +1365,7 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     "켜 두면(초록색) 같은 와이파이(또는 이 기기의 핫스팟)에 연결된 휴대폰·PC의 인터넷 창(브라우저)에서 "
     "http://[기기 IP]:7000 으로 들어와 기기 상태와 지금 화면을 보고, 주행 기록·녹화 영상을 받고, OPTECH 설정을 바꾸고, "
     "업데이트·다시 켜기를 할 수 있습니다. 주소는 아래 '웹 접속 주소'에서 QR 코드로 볼 수 있습니다. "
-    "같은 와이파이의 누구나 들어올 수 있으니 공용 와이파이에서는 끄세요. 바꾼 뒤 기기를 다시 켜야 적용됩니다. 처음 값: 켜짐");
+    "같은 와이파이의 누구나 들어올 수 있으니 공용 와이파이에서는 끄세요. 바꾼 뒤 기기를 다시 켜야 적용됩니다. 처음 값: 꺼짐");
   ButtonControl *web_qr_btn = new ButtonControl("웹 접속 주소", "QR 보기",
     "휴대폰 카메라로 QR 코드를 찍으면 OPTECH 웹 페이지가 열립니다. 휴대폰이 이 기기와 같은 와이파이나 핫스팟에 연결돼 "
     "있어야 하고, 위 '웹 접속'이 켜져 있어야 합니다.");
