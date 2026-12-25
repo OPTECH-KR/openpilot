@@ -1,1 +1,1 @@
-const uint8_t gitversion[] = "DEV-c4b8fe65-DEBUG";
+const uint8_t gitversion[] = "DEV-b4c67918-DEBUG";

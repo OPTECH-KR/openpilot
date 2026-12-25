@@ -111,7 +111,7 @@ def optech_navi_link_migrate(params) -> None:
     try:
       new = {0: 0, 1: 2, 2: 2, 3: 1}.get(int(old), 1)
     except ValueError:
-      new = 1  # a broken value: the new default
+      new = 1  # a broken value: RusiWay
     params.put("OptechNaviLinkMode", str(new))
   params.put("OptechNaviLinkVer", "2")
 
@@ -128,6 +128,9 @@ def manager_init() -> None:
   params.clear_all(ParamKeyType.CLEAR_ON_ONROAD_TRANSITION)
   params.clear_all(ParamKeyType.CLEAR_ON_OFFROAD_TRANSITION)
 
+  # optech 2026-12-25 (user): a new install starts with only 'openpilot 사용' (and km/h, below) on; the OPTECH menu
+  # switches start off and the driver turns them on one by one. Only written when there is no value yet, so a device in
+  # use keeps its settings. Still on: 주행 기록 저장 (dp_logging), needed to find the cause of a problem
   default_params: List[Tuple[str, Union[str, bytes]]] = [
     ("CompletedTrainingVersion", "0"),
     ("DisengageOnAccelerator", "0"),
@@ -174,7 +177,7 @@ def manager_init() -> None:
     ("dp_long_de2e", "0"),
     ("dp_mapd_vision_turn_control", "0"),
     ("dp_hkg_min_steer_speed_bypass", "0"),
-    ("OptechCruiseSetCurrent", "1"),
+    ("OptechCruiseSetCurrent", "0"),
     ("OptechGasResume", "0"),        # HKG > 악셀로 다시 켜기 (optech-hkg name and default, 2026-12-04)
     ("OptechGasResumeSpeed", "30"),  # HKG > 악셀로 켜지는 속도 (km/h)
     ("OptechGasResumeTarget", "0"),  # HKG > 악셀로 켜질 때 속도 (0 그때 속도, 1 브레이크 전 설정 속도)
@@ -216,19 +219,19 @@ def manager_init() -> None:
     ("LateralTorqueAccelFactor", "2500"),
     ("LateralTorqueFriction", "100"),
     # optech-hkg stage 2 (same first values as optech-hkg)
-    ("OptechNaviLinkMode", "1"),            # 주행 > 과속카메라 > 내비 연동 방식 (0 사용 안 함, 1 RusiWay, 2 당근내비)
+    ("OptechNaviLinkMode", "0"),            # 주행 > 과속카메라 > 내비 연동 방식 (0 사용 안 함, 1 RusiWay, 2 당근내비)
     ("HapticFeedbackWhenSpeedCamera", "0"), # 과속 단속 알림 (0 off, 1 핸들 진동, 2 계기판, 3 화면)
-    ("OptechSignalEnable", "1"),            # 주행 > 신호등 > 신호등 사용
-    ("OptechGreenAlert", "1"),              # 주행 > 신호등 > 초록불 알림
-    ("ShowTpms", "1"),
-    ("ShowGpsInfo", "1"),
-    ("ShowBlindSpot", "1"),
-    ("ShowRadarInfo", "1"),
-    ("ShowConnInfo", "1"),
+    ("OptechSignalEnable", "0"),            # 주행 > 신호등 > 신호등 사용
+    ("OptechGreenAlert", "0"),              # 주행 > 신호등 > 초록불 알림
+    ("ShowTpms", "0"),
+    ("ShowGpsInfo", "0"),
+    ("ShowBlindSpot", "0"),
+    ("ShowRadarInfo", "0"),
+    ("ShowConnInfo", "0"),
     ("OptechShowRecordBtn", "0"),
-    ("OptechWebServer", "1"),  # 고급 > 웹 접속 (selfdrive/optech_web/server.py, port 7000)
+    ("OptechWebServer", "0"),  # 고급 > 웹 접속 (selfdrive/optech_web/server.py, port 7000)
     ("OptechShowGpsSpeed", "0"),  # 화면 > GPS 속도 (설정 속도 칸 아래, optech-hkg: 처음 값 꺼짐)
-    ("OptechShowGapBox", "1"),  # 화면 > 차간 거리 표시 (기어 칸 위 단계, optech-hkg 2026-12-02: 처음 값 켜짐)
+    ("OptechShowGapBox", "0"),  # 화면 > 차간 거리 표시 (기어 칸 위 단계, optech-hkg 2026-12-02)
     ("OptechLeadSource", "0"),  # 화면 > 앞차 인식 표시 (앞차 위 레이더 / 카메라, optech-hkg 2026-12-04: 처음 값 꺼짐)
     ("OptechCamTargetBlink", "0"),  # 주행 > 과속카메라 > 감속목표 깜박임 (카메라 감속 중 화면 '감속목표' 칸, 2026-12-04: 처음 값 꺼짐)
     ("OpkrBattLess", "0"),  # 화면 > 배터리리스 사용 (optech-hkg 2026-11-28; OPKR same name: a value left from OPKR carries over)
@@ -270,6 +273,10 @@ def manager_init() -> None:
         mins = 0
       off_s = min((30, 60, 180, 300, 600, 1800, 3600), key=lambda s: abs(s - mins * 60))
     params.put("OptechOffShutdown", str(off_s))
+  # optech 2026-12-25 (user): the first start of optech-spst (OptechHud is written at every start) shows km/h; without a
+  # value it showed mph. A device in use keeps what it has, also when nothing was ever chosen
+  if params.get("OptechHud") is None and params.get("IsMetric") is None:
+    params.put_bool("IsMetric", True)
   params.put_bool("OptechHud", True)  # the OPTECH 주행 화면 is always on, as on optech-hkg (no menu item)
   optech_navi_link_migrate(params)  # before the defaults: a new install has no old 내비 연동 방식 to move
   optech_hkg_like_defaults(params)  # before the defaults: a new install (no keys at all) is off
