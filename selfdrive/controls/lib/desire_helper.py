@@ -50,6 +50,8 @@ class DesireHelper:
     self.prev_rightBlinker = False
     self.desireEvent = 0
     self.needTorque = False
+    self.prev_steering_pressed = False
+    self.nudge_pressed = False
     self.desireReady = 0
     self.left_road_edge_width = 0.0
     self.right_road_edge_width = 0.0
@@ -323,6 +325,11 @@ class DesireHelper:
                         ((carstate.steeringTorque > 0 and leftBlinker) or
                         (carstate.steeringTorque < 0 and rightBlinker))
 
+    ## optech 2026-12-23 (comma #39549, sunnypilot 도 같음): 조향이 켜지기 전부터 잡고 있던 핸들 힘은 차로변경 확인으로 치지 않음.
+    ## 켜진 뒤 새로 민 힘부터 인정. 차로변경을 '시작'하는 검사에만 씀 (내비 회전 중 취소 판단은 예전 그대로).
+    self.nudge_pressed = bool(lateral_active and carstate.steeringPressed and (self.nudge_pressed or not self.prev_steering_pressed))
+    self.prev_steering_pressed = carstate.steeringPressed
+
     ## 핸들토크가 반대방향으로 가해짐.
     steering_pressed = carstate.steeringPressed and \
                         ((carstate.steeringTorque < 0 and leftBlinker) or
@@ -401,7 +408,7 @@ class DesireHelper:
           ## 핸들토크검사
           if self.lane_change_state == LaneChangeState.laneChangeStarting:
             if need_torque > 0 or self.needTorque:
-              if torque_applied:
+              if torque_applied and self.nudge_pressed:
                 self.needTorque = False
               else:
                 self.lane_change_state = LaneChangeState.preLaneChange

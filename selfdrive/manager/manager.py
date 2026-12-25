@@ -17,6 +17,9 @@ from selfdrive.boardd.set_time import set_time
 from selfdrive.hardware import HARDWARE, PC, EON
 from selfdrive.manager.helpers import unblock_stdout
 from selfdrive.manager.process import ensure_running, launcher
+# optech: before process_config, which reads ShowDmInfo (camera / light driver monitoring) when it is imported
+from selfdrive.manager.optech_first_install import FIRST_INSTALL, KEEP, apply_first_install
+OPTECH_FIRST_INSTALL = apply_first_install(Params())
 from selfdrive.manager.process_config import managed_processes, gps_not_run
 from selfdrive.athena.registration import register, UNREGISTERED_DONGLE_ID
 from selfdrive.swaglog import cloudlog, add_file_handler
@@ -272,9 +275,11 @@ def manager_init() -> None:
   if params.get("OptechCruiseSound") is None:
     params.put("OptechCruiseSound", "2" if params.get("LongControlActiveSound") == b"2" else "0")
 
-  # set unset params
+  # set unset params. First start on an optech branch: all of them (another fork's values under the same names
+  # would stay otherwise), except what optech_first_install.py has just written
+  first_keep = {k for k, _ in FIRST_INSTALL} | set(KEEP)
   for k, v in default_params:
-    if params.get(k) is None:
+    if params.get(k) is None or (OPTECH_FIRST_INSTALL and k not in first_keep):
       params.put(k, v)
 
   # optech 주행 화면 (ShowHudMode 7, 2026-11): every device uses it (also forced below on every start; the

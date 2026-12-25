@@ -1071,7 +1071,8 @@ class Controls:
     controlsState.enabled = self.enabled
     controlsState.active = self.active
     controlsState.curvature = curvature
-    #C2#controlsState.desiredCurvature = self.desired_curvature
+    # optech 2026-12-23: 조향이 요청한 값도 기록에 남김 (실제 값 curvature 와 비교해 조향 지연·흔들림을 보려고. 제어에는 안 씀)
+    controlsState.desiredCurvature = self.desired_curvature
     #C2#controlsState.desiredCurvatureRate = self.desired_curvature_rate
     controlsState.state = self.state
     controlsState.engageable = not self.events.any(ET.NO_ENTRY)
