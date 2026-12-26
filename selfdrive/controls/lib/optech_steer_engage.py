@@ -16,7 +16,7 @@ not done yet), not the Porter II EV comma pedal (its own panda mode).
 - GM (gm/values.gm_cruise_rule, every GM car): the car's cruise main (ECMEngineStatus.CruiseMainOn) turning on within
   1 s after the driver's cruise main button engages steering only, with the car's ACC / regular cruise and with openpilot
   long alike. The Bolt EV comma pedal too since 2026-12-18 (carstate car_main_on; SET / RES give the pedal's speed
-  control only with the main off, controlsd pedal_long_block); there the main button pressed while openpilot is on
+  control with the main off or, 2026-12-26, on); there the main button pressed while openpilot is on
   with the main off does not turn all off (steering only, gm interface pedal_main_steer), so a main coming on right
   after a CANCEL is a request too (main_off_keeps, 2026-12-22). The two switches below are Hyundai only for now.
 - '조향 버튼으로 조향 켜기' (OptechSteerButton, default off): the LFA button (BCM_PO_11 913; cars without it: CLU13 lane

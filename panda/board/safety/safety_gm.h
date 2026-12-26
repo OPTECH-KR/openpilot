@@ -49,9 +49,10 @@ const CanMsg GM_ASCM_TX_MSGS[] = {{0x180, 0, 4}, {0x409, 0, 7}, {0x40A, 0, 7}, {
 const CanMsg GM_CAM_TX_MSGS[] = {{0x180, 0, 4},  // pt bus
                                  {0x1E1, 2, 7}, {0x184, 2, 8}};  // camera bus
 
-// optech: no ACC + comma pedal: GAS_COMMAND (0x200) instead of the stock cruise
-const CanMsg GM_CAM_PEDAL_TX_MSGS[] = {{0x180, 0, 4}, {0x200, 0, 6},  // pt bus
-                                       {0x1E1, 2, 7}, {0x184, 2, 8}};  // camera bus
+// optech: no ACC + comma pedal: GAS_COMMAND (0x200) instead of the stock cruise. 2026-12-26 the car's regular cruise is
+// cancelled when SET / RESUME started it with the cruise main on: CANCEL only (gm_tx_hook), to the ECM on the pt bus
+const CanMsg GM_CAM_PEDAL_TX_MSGS[] = {{0x180, 0, 4}, {0x200, 0, 6}, {0x1E1, 0, 7},  // pt bus
+                                       {0x184, 2, 8}};  // camera bus
 
 const CanMsg GM_CAM_LONG_TX_MSGS[] = {{0x180, 0, 4}, {0x315, 0, 5}, {0x2CB, 0, 8}, {0x370, 0, 6},  // pt bus
                                       {0x184, 2, 8}};  // camera bus
@@ -94,7 +95,7 @@ const uint16_t GM_PARAM_HW_CAM = 1;
 const uint16_t GM_PARAM_HW_CAM_LONG = 2;
 // optech: no ACC (regular cruise only), with GM_PARAM_HW_CAM: openpilot steers while the car's cruise is on
 const uint16_t GM_PARAM_NO_ACC = 4;
-// optech: ... and a comma pedal does the longitudinal; SET / RESUME engage (the car's cruise main stays off)
+// optech: ... and a comma pedal does the longitudinal; SET / RESUME engage (with the car's cruise main off or on)
 const uint16_t GM_PARAM_PEDAL = 8;
 // optech: Bolt EV 2017 without ACC: GM_BOLT_2017_STEERING_LIMITS
 const uint16_t GM_PARAM_BOLT_2017 = 16;
@@ -189,6 +190,11 @@ static void gm_rx_hook(const CANPacket_t *to_push) {
       pcm_cruise_check(cruise_engaged);
     }
 
+    // comma pedal: the car's regular cruise never engages controls here, its state only gates openpilot's CANCEL (gm_tx_hook)
+    if ((addr == 0x3D1) && gm_pedal) {
+      cruise_engaged_prev = (GET_BYTE(to_push, 4) >> 7) != 0U;
+    }
+
     if (addr == 0xBD) {
       regen_braking = (GET_BYTE(to_push, 0) >> 4) != 0U;
     }
@@ -251,7 +257,8 @@ static bool gm_tx_hook(const CANPacket_t *to_send) {
   }
 
   // BUTTONS: used for resume spamming and cruise cancellation with stock longitudinal
-  if ((addr == 0x1E1) && gm_pcm_cruise) {
+  // (comma pedal: to cancel the car's regular cruise, only while it is on)
+  if ((addr == 0x1E1) && (gm_pcm_cruise || gm_pedal)) {
     int button = (GET_BYTE(to_send, 5) >> 4) & 0x7U;
 
     bool allowed_cancel = (button == 6) && cruise_engaged_prev;

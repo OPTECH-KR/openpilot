@@ -537,11 +537,11 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
   ParamControl *bolt_pedal = toggle(start, "BoltPedal", "페달 사용",
     "comma 페달 장치를 단 경우에만 켜세요(스타파일럿 볼트 EV 방식). 켜면 openpilot이 가속페달로 가감속을 맡습니다. "
     "기어는 L(원페달) 모드여야 합니다(아래 'D 모드에서도 사용'을 켜면 D도 됩니다).\n"
-    "● 조향 + 가감속: 차의 크루즈 버튼이 꺼진 상태에서 SET 또는 RES를 누르면 지금 속도로 켜집니다. "
-    "CANCEL을 짧게 누르거나 브레이크를 밟으면 가감속만 꺼지고 조향은 남으며, RES를 누르면 전에 맞춘 속도로 다시 켜집니다. "
+    "● 크루즈 버튼: 계기판의 크루즈 표시가 켜지면 조향만 하고, 다시 눌러 표시가 꺼지면 모두 꺼집니다.\n"
+    "● SET / RES: 조향과 가감속(페달)이 지금 속도로 켜집니다. 크루즈 버튼이 켜져 있어도 꺼져 있어도 같습니다"
+    "(켜져 있을 때 같이 켜지는 차의 크루즈는 openpilot이 자동으로 끕니다).\n"
+    "● 브레이크 · CANCEL 짧게: 가감속만 꺼지고 조향은 남습니다. RES는 전에 맞춘 속도로, SET은 지금 속도로 다시 켭니다. "
     "CANCEL을 0.4초 넘게 누르면 모두 꺼집니다.\n"
-    "● 조향만: 크루즈 버튼을 누르면 켜지고, 다시 누르면 꺼집니다. 가감속 중에 누르면 조향만 남습니다. "
-    "이 상태에서 SET을 누르면 차의 크루즈가 속도를 맡습니다(앞차를 보고 줄이지 않음).\n"
     "브레이크 장치가 없어 감속은 회생제동만큼만 됩니다. 페달 장치가 인식되지 않으면 켜 두어도 조향만 합니다. 재부팅해야 적용됩니다.");
   bolt_items.append(bolt_pedal);
   // 2026-12-13: with the pedal the 주행 tab shows '사용 방식', without it the GM button note (updateBrandItems)
@@ -649,10 +649,9 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
     "● CANCEL: 짧게 누르면 가감속만 꺼지고 조향은 남습니다. 0.4초 넘게 누르면 모두 꺼집니다.\n"
     "● 브레이크: 가감속만 꺼지고 조향은 남습니다. 다시 켤 때는 SET이나 RES를 누르세요.\n"
     "차의 크루즈가 일반 크루즈 모드여도 조향은 켜집니다. 조향만 켜져 있어도 운전자 감시는 그대로 동작합니다.\n"
-    "● comma 페달을 단 볼트 EV: 크루즈 버튼을 켜면 조향만 하고, 다시 누르면 꺼집니다. "
-    "조향과 가감속(페달)은 크루즈 버튼이 꺼진 상태에서 SET이나 RES로 켭니다(지금 속도로 시작). "
-    "가감속 중에 크루즈 버튼을 누르면 조향만 남습니다. "
-    "크루즈 버튼이 켜진 채 SET을 누르면 차의 크루즈가 속도를 맡고 openpilot은 조향만 합니다(앞차를 보고 줄이지 않음).");
+    "● comma 페달을 단 볼트 EV도 같은 규칙입니다: 크루즈(조향만) → SET(페달 가감속까지) → 브레이크(조향만) → RES(다시 가감속). "
+    "크루즈 버튼을 켜지 않고 SET이나 RES로 바로 켜도 됩니다. 이렇게 켠 뒤 크루즈 버튼을 누르면 조향만 남습니다. "
+    "페달이 쉬는 D 기어('D 모드에서도 사용' 꺼짐)에서는 차의 크루즈가 속도를 맡습니다(앞차를 보고 줄이지 않음).");
   gm_button_note->setWordWrap(true);
   gm_button_note->setStyleSheet("font-size: 36px; color: #E0E0E0; background-color: #333333; border-radius: 10px; "
                                 "padding: 20px; margin: 10px 0px;");

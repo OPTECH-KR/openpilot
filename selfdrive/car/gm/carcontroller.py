@@ -108,6 +108,14 @@ class CarController:
         # Bolt EV rlog: 0..15, 0 of 1272 commands lost.
         can_sends.append(create_gas_interceptor_command(self.packer_pt, pedal_gas, (self.frame // 4) % 16))
 
+      # 2026-12-26 (carrot / StarPilot): SET / RES with the car's cruise main on also start its own regular cruise ->
+      # CANCEL to the ECM until it is off (controlsd pedal_cruise_cancel). Not while a button is held: CANCEL between
+      # two RES messages would look like a new RES press. The panda lets only CANCEL through, only while that cruise is on.
+      if CC.cruiseControl.cancel and CS.cruise_buttons == CruiseButtons.UNPRESS and \
+         (self.frame - self.last_button_frame) * DT_CTRL > bolt_pedal.CANCEL_MSG_TIME:
+        self.last_button_frame = self.frame
+        can_sends.append(gmcan.create_buttons(self.packer_pt, CanBus.POWERTRAIN, (CS.buttons_counter + 1) % 4, CruiseButtons.CANCEL))
+
     elif self.CP.openpilotLongitudinalControl:
       # Gas/regen, brakes, and UI commands - all at 25Hz
       if self.frame % 4 == 0:

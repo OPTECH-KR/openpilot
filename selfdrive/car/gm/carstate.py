@@ -29,6 +29,10 @@ class CarState(CarStateBase):
     self.single_pedal_mode = False
     self.car_main_on = False   # comma pedal: the car's own cruise main (ECMEngineStatus.CruiseMainOn)
     self.pedal_gear_ok = True  # comma pedal: the gear lets openpilot do the speed (L / one pedal, D with its menu)
+    # comma pedal, the car's own regular cruise (interface pedal_cruise_step): it did not take openpilot's CANCEL / it
+    # has the speed
+    self.pedal_cruise_stuck = False
+    self.pedal_cruise_hold = False
 
   def update(self, pt_cp, cam_cp, loopback_cp):
     ret = car.CarState.new_message()
@@ -136,8 +140,8 @@ class CarState(CarStateBase):
       ret.cruiseState.standstill = False
       if self.CP.enableGasInterceptor:
         # the pedal does the speed (2026-12-18, values.gm_cruise_rule): openpilot's own main is always on (as Hyundai
-        # openpilot long) and SET / RES with the car's main off engage it; the car's main = steering only (controlsd
-        # car_main_on). Before: available = NOT the car's main, which showed the car's cruise icon reversed.
+        # openpilot long) and SET / RES engage it; the car's main turning on = steering only (controlsd car_main_on).
+        # Before: available = NOT the car's main, which showed the car's cruise icon reversed.
         self.car_main_on = ret.cruiseState.available
         ret.cruiseState.available = True
 

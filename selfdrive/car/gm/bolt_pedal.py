@@ -14,6 +14,13 @@ YEAR_2017_PARAM = "BoltYear2017"  # 2017 Bolt EV: its own steering tune and limi
 # On: the car may be in D too (GMFlags.BOLT_PEDAL_DRIVE); there the pedal uses the D-mode map below.
 DRIVE_PARAM = "BoltPedalDrive"
 
+# 2026-12-26 (tester ZoRo): SET / RES with the car's cruise main on start the car's own regular cruise too. As carrot and
+# StarPilot, openpilot sends CANCEL until it is off (gm/interface.py pedal_cruise_step); longer than this = it does not
+# take it: the pedal lets go and the car's cruise keeps the speed (steering only)
+CRUISE_CANCEL_TIME = 1.0  # s of CANCEL with no button held
+CRUISE_HOLD_TIME = 0.5    # s of the car's cruise on, not being cancelled -> the '차 크루즈가 속도를 맡고 있어요' alert
+CANCEL_MSG_TIME = 0.04    # s between two CANCEL messages (carrot / StarPilot)
+
 # D-mode pedal map (ds5ajd/openpilot 0814 = geniuth2 Boltpilot_EON, jc01rho, C2 Bolt EV in D): the pedal that holds the
 # speed is lower in D than in L (L lifts into regen first). km/h -> pedal at zero accel.
 D_ZERO_BP = [v / 3.6 for v in (0.2, 0.7, 1.5, 3.0, 6.0, 9.0, 18.0, 85.0, 100.0)]

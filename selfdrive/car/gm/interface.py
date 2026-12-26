@@ -48,6 +48,10 @@ class CarInterface(CarInterfaceBase):
     self.pedal_main_steer = False    # the cruise main button pressed while on with the car's main off -> steering only
     self.car_main_prev = False
     self.main_cancel_wait = 0        # frames in which the car's main going off belongs to a press that turned all off
+    # ... the car's own regular cruise after SET / RES with its main on (2026-12-26, pedal_cruise_step)
+    self.pedal_cancel_frames = 0     # frames openpilot has been cancelling it with no button held
+    self.pedal_hold_frames = 0       # frames it has been on without openpilot cancelling it
+    self.pedal_cruise_note = None    # a line for the diag record this frame (controlsd pedal_cruise_events)
 
   @staticmethod
   def get_pid_accel_limits(CP, current_speed, cruise_speed):
@@ -149,7 +153,7 @@ class CarInterface(CarInterfaceBase):
         if ACCELERATOR_POS_MSG not in fingerprint[CanBus.POWERTRAIN]:
           ret.flags |= GMFlags.NO_ACCELERATOR_POS_MSG.value
 
-        # ... with a comma pedal openpilot does the speed: SET / RESUME engage, the car's cruise main stays off
+        # ... with a comma pedal openpilot does the speed: SET / RESUME engage (the car's cruise main off or on)
         if ret.enableGasInterceptor:
           ret.safetyConfigs[0].safetyParam |= Panda.FLAG_GM_PEDAL
           ret.pcmCruise = False
@@ -521,6 +525,7 @@ class CarInterface(CarInterfaceBase):
       if self.car_main_prev and not self.CS.car_main_on and c.enabled and self.main_cancel_wait == 0:
         events.add(EventName.buttonCancel)  # e.g. the main button pressed twice quickly
       self.car_main_prev = self.CS.car_main_on
+      self.pedal_cruise_step(ret, c)
 
     if self.CP.pcmCruise and ret.cruiseState.enabled and not self.CS.out.cruiseState.enabled:
       # the driver's SET / RES turned the car's ACC / regular cruise on -> openpilot on as well (steering + the car's
@@ -531,6 +536,33 @@ class CarInterface(CarInterfaceBase):
     # car holds the speed: steering does not wait for it (2026-12-13 Trailblazer tester: regular cruise gave no steering)
     if EventName.wrongCruiseMode in events.events:
       events.events = [e for e in events.events if e != EventName.wrongCruiseMode]
+
+  def pedal_cruise_step(self, ret, c):
+    """Bolt EV comma pedal (2026-12-26, tester ZoRo; the owner: '크루즈 (조향만) -> SET (페달까지)' as carrot / StarPilot):
+    with the car's cruise main on the ECM hears SET / RES too and starts its own regular cruise. openpilot takes the
+    speed with the pedal and cancels that cruise (controlsd pedal_cruise_cancel -> carcontroller). When it is still on
+    after CRUISE_CANCEL_TIME (pedal_cruise_stuck) the pedal lets go and the car's cruise keeps the speed, with an alert.
+    The next SET / RES tries again."""
+    cancel_max = int(bolt_pedal.CRUISE_CANCEL_TIME / DT_CTRL)
+    idle = self.CS.cruise_buttons == CruiseButtons.UNPRESS
+    self.pedal_cruise_note = None
+    if any(b.type in (ButtonType.accelCruise, ButtonType.decelCruise) for b in ret.buttonEvents):
+      # (the alert goes as well: its event would keep this SET / RES from turning the pedal on)
+      self.pedal_cancel_frames = self.pedal_hold_frames = 0
+    if not ret.cruiseState.enabled:
+      if 0 < self.pedal_cancel_frames < cancel_max and not ret.brakePressed:
+        self.pedal_cruise_note = f"차 크루즈 취소됨 ({self.pedal_cancel_frames * DT_CTRL:.2f}초, {ret.vEgo * 3.6:.0f} km/h)"
+      self.pedal_cancel_frames = self.pedal_hold_frames = 0
+    elif c.cruiseControl.cancel:
+      self.pedal_hold_frames = 0
+      if idle:
+        self.pedal_cancel_frames += 1
+        if self.pedal_cancel_frames == cancel_max:
+          self.pedal_cruise_note = f"차 크루즈가 취소 신호를 안 받음 -> 조향만 ({ret.vEgo * 3.6:.0f} km/h)"
+    elif idle:
+      self.pedal_hold_frames += 1
+    self.CS.pedal_cruise_stuck = self.pedal_cancel_frames >= cancel_max
+    self.CS.pedal_cruise_hold = self.pedal_hold_frames >= int(bolt_pedal.CRUISE_HOLD_TIME / DT_CTRL)
 
   def apply(self, c, now_nanos):
     return self.CC.update(c, self.CS, now_nanos)
