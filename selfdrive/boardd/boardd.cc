@@ -518,6 +518,15 @@ void panda_state_thread(PubMaster *pm, std::vector<Panda *> pandas, bool spoofin
   bool ignition_last = false;
   std::future<bool> safety_future;
 
+  // optech 2026-12-26 (Kia Soul EV SK3 tester, 12-25 13:25): pandad starts boardd again when the panda drops off USB for a
+  // moment. The new boardd took the ignition it found on for a new car start and cleared CarVin / CarParams / ControlsReady,
+  // which the running controlsd writes only once: safety_setter_thread waited for CarVin for the whole drive, the panda
+  // stayed in ELM327 and openpilot could not be engaged (controlsMismatch) until the car was turned off. Onroad already
+  // when this boardd starts = the same drive: keep them (upstream, carrot-wip, sunnypilot and StarPilot do not clear them
+  // here either). thermald goes offroad after 3 s without pandaStates and the manager then starts controlsd anew: IsOnroad
+  // is 0 by then and they are cleared as before. Read before the first pandaStates goes out and once more below.
+  bool same_drive = params.getBool("IsOnroad");
+
   LOGD("start panda state thread");
 
   // run at 2hz
@@ -544,17 +553,24 @@ void panda_state_thread(PubMaster *pm, std::vector<Panda *> pandas, bool spoofin
 
     // clear ignition-based params and set new safety on car start
     if (ignition && !ignition_last) {
-      params.clearAll(CLEAR_ON_IGNITION_ON);
+      same_drive = same_drive && params.getBool("IsOnroad");
+      if (!same_drive) {
+        params.clearAll(CLEAR_ON_IGNITION_ON);
+      }
       if (!safety_future.valid() || safety_future.wait_for(0ms) == std::future_status::ready) {
         safety_future = std::async(std::launch::async, safety_setter_thread, pandas);
       } else {
         LOGW("Safety setter thread already running");
+      }
+      if (same_drive && !params.get("CarVin").empty()) {
+        optech_gps_diag("boardd: 주행 중 다시 시작됨 - 알아본 차 정보를 지우지 않고 이어 감");
       }
     } else if (!ignition && ignition_last) {
       params.clearAll(CLEAR_ON_IGNITION_OFF);
     }
 
     ignition_last = ignition;
+    same_drive = false;  // only the first look of this boardd: a later ignition on is a new car start
 
     sm.update(0);
     const bool engaged = sm.allAliveAndValid({"controlsState"}) && sm["controlsState"].getControlsState().getEnabled();
@@ -811,6 +827,9 @@ void boardd_main_thread(std::vector<std::string> serials) {
 
   // we have exited, clean up pandas
   for (Panda *panda : pandas) {
+    if (!panda->connected) {
+      optech_gps_diag("boardd: 판다 USB 연결이 끊겨 끝남 (곧 다시 시작)");
+    }
     delete panda;
   }
 }
