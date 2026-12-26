@@ -6,6 +6,7 @@ import capnp
 
 from typing import Optional, List, Union
 from collections import deque
+from itertools import islice
 
 from cereal import log
 from cereal.services import service_list
@@ -220,10 +221,18 @@ class SubMaster:
           # freq_ok if average frequency is higher than 90% of expected frequency
           avg_dt = sum(self.recv_dts[s]) / AVG_FREQ_HISTORY
           expected_dt = 1 / (self.freq[s] * 0.90)
-          self.freq_ok[s] = (avg_dt < expected_dt)
+          # optech 2026-12-26 (Soul EV tester 12-25 22:48): or if the last second is fine, as upstream / carrot-wip /
+          # sunnypilot / StarPilot. The 100 samples still held the slow first messages after a start (5 s at 20 Hz), so
+          # '기기 내부 통신 느림' came up ~7 s after every slow start. A rate that stays low fails both.
+          self.freq_ok[s] = (avg_dt < expected_dt) or (self.recent_dt(s) < expected_dt)
         else:
           self.freq_ok[s] = True
           self.alive[s] = True
+
+  def recent_dt(self, s: str) -> float:
+    """average time between the messages of about the last second"""
+    n = min(max(int(self.freq[s]), 1), AVG_FREQ_HISTORY)
+    return sum(islice(reversed(self.recv_dts[s]), n)) / n
 
   def all_alive(self, service_list=None) -> bool:
     if service_list is None:  # check all
