@@ -768,6 +768,14 @@ def main():
     except Exception as e:  # noqa: BLE001
       watch = None
       log.event(f"freeze watch not started: {type(e).__name__}: {e}")
+    # optech 2026-12-29: the car's own navigation signals as they come in, only with '순정 내비 사용' on (stock_navi_log.py)
+    navi_log = None
+    try:
+      from selfdrive.carrot.tools.stock_navi_log import StockNaviLog, stock_navi_wanted
+      if stock_navi_wanted():
+        navi_log = StockNaviLog(log.event)
+    except Exception as e:  # noqa: BLE001
+      log.event(f"stock navi record not started: {type(e).__name__}: {e}")
     errors = bb_errors = 0
     next_sync = time.monotonic() + 5.
     next_tick = time.monotonic()
@@ -783,6 +791,12 @@ def main():
         errors += 1
         if errors <= 5:
           log.event(f"drivelog error: {type(e).__name__}: {e}")
+      if navi_log is not None:
+        try:
+          navi_log.step()
+        except Exception as e:  # noqa: BLE001  (off for this drive, the drive log goes on)
+          navi_log = None
+          log.event(f"stock navi record stopped: {type(e).__name__}: {e}")
       t1 = time.monotonic()
       if bb is not None:
         try:
