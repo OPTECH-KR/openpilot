@@ -54,7 +54,8 @@ class StockNaviLog:
       if not any(n in raw for n in NEEDLES):
         continue
       for m in messaging.log_from_bytes(raw).can:
-        if m.address in ADDRS and m.src < 128:  # 128+ = sent by openpilot / the panda
+        # only the car's own bus, the one carstate.py reads: on the K7 HEV bus 1 1332 is radar data, 20 changes a second
+        if m.address in ADDRS and m.src == 0:
           key = (m.src, m.address)
           self.value[key] = bytes(m.dat)
           self.count[key] = self.count.get(key, 0) + 1
