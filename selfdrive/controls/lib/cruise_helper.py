@@ -87,6 +87,7 @@ class CruiseHelper:
     self.car_scc_prev = False    # the car's SCC on last frame (stock SCC: stock_scc_follow)
     self.stock_sync_frames = 0   # stock SCC: frames left to take the car's set speed after it came on
     self.stock_follow_pending = False  # stock SCC: the car's SCC came on during braking, speed control on after it
+    self.cancel_press_scc_on = False   # stock SCC: the car's SCC was on when CANCEL went down (pause/resume button)
     self.preBrakePressed = False
     self.preGasPressedMax = 0.0
     self.gasPressedCount = 0
@@ -347,8 +348,16 @@ class CruiseHelper:
         if b.pressed and ButtonCnt==0 and (b.type == ButtonType.accelCruise or b.type == ButtonType.decelCruise or b.type == ButtonType.gapAdjustCruise or b.type == ButtonType.cancel):
           ButtonCnt = 1
           ButtonPrev = b.type
+          self.cancel_press_scc_on = CS.cruiseState.enabled
         elif not b.pressed and ButtonCnt > 0:
-          if b.type == ButtonType.cancel:
+          if b.type == ButtonType.cancel and controls.CP.pcmCruise and CS.cruiseState.enabled and \
+             not self.cancel_press_scc_on:
+            # newer cars' CANCEL is a pause/resume button (2026-12-29 Sonata DN8 HEV 2023 tester): this press turned the
+            # car's SCC on, stock_scc_follow() turned speed control on with it - letting go is not a cancel. It was taken
+            # as one: speed control 'off' for the rest of the drive with the car's SCC on, no '감속목표' number, the
+            # driver's short +/- pushed back
+            pass
+          elif b.type == ButtonType.cancel:
             self.brake_paused = False  # a cancel press is the driver's choice: no automatic resume after it
             self.cruise_control(controls, CS, 0, v_cruise_kph)
             self.auto_cruise_control = False
