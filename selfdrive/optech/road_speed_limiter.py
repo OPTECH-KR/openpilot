@@ -25,7 +25,7 @@ def sec_since_boot():
 
 def navi_mode():
   # 주행 > 과속카메라 > '내비 연동 방식' (OptechNaviLinkMode, same as optech-hkg since 2026-11-25): 0 사용 안 함,
-  # 1 RusiWay (NDA 843 + carrot 7706), 2 당근내비 (carrot 7706). (It was 0 / 1 APM / 2 APM + 순정 / 3 NDA; manager.py
+  # 1 RusiWay (NDA 843 + carrot 7706), 2 당근내비 (7714, carrot 7706). (It was 0 / 1 APM / 2 APM + 순정 / 3 NDA; manager.py
   # moves old values once.) APM (APilotMan + Mappy) is no longer received.
   try:
     return int(Params().get("OptechNaviLinkMode", encoding="utf8") or 1)
@@ -40,8 +40,9 @@ class Port:
   RECEIVE_PORT = 2843
   LOCATION_PORT = BROADCAST_PORT
   # optech 2026-11-25: carrot protocol (carrotpilot carrot_man.py): the device announces itself on 7705 with its ip and
-  # receive port, the phone app (CarrotNavi = Tmap with carrot code, RusiWay) then sends Tmap SDK JSON to 7706 -
-  # the same keys (nTBTTurnType, nSdiType, nRoadLimitSpeed ...) this file already reads from APM's "apilot" object
+  # receive port, the phone app (RusiWay) then sends Tmap SDK JSON to 7706 - the same keys (nTBTTurnType, nSdiType,
+  # nRoadLimitSpeed ...) this file already reads from APM's "apilot" object. optech 2026-12-31: the 당근내비 app itself
+  # (CarrotNavi 11.x = Tmap with carrot code) only reads the ip and connects to TCP 7714: selfdrive/optech/carrot_navi_ws.py
   CARROT_BROADCAST_PORT = 7705
   CARROT_RECEIVE_PORT = 7706
 
@@ -112,6 +113,7 @@ class RoadLimitSpeedServer:
     self.held = False             # the last udp_recv ignored a packet, the values go on
     self.senders = {}             # ip -> [packets with guidance, idle packets, ignored, ports], one minute
     self.senders_time = 0.
+    self.navi_ws = None           # 7714 server for the 당근내비 app, see start_navi_ws
     # optech 2026-11-25 (optech-hkg): APM (APilotMan, UDP 7707 / beacon 7708) is no longer received (APilotMan + Mappy
     # can't be used any more). Only NDA (843 / beacon 2899) uses the app socket, in 내비 연동 방식 1 RusiWay
     self.nda = navi_mode() == 1
@@ -340,7 +342,29 @@ class RoadLimitSpeedServer:
     json_obj = json.loads(data.decode())
     if not isinstance(json_obj, dict):
       return True
-    if self.skip_packet(json_obj, addr):
+    return self.carrot_packet(json_obj, addr, addr)
+
+  def start_navi_ws(self):
+    """The 당근내비 app connects to us (TCP 7714) instead of sending to 7706. Only in 내비 연동 방식 2 (당근내비)."""
+    try:
+      from openpilot.selfdrive.optech.carrot_navi_ws import CarrotNaviWs
+      navi_ws = CarrotNaviWs(lambda: self.odo)
+      navi_ws.start()
+      self.navi_ws = navi_ws
+    except Exception as e:
+      print("carrot navi 7714 off:", e)
+
+  def navi_ws_recv(self):
+    """Packets made from the 당근내비 app's items, with the keys of a 7706 packet. False: all ignored. Its sender name
+    differs from the phone's ip: RusiWay on the same phone counts as another one for skip_packet."""
+    ret = False
+    for json_obj, ip in self.navi_ws.receive():
+      if self.carrot_packet(json_obj, (ip, self.navi_ws.port), ("%s app 7714" % ip, self.navi_ws.port)):
+        ret = True
+    return ret
+
+  def carrot_packet(self, json_obj, addr, sender):
+    if self.skip_packet(json_obj, sender):
       return False
     if self.carrot_addr is None or self.carrot_addr[0] != addr[0]:
       print("carrot navi app:", addr)
@@ -362,8 +386,8 @@ class RoadLimitSpeedServer:
 
   def navi_source(self):
     """roadLimitSpeed.naviSource, by the port the data came in on (user 2026-11-25: show which link is on, not
-    APM / APN): 1 carrot (7706) while it sends - its Tmap values are the ones used -, else 2 NDA (843) while that app
-    sends, else 0. 6 s like the other timeouts in this file. (3 was APM, no longer received.)
+    APM / APN): 1 carrot (7706, or the 당근내비 app on 7714) while it sends - its Tmap values are the ones used -, else
+    2 NDA (843) while that app sends, else 0. 6 s like the other timeouts in this file. (3 was APM, no longer received.)
     4 (optech-hkg 714fc2a70 2026-12-06, testers: RusiWay showed CARROT): RusiWay in its carrot mode sends the same keys
     as 당근내비 on 7706 plus "navitype": "tmap" in every packet (its UdpSenderService.kt); 당근내비 (CarrotNavi) never
     sends that key, so a packet with it = RusiWay over 7706 (screen RusiWay). Display and logs only, the values are used
@@ -386,23 +410,31 @@ class RoadLimitSpeedServer:
       pass
 
   def udp_recv(self, sock, wait_time, carrot_sock=None):
-    """sock: the NDA app socket (843), None when NDA is not used; carrot_sock: 7706."""
+    """sock: the NDA app socket (843), None when NDA is not used; carrot_sock: 7706; self.navi_ws: 7714."""
     ret = False
     self.held = False
     carrot_ret = False
     try:
       socks = [s for s in (sock, carrot_sock) if s is not None]
+      if self.navi_ws is not None:
+        socks.append(self.navi_ws.wake)
       if not socks:
         time.sleep(wait_time)
         return False
       ready = select.select(socks, [], [], wait_time)
       ret = bool(ready[0])
+      ws_ret = False
+      if ret and self.navi_ws is not None and self.navi_ws.wake in ready[0]:
+        ws_ret = carrot_ret = self.navi_ws_recv()
+        if len(ready[0]) == 1:
+          return ws_ret
       if ret and carrot_sock is not None and carrot_sock in ready[0]:
         carrot_ret = True
         try:
           carrot_ret = self.carrot_recv(carrot_sock)
         except Exception as e:
           print("carrot recv error:", e)
+        carrot_ret = carrot_ret or ws_ret
         if sock is None or sock not in ready[0]:
           return carrot_ret
       if ret:
@@ -561,7 +593,9 @@ def main():
   
   prev_recvTime = sec_since_boot()
   # optech: 내비 연동 방식 0 = no navigation app: ignore what an app sends, cameras only from the built-in DB
-  navi_off = navi_mode() == 0
+  # 2 = 당근내비: its app connects to 7714
+  mode = navi_mode()
+  navi_off, navi_app = mode == 0, mode == 2
   # optech 2026-11-25: 0.2 s for NDA too (it was 1.0, like optech-hkg)
   sockWaitTime = 0.2
   send_time = sec_since_boot()
@@ -592,6 +626,8 @@ def main():
         except Exception as e:
           print("carrot navi link off:", e)
           carrot_sock = None
+        if navi_app:
+          server.start_navi_ws()
 
     except Exception as e:
       print(e)

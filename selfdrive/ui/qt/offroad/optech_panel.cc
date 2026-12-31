@@ -822,12 +822,13 @@ OptechPanel::OptechPanel(QWidget *parent) : QWidget(parent) {
         });
   cam_group.append(cam_haptic_btn);
   // 내비 연동 방식 (OptechNaviLinkMode, same as optech-hkg since 2026-11-25) names the phone app: 0 사용 안 함, 1 RusiWay
-  // (NDA 843 + carrot 7706), 2 당근내비 (carrot 7706). manager.py moves the old values (0 / 1 APM / 2 APM + 순정 / 3 NDA) once.
+  // (NDA 843 + carrot 7706), 2 당근내비 (its app connects to TCP 7714; carrot 7706). manager.py moves the old values
+  // (0 / 1 APM / 2 APM + 순정 / 3 NDA) once.
   cam_group.append(choice(drive, "OptechNaviLinkMode", "내비 연동 방식",
         "폰 내비 앱에서 카메라·과속방지턱·길안내 정보를 받습니다. 쓰는 앱에 맞춰 고르세요.\n"
         "사용 안 함: 내비 앱 정보를 받지 않고 내장 카메라 DB만 씁니다.\n"
         "RusiWay(예전 이름 TmapNda): 앱의 오픈파일럿 연결이 당근 방식이든 NDA 방식이든 모두 받습니다. 주행 화면에는 어느 방식이든 RusiWay로 떠서 당근내비(CARROT)와 구별됩니다.\n"
-        "당근내비: 당근 방식으로 받습니다.\n"
+        "당근내비: 당근내비 앱에서 제한속도·카메라·구간단속·방지턱·회전 안내·도로 이름을 받습니다 (지도 화면은 받지 않음). 이 항목을 골라야 앱이 연결됩니다.\n"
         "RusiWay·당근내비 공통: 폰과 이 기기가 같은 와이파이(핫스팟)에 붙어 있어야 합니다. 앱 정보가 없을 때는 내장 카메라 DB로 채웁니다.\n"
         "바꾼 뒤 재부팅해야 적용됩니다.",
         {"사용 안 함", "RusiWay", "당근내비"}));
