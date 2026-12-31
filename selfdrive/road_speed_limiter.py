@@ -66,6 +66,31 @@ def navi_packet_info(obj):
   return False, None
 
 
+# optech 2026-12-31: rear cameras (Tmap SDI 75 speed, 76 signal + speed) photograph the number plate after the car has
+# passed them, so the limit stays for a while behind them. carrot-wip: AutoNaviRearCameraHoldDistance, 100 m
+REAR_CAMS = (75, 76)
+REAR_CAM_ARM_M = 50.0       # remembered on the final approach: the app may drop the camera a little before it
+REAR_CAM_SAME_M = 40.0      # reports whose camera point is this close are the same camera (its point must not move on)
+REAR_CAM_HOLD_M = 100.0
+
+
+class RearCamHold:
+  def __init__(self):
+    self.cams = []            # [odometer at the camera (m), limit]
+
+  def update(self, odo, cam_type, limit, dist):
+    """The limit (km/h) of a rear camera right ahead or up to 100 m behind the car, 0 without one."""
+    self.cams = [c for c in self.cams if -2 * REAR_CAM_ARM_M < odo - c[0] < REAR_CAM_HOLD_M]
+    if cam_type in REAR_CAMS and limit > 0 and 0 < dist <= REAR_CAM_ARM_M:
+      point = odo + dist
+      same = next((c for c in self.cams if abs(c[0] - point) <= REAR_CAM_SAME_M), None)
+      if same is None:
+        self.cams.append([point, limit])
+      else:
+        same[1] = min(same[1], limit)
+    return min((c[1] for c in self.cams), default=0)
+
+
 class RoadLimitSpeedServer:
   def __init__(self):
     self.json_road_limit = None
@@ -542,7 +567,8 @@ def main():
   nSdiBlockDist = -1
   nTBTDist = -1
   nRoadLimitSpeed = -1
-  
+  rear_cam = RearCamHold()
+
   # built-in speed camera DB (used while no navigation app sends camera data)
   speedcam = None
   speedcam_sm = None
@@ -807,7 +833,8 @@ def main():
         # 20:SchoolZoneStart, 21:SchoolZoneEnd, 22:SpeedBump, 23:LpgStation, 24:TunnelArea, 
         # 25:ServiceArea
         # 66:ChangableSpeedBlockStartPos, 67:ChangableSpeedBlockEndPos
-        if nSdiType in [0,1,2,3,4,7,8] and nSdiSpeedLimit > 0: # SpeedLimitPos, nSdiSection: 2,
+        # 75:RearSpeedLimitPos, 76:RearSignalSpeedLimitPos (optech 2026-12-31: were ignored, carrot-wip takes them)
+        if nSdiType in [0,1,2,3,4,7,8,75,76] and nSdiSpeedLimit > 0: # SpeedLimitPos, nSdiSection: 2,
           xSpdLimit = nSdiSpeedLimit
           xSpdDist = nSdiDist
           sdiType = nSdiType
@@ -890,6 +917,13 @@ def main():
             # section: camType 4 / xSignType 165 make the planners hold the limit instead of a point decel
             dat.roadLimitSpeed.camType = 4 if cam.section else 1
             dat.roadLimitSpeed.xSignType = 165 if cam.section else 1
+
+        # rear camera (from 7706 = xSpd..., or 843 = camLimitSpeed): keep its limit for 100 m behind it
+        r = dat.roadLimitSpeed
+        ahead = (r.xSpdLimit, r.xSpdDist) if r.xSpdLimit > 0 and r.xSpdDist > 0 else (r.camLimitSpeed, r.camLimitSpeedLeftDist)
+        rear_limit = rear_cam.update(totalDistance, r.camType, *ahead)
+        if rear_limit > 0 and not (ahead[1] > 0 and 0 < ahead[0] <= rear_limit):
+          r.xSpdLimit, r.xSpdDist, r.camType, r.xSignType = int(rear_limit), 1, REAR_CAMS[0], -1
 
         dat.roadLimitSpeed.xRoadSignType = int(xRoadSignType)
         dat.roadLimitSpeed.xRoadLimitSpeed = int(xRoadLimitSpeed)
