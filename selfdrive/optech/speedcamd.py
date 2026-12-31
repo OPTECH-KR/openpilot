@@ -26,6 +26,14 @@ NAVI_TIMEOUT = 3.0  # s without roadLimitSpeed -> the app is gone
 
 NaviCam = namedtuple("NaviCam", ["limit", "dist", "section"])
 
+# optech 2026-12-31 (optech-hkg 9946ffebf): rear cameras (Tmap SDI 75 speed, 76 signal + speed) photograph the number
+# plate after the car has passed them, so the limit stays for a while behind them. carrot-wip: AutoNaviRearCameraHoldDistance,
+# 100 m
+REAR_CAMS = (75, 76)
+REAR_CAM_ARM_M = 50.0       # remembered on the final approach: the app may drop the camera a little before it
+REAR_CAM_SAME_M = 40.0      # reports whose camera point is this close are the same camera (its point must not move on)
+REAR_CAM_HOLD_M = 100.0
+
 
 def navi_camera(road):
   """the camera the navigation app reports (same order as the optech-hkg HUD), None without one; bumps are skipped"""
@@ -38,6 +46,24 @@ def navi_camera(road):
   if road.xSpdLimit > 0 and road.xSpdDist > 0:
     return NaviCam(road.xSpdLimit, road.xSpdDist, road.xSignType == 165 or road.camType == 4)
   return None
+
+
+class RearCamHold:
+  def __init__(self):
+    self.cams = []            # [odometer at the camera (m), limit]
+
+  def update(self, odo, cam_type, cam):
+    """The limit (km/h) of a rear camera right ahead or up to 100 m behind the car, 0 without one. cam: the app's
+    camera now."""
+    self.cams = [c for c in self.cams if -2 * REAR_CAM_ARM_M < odo - c[0] < REAR_CAM_HOLD_M]
+    if cam is not None and cam_type in REAR_CAMS and MIN_LIMIT <= cam.limit <= MAX_LIMIT and cam.dist <= REAR_CAM_ARM_M:
+      point = odo + cam.dist
+      same = next((c for c in self.cams if abs(c[0] - point) <= REAR_CAM_SAME_M), None)
+      if same is None:
+        self.cams.append([point, cam.limit])
+      else:
+        same[1] = min(same[1], cam.limit)
+    return min((c[1] for c in self.cams), default=0)
 
 
 class StockNaviCam:
@@ -94,6 +120,7 @@ def main():
   finder = SpeedCamFinder()
   profile = SlowdownProfile()
   stock_navi = StockNaviCam()
+  rear_cam = RearCamHold()
   sm = messaging.SubMaster(['gpsLocationExternal', 'carState', 'roadLimitSpeed'])
   pm = messaging.PubMaster(['optechSpeedCam'])
   rk = Ratekeeper(5, print_delay_threshold=None)
@@ -101,6 +128,7 @@ def main():
   start_s, end_s, factor = 22., 6., 1.05
   use_db, navi_mode = True, 0
   navi_seen = 0.
+  odo, odo_time = 0., time.monotonic()  # distance driven (m), for the rear cameras
   frame = 0
   while True:
     sm.update(0)
@@ -121,6 +149,10 @@ def main():
       navi_seen = now
     if navi_mode > 0 and now - navi_seen < NAVI_TIMEOUT:
       cam = navi_camera(sm['roadLimitSpeed'])
+    cs = sm['carState']
+    odo += max(cs.vEgo, 0.) * min(max(now - odo_time, 0.), 1.)
+    odo_time = now
+    rear_limit = rear_cam.update(odo, sm['roadLimitSpeed'].camType, cam)
     gps = sm['gpsLocationExternal']
     if cam is not None or not use_db:
       finder.reset()
@@ -131,15 +163,18 @@ def main():
         finder.reset()
     else:
       finder.reset()
-    cs = sm['carState']
     navi = stock_navi.update(int(cs.optechNaviLimit), cs.vEgo, cs.gasPressed, 1. / 5.)
     if cam is None:
       cam = navi
+    if rear_limit > 0 and (cam is None or cam.limit > rear_limit):
+      cam = NaviCam(rear_limit, 1., False)  # shown like a camera right ahead until it is 100 m behind
 
     msg = messaging.new_message('optechSpeedCam')
     out = msg.optechSpeedCam
     if cam is not None:
       target = profile.target(sm['carState'].vEgo, cam.limit, cam.dist, cam.section, start_s, end_s, factor)
+      if rear_limit > 0:  # a slower camera further ahead must not end the hold
+        target = min(target, rear_limit * factor) if target > 0 else rear_limit * factor
       out.camLimit = int(cam.limit)
       out.camDist = float(cam.dist)
       out.section = bool(cam.section)

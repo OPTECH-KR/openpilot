@@ -817,7 +817,9 @@ def main():
         # 20:SchoolZoneStart, 21:SchoolZoneEnd, 22:SpeedBump, 23:LpgStation, 24:TunnelArea, 
         # 25:ServiceArea
         # 66:ChangableSpeedBlockStartPos, 67:ChangableSpeedBlockEndPos
-        if nSdiType in [0,1,2,3,4,7,8] and nSdiSpeedLimit > 0: # SpeedLimitPos, nSdiSection: 2,
+        # 75:RearSpeedLimitPos, 76:RearSignalSpeedLimitPos (optech 2026-12-31: were ignored, carrot-wip takes them;
+        # speedcamd.py keeps their limit for 100 m behind them)
+        if nSdiType in [0,1,2,3,4,7,8,75,76] and nSdiSpeedLimit > 0: # SpeedLimitPos, nSdiSection: 2,
           xSpdLimit = nSdiSpeedLimit
           xSpdDist = nSdiDist
           sdiType = nSdiType
