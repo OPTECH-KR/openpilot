@@ -9,6 +9,7 @@ import time
 
 from typing import Optional, List, Union, Dict, Deque
 from collections import deque
+from itertools import islice
 
 from cereal import log
 from cereal.services import SERVICE_LIST
@@ -243,7 +244,11 @@ class SubMaster:
             if len(self.recv_dts[s]) > 0:
               avg_dt = sum(self.recv_dts[s]) / len(self.recv_dts[s])
               expected_dt = 1 / (self.freq[s] * 0.90)
-              self.freq_ok[s] = (avg_dt < expected_dt)
+              # optech 2026-12-31 (optech-hkg eeed9f141, Soul EV tester): or if the last second is fine, as upstream /
+              # carrot-wip / sunnypilot / StarPilot. The slow first messages after a start stayed in the 100 samples
+              # (5 s at 20 Hz), so 'low communication rate' came up for ~6 s after every slow start, and for 5 s after
+              # one short pause in a drive. A rate that stays low fails both.
+              self.freq_ok[s] = (avg_dt < expected_dt) or (self.recent_dt(s) < expected_dt)
             else:
               self.freq_ok[s] = False
           else:
@@ -251,6 +256,11 @@ class SubMaster:
         else:
           self.freq_ok[s] = True
           self.alive[s] = True
+
+  def recent_dt(self, s: str) -> float:
+    """average time between the messages of about the last second"""
+    n = min(max(int(self.freq[s]), 1), len(self.recv_dts[s]))
+    return sum(islice(reversed(self.recv_dts[s]), n)) / n
 
   def all_alive(self, service_list=None) -> bool:
     if service_list is None:  # check all
