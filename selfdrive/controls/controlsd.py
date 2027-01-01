@@ -1006,8 +1006,10 @@ class Controls:
       #right_lane_visible = model_v2.laneLineProbs[2] > 0.5
       #left_lane_visible = model_v2.laneLineProbs[1] > 0.5
 
-      l_lane_change_prob = desire_prediction[Desire.laneChangeLeft - 1]
-      r_lane_change_prob = desire_prediction[Desire.laneChangeRight - 1]
+      # the model's list starts with 'none' like the Desire enum (driving.h ModelOutputDesireProb): no '- 1', which read
+      # turnRight / laneChangeLeft and never warned (carrot, sunnypilot, StarPilot and optech-spst read it like this too)
+      l_lane_change_prob = desire_prediction[Desire.laneChangeLeft]
+      r_lane_change_prob = desire_prediction[Desire.laneChangeRight]
 
       lane_lines = model_v2.laneLines
       l_lane_close = left_lane_visible and (lane_lines[1].y[0] > -(1.08 + CAMERA_OFFSET))
