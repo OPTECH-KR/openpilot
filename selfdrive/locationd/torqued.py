@@ -11,6 +11,7 @@ from common.params import Params, put_nonblocking
 from common.realtime import Priority, config_realtime_process, DT_MDL
 from common.filter_simple import FirstOrderFilter
 from selfdrive.swaglog import cloudlog
+from selfdrive.controls.lib.drive_helpers import steer_delay
 from selfdrive.controls.lib.vehicle_model import ACCELERATION_DUE_TO_GRAVITY
 
 HISTORY = 5  # secs
@@ -100,7 +101,7 @@ class TorqueEstimator:
   def __init__(self, CP, decimated=False):
     self.hist_len = int(HISTORY / DT_MDL)
     #self.lag = CP.steerActuatorDelay + .2   # from controlsd
-    self.lag = float(int(Params().get("SteerActuatorDelay", encoding="utf8"))) / 100.
+    self.lag = steer_delay(CP, float(int(Params().get("SteerActuatorDelay", encoding="utf8"))) / 100.)
     if decimated:
       self.min_bucket_points = MIN_BUCKET_POINTS / 10
       self.min_points_total = MIN_POINTS_TOTAL_QLOG

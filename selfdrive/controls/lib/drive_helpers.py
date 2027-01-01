@@ -166,6 +166,13 @@ def rate_limit(new_value, last_value, dw_step, up_step):
   return clip(new_value, last_value + dw_step, last_value + up_step)
 
 
+def steer_delay(CP, menu_delay):
+  """The steering delay in s: menu '조향 반응 지연 보정' (SteerActuatorDelay / 100), 0 = the car's own value + 0.2 s (comma's sum).
+  optech-spst starts that menu at 0 (= the car's own value), so a device changed from it to this branch has 0 here:
+  get_lag_adjusted_curvature divided by it and controlsd stopped at the first frame (2027-01-01)."""
+  return menu_delay if menu_delay > 0. else CP.steerActuatorDelay + 0.2
+
+
 def get_lag_adjusted_curvature(CP, v_ego, psis, curvatures, curvature_rates, steerActuatorDelay):
   if len(psis) != CONTROL_N:
     psis = [0.0]*CONTROL_N
@@ -175,7 +182,7 @@ def get_lag_adjusted_curvature(CP, v_ego, psis, curvatures, curvature_rates, ste
 
   # TODO this needs more thought, use .2s extra for now to estimate other delays
   #delay = CP.steerActuatorDelay + .2
-  delay = steerActuatorDelay
+  delay = steer_delay(CP, steerActuatorDelay)
 
   # MPC can plan to turn the wheel and turn back before t_delay. This means
   # in high delay cases some corrections never even get commanded. So just use
