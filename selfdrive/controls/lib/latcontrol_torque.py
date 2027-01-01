@@ -8,7 +8,7 @@ from common.numpy_fast import interp
 from selfdrive.controls.lib.latcontrol import LatControl
 from selfdrive.controls.lib.pid import PIDController
 from selfdrive.controls.lib.vehicle_model import ACCELERATION_DUE_TO_GRAVITY
-from selfdrive.controls.lib.drive_helpers import CONTROL_N
+from selfdrive.controls.lib.drive_helpers import CONTROL_N, steer_delay
 from selfdrive.modeld.constants import T_IDXS
 from common.params import Params
 from common.filter_simple import FirstOrderFilter
@@ -92,7 +92,7 @@ class LatControlTorque(LatControl):
       self.lat_accel_friction_factor = 0.7
       self.t_diffs = np.diff(T_IDXS)
       try:
-        actuator_delay = float(int(Params().get("SteerActuatorDelay", encoding="utf8"))) * 0.01
+        actuator_delay = steer_delay(CP, float(int(Params().get("SteerActuatorDelay", encoding="utf8"))) * 0.01)
       except Exception:
         actuator_delay = CP.steerActuatorDelay
       self.desired_lat_jerk_time = actuator_delay + 0.3
