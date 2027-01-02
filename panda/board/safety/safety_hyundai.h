@@ -479,8 +479,9 @@ static bool hyundai_tx_hook(const CANPacket_t *to_send) {
       int track2 = (GET_BYTE(to_send, 2) << 8) | GET_BYTE(to_send, 3);
       bool enabled = (GET_BYTE(to_send, 4) & 0x80U) != 0U;
       int expected_track2 = 497 + (2 * (track1 - 264));
-      int track1_max = hyundai_non_scc_pedal_strong ? 795 : 530;
-      int track2_max = hyundai_non_scc_pedal_strong ? 1572 : 1035;
+      // strong (Ray EV): the menu's 100 % (2027-01-02, was 795 / 1572 = 70 %); still under the driver's own full pedal
+      int track1_max = hyundai_non_scc_pedal_strong ? 1023 : 530;
+      int track2_max = hyundai_non_scc_pedal_strong ? 2033 : 1035;
       bool violation = (GET_BYTE(to_send, 4) & 0x70U) != 0U;
       violation |= GET_BYTE(to_send, 5) != hyundai_pedal_checksum(to_send);
       if (enabled) {

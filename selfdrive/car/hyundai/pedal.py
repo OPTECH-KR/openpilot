@@ -13,8 +13,8 @@ The panda (board/safety/safety_hyundai.h, FLAG_HYUNDAI_NON_SCC_PEDAL) only lets 
 Carrot (ajouatom, carrot-wip, Ray EV comma pedal from the same StarPilot calibration); since optech-hkg 2026-11-30 (and
 here since 2026-12-02) the Ray follows it in everything (Ray tester: our pedal jerked, carrot did not):
   pedal scaling: carrot PR 570 (a 2024 Ray EV owner's fix for weak acceleration) became carrot's only Ray command DBC -
-    half the factor, so the same command is about twice the pedal (command 0.70 = raw 795/1572; the panda allows that
-    only with FLAG_HYUNDAI_NON_SCC_PEDAL_STRONG, now always set for the Ray);
+    half the factor, so the same command is about twice the pedal (command 0.70 = raw 795/1572, 1.00 = 1023/2033; the
+    panda allows that only with FLAG_HYUNDAI_NON_SCC_PEDAL_STRONG, now always set for the Ray);
   long control: a PID on the speed error with Kp 1, Kf 1 and Ki from the menu (RayPedalKiV, carrot default 0), and a
     0.2 s actuator delay (carrot LongActuatorDelay) instead of 0.5 s;
   cruise: openpilot's standby from the start (SET / RES engage without the stock cruise control), the stock cruise
@@ -60,7 +60,11 @@ OVERSPEED_CUTOFF = 0.5    # m/s above the set speed: no pedal
 # drop was a sharp regen jerk around the set speed. Porter keeps 0.5.
 RAY_OVERSPEED_CUTOFF = 5.0
 TAPER_BELOW_TARGET = 0.75  # m/s below the set speed: ease off
-COMMAND_MAX = 0.70        # what the panda allows (raw 530)
+COMMAND_MAX = 0.70        # top of StarPilot's speed table (Porter: also what the panda allows, raw 530)
+# Kia Ray EV (2027-01-02, Ray tester: weak on climbs; log: wanted pedal 0.73-0.86 at 54-97 km/h, stopped at 0.61-0.70):
+# the menu goes up to 100 %. Up to 70 % nothing changes; above it the speed table widens by the same ratio (speed_cap).
+# Command 0.70 is about 59 % of the car's own pedal signal, 1.00 about 85 % (E_EMS11 Accel_Pedal_Pos, carrot rlogs).
+MENU_MAX = {CAR.KIA_RAY_EV: 100, CAR.PORTER_II_EV: 70}
 # Kia Ray EV: carrot AutoGasCancelSpeed (default 30): the driver lets go of the accelerator below this speed ->
 # openpilot's speed control turns off (steering stays, SET / RES bring it back); no more surging back to the set speed
 RAY_GAS_CANCEL_KPH = 30.
@@ -108,7 +112,7 @@ def set_long_tune(ret, candidate) -> None:
 
 
 def max_cap(CP) -> float:
-  """menu cap (%): Ray 10-70 (default 70), Porter 10-70 (default 40)"""
+  """menu cap (%): Ray 10-100 (default 70), Porter 10-70 (default 40)"""
   if CP.carFingerprint not in PEDAL_PARAMS:
     return 0.5
   default = 70 if CP.carFingerprint == CAR.KIA_RAY_EV else 40
@@ -116,7 +120,16 @@ def max_cap(CP) -> float:
     v = int(Params().get(PEDAL_PARAMS[CP.carFingerprint][1], encoding="utf8") or default)
   except ValueError:
     v = default
-  return min(max(v, 10), 70) / 100.
+  return min(max(v, 10), MENU_MAX[CP.carFingerprint]) / 100.
+
+
+def speed_cap(v_ego: float, max_cap: float) -> float:
+  """highest pedal command at this speed: StarPilot's table under the menu cap; a menu cap above COMMAND_MAX (Ray only)
+  widens the whole table by the same ratio"""
+  cap = interp(v_ego, CAP_SPEED_BP, CAP_V)
+  if max_cap > COMMAND_MAX:
+    cap *= max_cap / COMMAND_MAX
+  return min(cap, max_cap)
 
 
 def pedal_target(accel: float, v_ego: float, set_speed: float, max_cap: float = COMMAND_MAX,
@@ -130,7 +143,7 @@ def pedal_target(accel: float, v_ego: float, set_speed: float, max_cap: float = 
   if (speed_error < -cutoff) if ray else (speed_error <= -cutoff):
     return 0.0
   offset = interp(v_ego, OFFSET_SPEED_BP, OFFSET_V)
-  cap = min(interp(v_ego, CAP_SPEED_BP, CAP_V), max_cap, COMMAND_MAX)
+  cap = speed_cap(v_ego, max_cap)
   gain = DECEL_GAIN if accel < 0.0 else ACCEL_GAIN
   target = clip(offset + accel * gain, 0.0, cap)
   if speed_error < 0.0:

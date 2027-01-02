@@ -12,7 +12,7 @@ const int HYUNDAI_PARAM_ALT_LIMITS = 64; // TODO: shift this down with the rest 
 const int HYUNDAI_PARAM_NON_SCC = 256;
 // ... with a comma pedal: openpilot does the speed through GAS_COMMAND (0x200), engaged with SET / RES like op long
 const int HYUNDAI_PARAM_NON_SCC_PEDAL = 512;
-// ... Ray EV with carrot's strong pedal scaling (PR 570): command 0.70 is raw 795 / 1572 instead of 530 / 1035
+// ... Ray EV with carrot's strong pedal scaling (PR 570): command 0.70 is raw 795 / 1572 instead of 530 / 1035 (menu up to 1.00 = 1023 / 2033)
 const int HYUNDAI_PARAM_NON_SCC_PEDAL_STRONG = 1024;
 // ... and no TCS13 (Porter II EV): the brake comes from E_EMS11
 const int HYUNDAI_PARAM_NON_SCC_NO_TCS = 2048;
